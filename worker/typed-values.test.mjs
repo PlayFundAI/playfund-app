@@ -363,7 +363,8 @@ test("POST /athlete applies the same rule to the parent's email and phone", asyn
   assert.equal(stored("athletes")[0].parent_phone, "+1 (555) 010-0199");
 });
 
-const TEAM = { club_id: "club_1", name: "12U Girls", dues_cents: 50000, dues_due_date: "2027-01-15" };
+// A team needs a season start, and a deadline at least 7 days before it.
+const TEAM = { club_id: "club_1", name: "12U Girls", dues_cents: 50000, season_start: "2027-01-30", dues_due_date: "2027-01-15" };
 
 test("POST /team keeps real names and refuses the rest", async () => {
   for (const name of ["12U Girls – Año 2", "Under-10s (Red)", "Boys' A & B", "U12"]) {

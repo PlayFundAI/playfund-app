@@ -1,9 +1,13 @@
+import { KLARNA_PERCENT, KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
+import { applicationFeeCents, PAYMENT_CHOICES, STRIPE_METHOD_FOR_CHOICE } from "./fees.js";
+import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
+import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
 // index.js
-// Stripe Payment Method Configuration scoped to "pay in full": card + bank
-// only, with Link and every BNPL method (Klarna, Affirm, Afterpay) turned
+// Stripe Payment Method Configuration scoped to paying by card: cards, Apple
+// Pay and Google Pay only, with Link and every BNPL method (Klarna, Affirm, Afterpay) turned
 // off. Not a secret — it lives in wrangler.toml [vars], same as the
 // publishable key.
 //
@@ -96,6 +100,44 @@ async function stripe(env, method, path, params) {
   return { ok: res.ok, status: res.status, data };
 }
 __name(stripe, "stripe");
+// The date the payment processor expects to pay a club for each payment, read
+// from the processor and never worked out here.
+//
+// A payment is a destination charge, so the club's share exists as a separate
+// payment on the club's own account. The processor stamps that one with the
+// date its funds become available, and on a daily automatic payout schedule
+// that is the day the payout is sent. The bank may post it later.
+//
+// One request per payment, so only the most recent ones are looked up. A
+// payment with no answer, for any reason, simply carries no date.
+const PAYOUT_DATE_LOOKUPS = 30;
+async function expectedPayoutDates(env, payments) {
+  const wanted = payments
+    .filter((p) => p.status === "succeeded" && p.stripe_payment_intent)
+    .slice(0, PAYOUT_DATE_LOOKUPS);
+  const found = {};
+  await Promise.all(wanted.map(async (p) => {
+    try {
+      const res = await stripe(
+        env,
+        "GET",
+        `/payment_intents/${encodeURIComponent(p.stripe_payment_intent)}?expand[]=latest_charge.transfer.destination_payment.balance_transaction`
+      );
+      if (!res.ok) return;
+      const bt = res.data?.latest_charge?.transfer?.destination_payment?.balance_transaction;
+      if (!bt || typeof bt !== "object" || !Number.isFinite(bt.available_on)) return;
+      found[p.id] = {
+        expected_payout_date: new Date(bt.available_on * 1000).toISOString().slice(0, 10),
+        // "pending" until that date, "available" once the funds are released.
+        payout_funds_status: bt.status === "available" ? "available" : "pending"
+      };
+    } catch (e) {
+      console.error(`Payout date lookup failed for payment ${p.id}: ${e && e.message}`);
+    }
+  }));
+  return found;
+}
+__name(expectedPayoutDates, "expectedPayoutDates");
 async function stripeV2(env, method, path, body) {
   const res = await fetch(`https://api.stripe.com/v2${path}`, {
     method,
@@ -825,12 +867,8 @@ async function sendClubWelcomeEmail(env, club, setupUrl) {
   // price as settled. Total dues is arithmetic on what they typed, commits to
   // nothing, and still shows the season's size. The real payout appears once
   // a rate exists on the club record.
-  let payoutDate = "TBD, set your team dues after signing in";
-  if (club.season_start) {
-    const d = new Date(club.season_start + "T00:00:00");
-    d.setDate(d.getDate() + 14);
-    payoutDate = d.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", year: "numeric" });
-  }
+  // No payout date either. The one that used to be here was the season start
+  // plus 14 days, which has nothing to do with when the processor pays.
   const startStr = fmt(club.season_start);
   const endStr = fmt(club.season_end);
   const seasonDates = startStr && endStr ? `${startStr} to ${endStr}` : startStr || endStr || "TBD";
@@ -857,16 +895,10 @@ async function sendClubWelcomeEmail(env, club, setupUrl) {
     </td></tr>
     <tr><td style="padding:0;background-color:#004643;">
       <table role="presentation" cellpadding="0" cellspacing="0" width="100%">
-        <tr><td style="padding:24px 32px 8px;">
+        <tr><td style="padding:24px 32px 24px;">
           <p style="margin:0 0 4px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;">Season dues to collect</p>
           <p style="margin:0 0 6px;font-size:48px;font-weight:800;color:#FFFFFF;line-height:1;">${totalStr}</p>
           <p style="margin:0;font-size:13px;color:rgba(255,255,255,0.6);">${athleteCount} athletes &middot; illustrative, based on what you entered</p>
-        </td></tr>
-        <tr><td style="padding:12px 32px 24px;border-top:1px solid rgba(255,255,255,0.12);">
-          <table role="presentation" cellpadding="0" cellspacing="0" width="100%"><tr>
-            <td style="font-size:13px;color:rgba(255,255,255,0.6);">Estimated payout date</td>
-            <td align="right" style="font-size:13px;font-weight:700;color:#FFFFFF;">${payoutDate}</td>
-          </tr></table>
         </td></tr>
       </table>
     </td></tr>
@@ -1876,6 +1908,7 @@ var index_default = {
       const profile = profileRes.data?.[0];
       const isAllowed = profile && (profile.role === "playfund_admin" || profile.role === "club_admin" && profile.club_id === clubId);
       if (!isAllowed) return err("Forbidden", 403);
+      const wantPayoutDates = url.searchParams.get("payout_dates") === "1";
       const teamsRes = await supabase(env, "GET", `/teams?select=id,name&club_id=eq.${clubId}`);
       const teams = teamsRes.data || [];
       const teamMap = {};
@@ -1896,15 +1929,20 @@ var index_default = {
           const paymentsRes = await supabase(
             env,
             "GET",
-            `/payments?select=id,created_at,amount_cents,status,payment_method,installment_number,athlete_id&athlete_id=in.(${athleteIds.join(",")})&order=created_at.desc`
+            `/payments?select=id,created_at,amount_cents,status,payment_method,installment_number,athlete_id,stripe_payment_intent&athlete_id=in.(${athleteIds.join(",")})&order=created_at.desc`
           );
-          payments = (paymentsRes.data || []).map((p) => {
+          const rows = paymentsRes.data || [];
+          const payoutDates = wantPayoutDates ? await expectedPayoutDates(env, rows) : {};
+          payments = rows.map((row) => {
+            const { stripe_payment_intent, ...p } = row;
             const athlete = athleteMap[p.athlete_id] || {};
             return {
               ...p,
               amount: (p.amount_cents || 0) / 100,
               athlete_name: athlete.name || "Unknown",
-              team_name: teamMap[athlete.team_id] || "Unknown"
+              team_id: athlete.team_id || null,
+              team_name: teamMap[athlete.team_id] || "Unknown",
+              ...(payoutDates[p.id] || {})
             };
           });
         }
@@ -2024,7 +2062,11 @@ var index_default = {
         "GET",
         `/teams?select=id,name,age_group,dues_cents,season_start,season_end,dues_due_date,fees&club_id=eq.${club.id}&active=eq.true&order=age_group.asc`
       );
-      const teams = teamsRes.data || [];
+      // Each team carries its registration payment deadline, the latest
+      // deadline the club could set, and whether a bank payment made today
+      // is inside the window where it may not reach the club in time.
+      const today = todayInUS();
+      const teams = (teamsRes.data || []).map((t) => withTiming(t, today));
 
       // Roster data (names, ages, payment status) is only returned to a caller
       // authenticated as this specific club's admin/team admin, or a PlayFund
@@ -2057,6 +2099,10 @@ var index_default = {
         return json({
           club: {
             ...publicClub,
+            // So the page can leave Klarna off the list above this amount.
+            // Checkout enforces it either way.
+            klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
+            default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
             teams: teams.map((team) => ({ ...team, dues: team.dues_cents / 100 }))
           }
         });
@@ -2099,7 +2145,12 @@ var index_default = {
         collected_cents = (paymentsRes.data || []).reduce((sum, p) => sum + (p.amount_cents || 0), 0);
       }
       return json({
-        club: { ...club, teams: teamsWithAthletes },
+        club: {
+          ...club,
+          klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
+          default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
+          teams: teamsWithAthletes
+        },
         stats: { total_athletes: totalAthletes, funded_athletes: fundedAthletes, fronted_cents, collected_cents }
       });
     }
@@ -2564,10 +2615,13 @@ var index_default = {
       }
       const { club_id, club_code, name, age_group, dues_cents, season_start, season_end, dues_due_date, fees } = body;
       if (!name || !dues_cents) return err("name and dues_cents are required");
-      // Enforced here too, not just in the form: the daily reminder sweep
-      // skips teams with no dues_due_date, so a team created without one
-      // never reminds anyone and nothing surfaces that.
-      if (!dues_due_date) return err("dues_due_date is required — it is what schedules payment reminders for this team");
+      // dues_due_date is the team's registration payment deadline. Left
+      // blank it becomes the default, a set number of days before the season
+      // starts, and it can be earlier than that but not later. Enforced here
+      // and not only in the form. It is also what the daily reminder sweep
+      // schedules from, so a team is never stored without one.
+      const deadline = resolveDeadline(season_start, dues_due_date);
+      if (deadline.error) return err(deadline.error);
       const teamName = typedName(name, 120);
       if (!teamName) return err(typedTextError("The team name", 120, teamName));
       const ageGroup = typedName(age_group, 40);
@@ -2592,9 +2646,9 @@ var index_default = {
         name: teamName,
         age_group: ageGroup || null,
         dues_cents: Math.round(dues_cents),
-        season_start: season_start || null,
+        season_start,
         season_end: season_end || null,
-        dues_due_date,
+        dues_due_date: deadline.deadline,
         active: true
       };
       // The club's own fee breakdown. teams.fees has existed all along but
@@ -2780,8 +2834,12 @@ var index_default = {
       } catch {
         return err("Invalid JSON");
       }
-      const { payment_type } = body;
-      if (!["full", "bnpl"].includes(payment_type)) return err("payment_type must be 'full' or 'bnpl'");
+      // payment_choice is what the page sends: "bank", "card" or "klarna".
+      // payment_type ("full" / "bnpl") is the older name for two of them and
+      // can still arrive from a page loaded before this change or an older
+      // payment link.
+      const paymentChoice = body.payment_choice || { full: "card", bnpl: "klarna" }[body.payment_type];
+      if (!PAYMENT_CHOICES.includes(paymentChoice)) return err("payment_choice must be 'bank', 'card' or 'klarna'");
       const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,team_id,club_id,approval_status`);
       const athlete = athleteRes.data?.[0];
       if (!athlete) return err("Athlete not found", 404);
@@ -2802,20 +2860,37 @@ var index_default = {
       }
       const duesCents = team.dues_cents;
       if (!duesCents) return err("Team has no dues configured", 400);
-      const feeBps = clubFeeBps(club);
-      // Checked again here, not just when the rate is set: clubs agreed before
-      // the floor existed still carry those rates, and this is the only place
-      // money actually moves. Deliberately does not block when MIN_FEE_BPS is
-      // absent -- a missing var should not take every club's checkout down, and
-      // the PATCH guard above already covers every newly agreed rate.
-      const minFeeBpsAtCharge = parseInt(env.MIN_FEE_BPS, 10);
-      if (Number.isInteger(minFeeBpsAtCharge) && feeBps < minFeeBpsAtCharge) {
-        console.error(`Blocked checkout: club ${club.code} has fee_bps ${feeBps}, below floor ${minFeeBpsAtCharge}`);
-        return err("This club isn't set up to take payments yet. PlayFund is finalizing their account \u2014 nothing has been charged. Please check back shortly or contact your club.", 409);
+      // The fee depends on how the parent pays (see fees.js). Card and bank
+      // are the same for every club. Klarna is the club's own agreed rate,
+      // and KLARNA_PERCENT only when a club has none on record.
+      const klarnaBps = club.fee_bps != null ? club.fee_bps : Math.round(KLARNA_PERCENT * 1e4);
+      if (paymentChoice === "klarna") {
+        // Refused here rather than left to the processor, so the parent gets
+        // the same answer whether or not the page hid the choice.
+        if (duesCents > KLARNA_MAX_AMOUNT_CENTS) {
+          return json({
+            error: "Installments aren't available for this amount. You can still pay in full, or ask your club about their own payment plan.",
+            reason: "bnpl_unavailable"
+          }, 409);
+        }
+        // Checked again here, not just when the rate is set: clubs agreed
+        // before the floor existed still carry those rates, and this is the
+        // only place money actually moves. Deliberately does not block when
+        // MIN_FEE_BPS is absent -- a missing var should not take every club's
+        // checkout down, and the PATCH guard above already covers every newly
+        // agreed rate. Klarna only: the floor is break-even against Klarna's
+        // cost, and the club's rate no longer sets the card or bank fee.
+        const minFeeBpsAtCharge = parseInt(env.MIN_FEE_BPS, 10);
+        if (Number.isInteger(minFeeBpsAtCharge) && klarnaBps < minFeeBpsAtCharge) {
+          console.error(`Blocked checkout: club ${club.code} has fee_bps ${klarnaBps}, below floor ${minFeeBpsAtCharge}`);
+          return err("This club isn't set up to take payments yet. PlayFund is finalizing their account \u2014 nothing has been charged. Please check back shortly or contact your club.", 409);
+        }
       }
-      const applicationFeeAmount = Math.round(duesCents * feeBps / 1e4);
+      const applicationFeeAmount = applicationFeeCents(duesCents, paymentChoice, { klarnaPercent: klarnaBps / 1e4 });
       const APP_URL = env.APP_URL || "https://www.playfundai.com/app/";
-      // 'full' and 'bnpl' must never leak into each other. Naively restricting
+      // Each choice gets its own session, limited to one payment method, with
+      // the fee for that method. The choices must never leak into each other,
+      // or a parent could pay one way at another way's fee. Naively restricting
       // payment_method_types isn't enough on its own: Stripe Link recognizes a
       // returning customer and will still offer their previously-saved Klarna
       // instrument on a "pay in full" session, since Link treats saved BNPL
@@ -2837,22 +2912,31 @@ var index_default = {
         payment_intent_data: {
           application_fee_amount: applicationFeeAmount,
           transfer_data: { destination: club.stripe_account_id },
-          metadata: { athlete_id: athleteId }
+          // The choice and the fee ride along on the payment itself. Our
+          // payments table has no column for the fee, so this is the record.
+          metadata: {
+            athlete_id: athleteId,
+            payment_choice: paymentChoice,
+            application_fee_cents: applicationFeeAmount
+          }
         },
-        metadata: { athlete_id: athleteId },
+        metadata: { athlete_id: athleteId, payment_choice: paymentChoice },
         return_url: `${APP_URL}?checkout=return&athlete=${athleteId}&session_id={CHECKOUT_SESSION_ID}`
       };
-      if (payment_type === "bnpl") {
-        sessionParams.payment_method_types = ["klarna"];
-      } else {
+      if (paymentChoice === "card") {
         // Deliberately fail rather than fall back. Omitting the configuration
         // makes Stripe apply the account default, which re-admits Link and the
         // BNPL methods — so a missing value would silently offer Klarna on a
-        // "pay in full" session, the exact thing this PMC exists to prevent.
+        // card session, the exact thing this PMC exists to prevent.
         if (!env.PAY_IN_FULL_PMC_ID) {
-          return err("Pay-in-full is not configured for this environment (PAY_IN_FULL_PMC_ID unset).", 500);
+          return err("Card payment is not configured for this environment (PAY_IN_FULL_PMC_ID unset).", 500);
         }
         sessionParams.payment_method_configuration = env.PAY_IN_FULL_PMC_ID;
+        // Bank has its own session and its own, lower fee. Whether or not the
+        // configuration has bank switched on, it must not show up here.
+        sessionParams.excluded_payment_method_types = [STRIPE_METHOD_FOR_CHOICE.bank];
+      } else {
+        sessionParams.payment_method_types = [STRIPE_METHOD_FOR_CHOICE[paymentChoice]];
       }
       const sessionRes = await stripe(env, "POST", "/checkout/sessions", sessionParams);
       if (!sessionRes.ok) {
@@ -2863,7 +2947,7 @@ var index_default = {
         const se = sessionRes.data && sessionRes.data.error || {};
         console.error(
           `Checkout session failed: athlete=${athleteId} club=${club.code} ` +
-          `type=${payment_type} amount_cents=${duesCents} http=${sessionRes.status} ` +
+          `choice=${paymentChoice} amount_cents=${duesCents} fee_cents=${applicationFeeAmount} http=${sessionRes.status} ` +
           `stripe_type=${se.type} stripe_code=${se.code} param=${se.param} msg=${se.message}`
         );
         // invalid_request_error means the request as built cannot succeed, so
@@ -2872,10 +2956,19 @@ var index_default = {
         // parent never reaches Klarna, so this never becomes a credit decision.
         // Say what is available instead, and hand the app a machine-readable
         // reason rather than making it match on our prose.
-        if (payment_type === "bnpl" && se.type === "invalid_request_error") {
+        if (paymentChoice === "klarna" && se.type === "invalid_request_error") {
           return json({
             error: "Installments aren't available for this amount. You can still pay in full, or ask your club about their own payment plan.",
             reason: "bnpl_unavailable"
+          }, 409);
+        }
+        // Same reasoning for bank: a request Stripe will not accept as built
+        // (bank payments not switched on for the account, say) will not start
+        // working on a second try, so point at what does work.
+        if (paymentChoice === "bank" && se.type === "invalid_request_error") {
+          return json({
+            error: "Paying by bank isn't available right now. Nothing has been charged. You can still pay by card.",
+            reason: "bank_unavailable"
           }, 409);
         }
         return err("We couldn't start checkout just now. Nothing has been charged — please try again in a moment.", 502);
@@ -2901,6 +2994,24 @@ var index_default = {
       if (session.metadata?.athlete_id !== athleteId) return err("Forbidden", 403);
       if (session.payment_status !== "paid") return json({ email: null });
       return json({ email: session.customer_details?.email || session.customer_email || null });
+    }
+    // Whether a checkout the parent was sent away for (Klarna) was finished
+    // or abandoned. The page comes back to one return address either way, so
+    // this is how it tells "walked away or was turned down" (session still
+    // open, back to the payment choices) from "paid, confirmation still on
+    // its way" (session complete, wait). Scoped to the session and checked
+    // against the athlete for the same reason as session-email above. Nothing
+    // about the payer is returned.
+    if (method === "GET" && path === "/checkout/session-status") {
+      const sessionId = url.searchParams.get("session_id");
+      const athleteId = url.searchParams.get("athlete");
+      if (!sessionId || !athleteId) return err("session_id and athlete are required");
+      if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return err("Invalid session_id");
+      const sessionRes = await stripe(env, "GET", `/checkout/sessions/${sessionId}`);
+      if (!sessionRes.ok) return err("Session not found", 404);
+      const session = sessionRes.data;
+      if (session.metadata?.athlete_id !== athleteId) return err("Forbidden", 403);
+      return json({ status: session.status || null, payment_status: session.payment_status || null });
     }
     if (method === "GET" && path === "/athletes/status") {
       const idsParam = url.searchParams.get("ids") || "";

@@ -134,7 +134,7 @@ const decode = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&qu
 // the new name.
 const OWN_TAGS = new Set(["div", "span", "p", "b", "small", "button", "input", "option", "svg", "path", "circle", "line", "polyline", "rect"]);
 const OWN_ATTRS = new Set([
-  "class", "style", "title", "type", "placeholder", "value", "inputmode", "aria-label", "onclick", "oninput",
+  "class", "style", "title", "type", "placeholder", "value", "inputmode", "aria-label", "onclick", "oninput", "data-payout-for",
   "viewbox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
   "d", "cx", "cy", "r", "rx", "x", "y", "x1", "y1", "x2", "y2", "width", "height", "points"
 ]);

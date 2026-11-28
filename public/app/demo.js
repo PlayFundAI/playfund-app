@@ -324,8 +324,18 @@
     fees_per_athlete: cfg.dues,
     fee_bps: cfg.feeBps,
     fee_agreed_at: '2026-11-01T00:00:00.000Z',
+    // Fixture copy of the Worker's DEFAULT_DEADLINE_DAYS_BEFORE_SEASON, so the
+    // add-team form fills in its deadline the way the real one does.
+    default_deadline_days_before_season: 7,
     teams: teams
   };
+
+  function daysBefore(iso, days) {
+    var d = new Date(String(iso) + 'T00:00:00Z');
+    if (isNaN(d.getTime())) return null;
+    d.setUTCDate(d.getUTCDate() - days);
+    return d.toISOString().slice(0, 10);
+  }
 
   function publicClub() {
     var c = Object.assign({}, club);
@@ -500,7 +510,7 @@
         dues_cents: body.dues_cents,
         season_start: body.season_start,
         season_end: body.season_end,
-        dues_due_date: body.dues_due_date,
+        dues_due_date: body.dues_due_date || daysBefore(body.season_start, club.default_deadline_days_before_season),
         fees: body.fees || [],
         athletes: []
       };
@@ -545,7 +555,10 @@
       if (ca.approval_status === 'pending') {
         return after(300, { error: "This athlete is still waiting on the club to confirm they're on the roster before you can pay." }, 403);
       }
-      pendingCheckout = { athleteId: ca.id, type: body.payment_type };
+      // The app sends payment_choice ('bank' | 'card' | 'klarna'). The sheet
+      // below draws two kinds: installments, and everything else.
+      var demoChoice = body.payment_choice || (body.payment_type === 'bnpl' ? 'klarna' : 'card');
+      pendingCheckout = { athleteId: ca.id, type: demoChoice === 'klarna' ? 'bnpl' : 'full', choice: demoChoice };
       return after(500, { client_secret: 'cs_demo_' + ca.id });
     }
     if (method === 'GET' && path === '/checkout/session-email') {
@@ -648,7 +661,7 @@
         mounted = document.querySelector(selector);
         if (!mounted) return;
         var type = (pendingCheckout && pendingCheckout.type) || 'full';
-        mounted.innerHTML = checkoutMarkup(type);
+        mounted.innerHTML = checkoutMarkup(type, pendingCheckout && pendingCheckout.choice);
         var pay = mounted.querySelector('[data-demo-pay]');
         if (pay) pay.addEventListener('click', function () {
           pay.disabled = true;
@@ -659,7 +672,7 @@
           // able to catch the roster mid-payment.
           if (pendingCheckout) {
             var a = findAthlete(pendingCheckout.athleteId);
-            if (a) markPaid(a, pendingCheckout.type);
+            if (a) markPaid(a, pendingCheckout.type, pendingCheckout.choice);
           }
           setTimeout(function () {
             if (opts && typeof opts.onComplete === 'function') opts.onComplete();
@@ -682,7 +695,7 @@
     return '$' + Math.round(n).toLocaleString('en-US');
   }
 
-  function checkoutMarkup(type) {
+  function checkoutMarkup(type, choice) {
     var head =
       '<div style="border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden;">' +
         '<div style="background:var(--paper-dim); padding:10px 14px; font-size:11.5px; font-weight:700; letter-spacing:0.03em; color:var(--ink-soft); display:flex; justify-content:space-between; align-items:center;">' +
@@ -706,6 +719,14 @@
         '</div>' + foot;
     }
 
+    if (choice === 'bank') {
+      return head +
+        '<div style="padding:18px 16px;">' +
+          '<div style="font-size:13px; color:var(--ink-soft); margin-bottom:16px;">Here the family connects a bank account in the processor\'s own frame. Bank details never reach PlayFund. A real bank payment takes a few business days to clear; this one is marked paid straight away.</div>' +
+          '<button class="btn btn-primary" data-demo-pay style="width:100%;">Pay ' + money(cfg.dues) + ' by bank</button>' +
+        '</div>' + foot;
+    }
+
     return head +
       '<div style="padding:18px 16px;">' +
         '<div style="font-size:13px; color:var(--ink-soft); margin-bottom:14px;">Card details live in the processor\'s own frame and never reach PlayFund. This is a drawing of it.</div>' +
@@ -719,9 +740,9 @@
       '</div>' + foot;
   }
 
-  function markPaid(a, type) {
+  function markPaid(a, type, choice) {
     a.payment_status = type === 'bnpl' ? 'bnpl_active' : 'paid_full';
-    a.payment_method = type === 'bnpl' ? 'klarna' : 'card';
+    a.payment_method = type === 'bnpl' ? 'klarna' : choice === 'bank' ? 'us_bank_account' : 'card';
     a.payments = [{
       id: 'pay-' + a.id,
       created_at: new Date().toISOString(),

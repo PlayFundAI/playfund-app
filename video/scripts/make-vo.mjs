@@ -7,18 +7,30 @@
 //   VO_ENGINE=elevenlabs npm run vo   ElevenLabs   (ELEVENLABS_API_KEY)
 //   VO_ENGINE=openai     npm run vo   OpenAI TTS   (OPENAI_API_KEY)
 //
-// Keys come from the environment and are never written to disk, logged, or
-// committed. Export one in your shell before running; this script only reads it.
+// Keys come from video/.env or the environment and are never logged or
+// committed. This script only reads them.
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseEnv} from 'node:util';
 import {build} from 'esbuild';
 import {STYLES, DEFAULT_STYLE, DEFAULT_OPENAI_VOICE} from './vo-styles.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
 const voDir = join(root, 'public', 'vo');
+
+// Keys in video/.env, which git ignores, win over the shell's. That file is
+// where `elevenlabs onboard init` stores a key, so a stale key exported in a
+// shell profile cannot shadow it. Nothing here prints a key.
+const envFile = join(root, '.env');
+if (existsSync(envFile)) {
+  const fromFile = parseEnv(readFileSync(envFile, 'utf8'));
+  for (const name of ['ELEVENLABS_API_KEY', 'OPENAI_API_KEY']) {
+    if (fromFile[name]) process.env[name] = fromFile[name];
+  }
+}
 
 const ENGINE = process.env.VO_ENGINE ?? 'say';
 

@@ -2690,7 +2690,7 @@
         <div class="faq-question-text">What is PlayFund Cash?</div>
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="faq-answer">PlayFund Cash is 1% back on your registration, up to $10 per family. You get it however you pay: in full, or in installments if approved. After the season starts, we send it back to the card or bank account you paid with. If you chose installments, it comes off what you owe. A registration that is refunded doesn't earn it. It is offered this season to families at founding clubs.</div>
+      <div class="faq-answer">PlayFund Cash is 1% back on your registration, up to $10 per family. You get it however you pay: in full, or in installments if approved. After the season starts, we send it back to the card or bank account you paid with. If you chose installments, it comes off what you owe. A registration that is refunded, cancelled or disputed doesn't earn it. It is offered this season to families at founding clubs.</div>
     </div>
 
     <div class="faq-section-label">For clubs</div>
@@ -4337,15 +4337,33 @@ var usStates = ["Virginia"];
   // percentage and the cap come from the Worker with the club. With no offer,
   // or no dues, this returns null and nothing is shown.
   function fmtCashbackCents(cents){
-    return '$' + (cents % 100 === 0 ? String(cents / 100) : (cents / 100).toFixed(2));
+    var dollars = cents / 100;
+    return '$' + (cents % 100 === 0
+      ? dollars.toLocaleString('en-US')
+      : dollars.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
   }
-  function familyCashbackFor(club, duesDollars){
+  // otherPaidDollars is what the same family has already paid for other
+  // athletes at this club. The cap is per family, so a second child earns
+  // only what is left under it. `full` is true when nothing is left.
+  function familyCashbackFor(club, duesDollars, otherPaidDollars){
     var offer = club && club.family_cashback;
     if(!offer || !(offer.percent > 0) || !(offer.cap_cents > 0) || !(duesDollars > 0)) return null;
     // Dollars times a percentage is a number of cents.
-    var cents = Math.min(Math.round(duesDollars * offer.percent), offer.cap_cents);
-    if(!(cents > 0)) return null;
-    return { amount: fmtCashbackCents(cents), percent: offer.percent, cap: fmtCashbackCents(offer.cap_cents) };
+    var used = Math.min(Math.round((otherPaidDollars > 0 ? otherPaidDollars : 0) * offer.percent), offer.cap_cents);
+    var cents = Math.min(Math.round(duesDollars * offer.percent), offer.cap_cents - used);
+    return { cents: cents, full: !(cents > 0), amount: fmtCashbackCents(Math.max(cents, 0)), percent: offer.percent, cap: fmtCashbackCents(offer.cap_cents) };
+  }
+  // What this family has already paid for its other athletes at the same
+  // club, from the athletes saved on this device.
+  function familyPaidElsewhere(athlete){
+    var total = 0;
+    (state.athletes || []).forEach(function(other){
+      if(!athlete || other.id === athlete.id || other.clubId !== athlete.clubId) return;
+      if(other.paymentStatus !== 'full' && other.paymentStatus !== 'bnpl') return;
+      var oct = getAthleteClubTeam(other);
+      if(oct && oct.team && oct.team.dues > 0) total += oct.team.dues;
+    });
+    return total;
   }
   // Founding Club Cash Back on the club's dashboard. The Worker sends what
   // the club has earned so far. With no offer, the note stays hidden.
@@ -4354,7 +4372,7 @@ var usStates = ["Virginia"];
     if(!el) return;
     var offer = club && club.founding_cashback;
     if(!offer || !(offer.percent > 0)){ el.style.display = 'none'; el.textContent = ''; return; }
-    var terms = 'You get ' + offer.percent + '% of the dues your families pay in installments, sent after your first season.';
+    var terms = 'You get ' + offer.percent + '% of the dues your families pay in installments, sent after your first season. Refunded or disputed payments are taken out before we send it.';
     el.textContent = offer.earned_cents > 0
       ? 'Founding Club Cash Back so far: ' + fmtCashbackCents(offer.earned_cents) + '. ' + terms
       : 'Founding Club Cash Back: ' + terms.charAt(0).toLowerCase() + terms.slice(1);
@@ -5189,9 +5207,13 @@ var usStates = ["Virginia"];
     if(bankNoteEl) bankNoteEl.style.display = ct.team.bank_takes_longer ? '' : 'none';
     // PlayFund Cash on this registration, shown at the price.
     var cashbackEl = document.getElementById('parentCashback');
-    var cashback = familyCashbackFor(ct.club, ct.team.dues);
+    var cashback = familyCashbackFor(ct.club, ct.team.dues, familyPaidElsewhere(athlete));
     if(cashbackEl){
-      if(cashback){
+      if(cashback && cashback.full){
+        document.getElementById('parentCashbackAmt').textContent = 'Your family has already earned its ' + cashback.cap + ' of PlayFund Cash.';
+        document.getElementById('parentCashbackTerms').textContent = 'It is ' + cashback.percent + '% back, up to ' + cashback.cap + ' per family.';
+        cashbackEl.style.display = '';
+      } else if(cashback){
         document.getElementById('parentCashbackAmt').textContent = 'Get ' + cashback.amount + ' back with PlayFund Cash.';
         document.getElementById('parentCashbackTerms').textContent =
           cashback.percent + '% of your registration, up to ' + cashback.cap + ' per family, however you pay. ' +
@@ -5257,11 +5279,14 @@ var usStates = ["Virginia"];
 
     // PlayFund Cash on the confirmation: the amount for this registration and
     // how it reaches the family. It differs by how they paid.
-    var earned = ct && ct.club && ct.team ? familyCashbackFor(ct.club, ct.team.dues) : null;
+    var earned = ct && ct.club && ct.team ? familyCashbackFor(ct.club, ct.team.dues, familyPaidElsewhere(athlete)) : null;
     var earnedEl = document.getElementById(method === 'full' ? 'confirmNowCashback' : 'confirmTermsCashback');
     if(earnedEl){
       earnedEl.textContent = '';
-      if(earned){
+      if(earned && earned.full){
+        earnedEl.textContent = 'Your family has already earned its ' + earned.cap + ' of PlayFund Cash on an earlier registration.';
+        earnedEl.style.display = '';
+      } else if(earned){
         var lead = document.createElement('b');
         lead.textContent = 'PlayFund Cash: ' + earned.amount + ' back on this registration.';
         earnedEl.appendChild(lead);
@@ -6374,7 +6399,7 @@ var usStates = ["Virginia"];
         html += '<div class="roster-row">' +
           '<div class="roster-name-block">' +
             '<div class="roster-name">Founding Club Cash Back</div>' +
-            '<div class="roster-age">' + escapeHtml(data.club.percent + '% of ' + fmtCashbackCents(data.club.installment_cents) + ' paid in installments · send after the first season') + '</div>' +
+            '<div class="roster-age">' + escapeHtml(data.club.percent + '% of ' + fmtCashbackCents(data.club.installment_cents) + ' paid in installments · send after the first season, less refunds and disputes') + '</div>' +
           '</div>' +
           '<div class="roster-right"><div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(data.club.earned_cents)) + '</div></div>' +
         '</div>';
@@ -6396,7 +6421,7 @@ var usStates = ["Virginia"];
         '</div>';
       }).join('');
       if(!families.length) html += note('No family has earned PlayFund Cash yet.', '--ink-soft');
-      else html += note('Families total ' + fmtCashbackCents(data.family_total_cents || 0) + '. Send each one as a partial refund on the payment shown, and leave the transfer reversal off so it comes from PlayFund and not the club. This list does not know what has already been sent.', '--ink-soft');
+      else html += note('Families total ' + fmtCashbackCents(data.family_total_cents || 0) + '. Send each one as a partial refund on the payment shown, and leave the transfer reversal off so it comes from PlayFund and not the club. This list does not know what has already been sent, or which payments were later refunded or disputed. Check each payment at the processor first.', '--ink-soft');
       listEl.innerHTML = html;
     } catch(e){
       listEl.innerHTML = '<p style="font-size:12.5px; color:var(--unpaid);">Network error loading cash back.</p>';

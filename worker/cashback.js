@@ -1,5 +1,10 @@
 // What a family and a club have earned in cash back.
 //
+// Two limits, both left to the person who sends the money: a payment that was
+// later refunded or disputed still counts here, because the Worker is never
+// told about refunds, and every succeeded payment counts, with no notion of
+// which season it belongs to.
+//
 // Nothing here moves money. It works out amounts from payments that have
 // already succeeded, so a person can send them. Rates live in
 // cashback-config.js.

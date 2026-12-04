@@ -22,6 +22,7 @@ typed. Cutting a beat is deleting one line from `timeline`.
 npm run dev       # Remotion Studio, live scrubber
 npm run render    # out/playfund-pilot.mp4
 npm run vo        # regenerate the voiceover and retime every beat
+VO_ONLY=act2-payout npm run vo   # re-record one beat, keep the rest as recorded
 ```
 
 `npm run sync-css` runs automatically before dev and render; it re-extracts the
@@ -145,5 +146,5 @@ cut from one place and redrawn in another. Beats must not draw their own.
 
 | id | what |
 |---|---|
-| `Main` | the explainer, ~0:43, narrated |
+| `Main` | the explainer, ~0:42, narrated |
 | `HeroLoop` | the payout beat alone, 8s, silent, for the homepage hero |

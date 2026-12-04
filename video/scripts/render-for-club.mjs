@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* ═══════════════════════════════════════════════════════════════════════════
-   The same 43-second film, cut for one club.
+   The same 42-second film, cut for one club.
 
      node scripts/render-for-club.mjs --club "Northside Select" \
           --city "Charlotte, NC" --dues 1200 --athletes 64

@@ -4,6 +4,9 @@
 // lives in cashback.js. Setting a percentage to 0 switches that offer off:
 // the Worker then reports no offer and the page shows nothing.
 //
+// The same numbers are written out in the home page, the app's FAQ and the
+// Terms of Service. Change them all together.
+//
 // Percentages are fractions (0.01 is 1%). Amounts are in cents.
 
 // PlayFund Cash, for families: a percentage of what a family paid for

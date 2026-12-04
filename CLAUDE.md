@@ -13,6 +13,7 @@ A payments platform for youth sports clubs. Clubs get registration money upfront
 - **Any ticket size accepted** ($250–$2,000+). Segment learning is a pilot output, not a precondition.
 - **The parent is always the named borrower. Never the child.** No financing agreement is ever in a minor's name.
 - **Clubs are paid out daily and automatically by the payment processor.** Decided 2026-11-26. Copy may say a club is paid up front. It never states a number of days or uses the word guarantee about payout timing; use "expected" or "typically". A payout date shown to a club is the processor's own, never one we work out. The numbers that place deadlines and notes live in `worker/timing-config.js`.
+- **Founding clubs and their families get cash back.** Decided 2026-12-03. A family gets 1% of its registration back, up to $10 per family, however it pays. A founding club gets 1% of the dues paid in installments, after its first season. The standard club rate on installments is 10%. The numbers live in `worker/cashback-config.js`, and the home page, the app's FAQ and the Terms of Service repeat them: change all of them together. Cash back is sent by a person at the payment processor. Code works out what is owed and never moves money.
 
 ## Design reference
 

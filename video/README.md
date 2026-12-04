@@ -51,7 +51,15 @@ export ELEVENLABS_API_KEY=...          # elevenlabs.io > Profile > API Keys
 VO_ENGINE=elevenlabs npm run vo && npm run render
 ```
 
-Keys are read from the environment only. Never put one in a file here.
+Keys are read from `video/.env`, which git ignores, and otherwise from the
+environment. A key in `.env` wins. To store an ElevenLabs key there, run this in
+`video/` and approve in the browser:
+
+```bash
+npx -y @elevenlabs/cli@latest onboard init
+```
+
+Never put a key in any file that git tracks.
 
 ### Style, not just voice
 

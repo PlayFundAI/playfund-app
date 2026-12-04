@@ -23,6 +23,14 @@ export const FOUNDING_CLUB_CASHBACK_PERCENT = 0.01;
 // payments made after that earn the club nothing.
 export const FOUNDING_SEASON_MONTHS = 12;
 
+// Family cash back is sent as a partial refund, and the processor refuses a
+// refund on a bank or installment payment more than REFUND_WINDOW_DAYS after
+// the payment. The staff list shows a send-by date SEND_BY_MARGIN_DAYS
+// before that, on every payment: the method on record does not reliably
+// tell a bank payment from a card one.
+export const REFUND_WINDOW_DAYS = 180;
+export const SEND_BY_MARGIN_DAYS = 30;
+
 // The label put on a refund or transfer at the processor once a person has
 // sent it as cash back. The processor is the record of what was sent: the
 // staff list reads these labels back and keeps no record of its own.

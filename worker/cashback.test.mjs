@@ -521,3 +521,37 @@ test("a second child's page is told what the family already paid, and no one's e
   assert.equal(body.athlete.family_paid_elsewhere_cents, 120000);
   assert.ok(!JSON.stringify(body).includes("example.invalid"));
 });
+
+test("each family carries a send-by date 150 days after the payment it is sent against", () => {
+  const athletes = [
+    { id: "a1", name: "Early", team_id: "team_later", parent_email: "early@example.invalid" },
+    { id: "a2", name: "Recent", team_id: "team_started", parent_email: "recent@example.invalid" },
+    { id: "a3", name: "Old", team_id: "team_started", parent_email: "old@example.invalid" },
+    { id: "a4", name: "Undated", team_id: "team_started", parent_email: "undated@example.invalid" }
+  ];
+  const payments = [
+    // Paid in September for a season that starts in March: the window closes first.
+    { id: "p1", status: "succeeded", payment_method: "klarna", amount_cents: 50000, athlete_id: "a1", created_at: "2026-09-10T15:00:00Z" },
+    { id: "p2", status: "succeeded", payment_method: "card", amount_cents: 50000, athlete_id: "a2", created_at: "2027-01-05T15:00:00Z" },
+    { id: "p3", status: "succeeded", payment_method: "us_bank_account", amount_cents: 50000, athlete_id: "a3", created_at: "2026-08-01T15:00:00Z" },
+    { id: "p4", status: "succeeded", payment_method: "card", amount_cents: 50000, athlete_id: "a4" }
+  ];
+  const by = {};
+  for (const f of familyCashbackList(payments, athletes, TEAMS, TODAY)) by[f.parent_email] = f;
+
+  assert.equal(by["early@example.invalid"].send_by, "2027-02-07");
+  assert.equal(by["early@example.invalid"].send_by_passed, false);
+  assert.equal(by["early@example.invalid"].season_after_send_by, true);
+
+  assert.equal(by["recent@example.invalid"].send_by, "2027-06-04");
+  assert.equal(by["recent@example.invalid"].send_by_passed, false);
+  assert.equal(by["recent@example.invalid"].season_after_send_by, false);
+
+  assert.equal(by["old@example.invalid"].send_by, "2026-12-29");
+  assert.equal(by["old@example.invalid"].send_by_passed, true);
+
+  // No date on record: no send-by date is made up.
+  assert.equal(by["undated@example.invalid"].send_by, null);
+  assert.equal(by["undated@example.invalid"].send_by_passed, false);
+  assert.equal(by["undated@example.invalid"].season_after_send_by, false);
+});

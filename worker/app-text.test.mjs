@@ -563,10 +563,12 @@ test("staff: one club, its teams, its payments and its cash back", async () => {
       {
         parent_email: typed("cashback_email"), athlete_names: [typed("cashback_athlete")],
         paid_cents: 120000, cashback_cents: 1000, sent_cents: 500, left_cents: 500, refunded_cents: 2500, disputed: true, ready: true,
+        send_by: typedDate("cashback_send_by"), send_by_passed: true, season_after_send_by: false,
         send_against: { payment_id: "payment_1", processor_payment: typed("cashback_reference"), payment_method: typed("cashback_method"), amount_cents: 120000 }
       },
       {
         parent_email: null, athlete_names: [], paid_cents: 65000, cashback_cents: 650, sent_cents: 0, left_cents: 650, ready: false,
+        send_by: typedDate("cashback_send_by_2"), send_by_passed: false, season_after_send_by: true,
         send_against: { payment_id: typed("cashback_payment_id"), processor_payment: null, payment_method: "klarna", amount_cents: 65000 }
       }
     ]

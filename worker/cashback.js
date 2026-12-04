@@ -18,7 +18,9 @@ import {
   FAMILY_CASHBACK_PERCENT,
   FAMILY_CASHBACK_CAP_CENTS,
   FOUNDING_CLUB_CASHBACK_PERCENT,
-  FOUNDING_SEASON_MONTHS
+  FOUNDING_SEASON_MONTHS,
+  REFUND_WINDOW_DAYS,
+  SEND_BY_MARGIN_DAYS
 } from "./cashback-config.js";
 
 // The payment method name the processor reports for an installment payment.
@@ -103,6 +105,17 @@ export function clubCashback(payments, options = {}) {
   return result;
 }
 
+// The last day (YYYY-MM-DD) to send cash back against a payment, so the
+// refund still falls inside the processor's window. Null when the payment
+// has no date on record.
+export function sendByDate(payment) {
+  const t = payment && typeof payment.created_at === "string" ? Date.parse(payment.created_at) : NaN;
+  if (!Number.isFinite(t)) return null;
+  const d = new Date(t);
+  d.setUTCDate(d.getUTCDate() + REFUND_WINDOW_DAYS - SEND_BY_MARGIN_DAYS);
+  return d.toISOString().slice(0, 10);
+}
+
 // One family is one parent email within a club. An athlete with no parent
 // email on record is treated as a family of their own, so two such athletes
 // are never merged by accident.
@@ -141,6 +154,10 @@ export function familyPaidElsewhereCents(athlete, siblings, payments) {
 // left, and one payment to send against: the largest one still standing.
 // `ready` is true once every team the family paid for has started its season,
 // because a registration cancelled before then earns nothing.
+// `send_by` is the last day to send against that payment. `send_by_passed`
+// says that day has gone. `season_after_send_by` says a season the family
+// paid for starts after it, or has no date, so waiting for the season
+// would miss the window.
 export function familyCashbackList(payments, athletes, teams, today, adjustments) {
   const athleteById = {};
   for (const a of athletes || []) athleteById[a.id] = a;
@@ -179,6 +196,7 @@ export function familyCashbackList(payments, athletes, teams, today, adjustments
     const largest = f.payments.reduce((best, p) => (p.counted > best.counted ? p : best));
     const ready = f.season_starts.every((d) => typeof d === "string" && d <= today);
     const earned = familyCashbackCents(f.paid_cents);
+    const sendBy = sendByDate(largest.row);
     return {
       parent_email: f.parent_email,
       athlete_names: f.athlete_names.sort(),
@@ -189,6 +207,9 @@ export function familyCashbackList(payments, athletes, teams, today, adjustments
       sent_cents: f.sent_cents,
       left_cents: Math.max(0, earned - f.sent_cents),
       ready,
+      send_by: sendBy,
+      send_by_passed: sendBy !== null && today > sendBy,
+      season_after_send_by: sendBy !== null && !f.season_starts.every((d) => typeof d === "string" && d <= sendBy),
       send_against: {
         payment_id: largest.row.id,
         processor_payment: largest.row.stripe_payment_intent || null,

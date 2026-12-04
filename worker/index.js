@@ -2,6 +2,8 @@ import { KLARNA_PERCENT, KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
 import { applicationFeeCents, PAYMENT_CHOICES, STRIPE_METHOD_FOR_CHOICE } from "./fees.js";
 import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
+import { CASHBACK_OFFER_VERSION } from "./cashback-config.js";
+import { familyCashbackOffer, clubCashback, familyCashbackList } from "./cashback.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -769,11 +771,10 @@ __name(sendPendingApprovalEmail, "sendPendingApprovalEmail");
 // rate had been agreed with them. Anything customer-facing that would quote a
 // percentage before that conversation has happened should show dues instead.
 //
-// 800 is PlayFund's standard rate, decided 2026-09-16. It is distinct from
-// MIN_FEE_BPS (the floor, 605): the floor is break-even against Klarna's
-// 5.99% + 30c, this is the price. A club can be discounted between the two
-// deliberately; nothing can go below the floor.
-var DEFAULT_FEE_BPS = 800;
+// 1000 is PlayFund's standard rate, decided 2026-12-03 (it was 800 from
+// 2026-09-16). It is distinct from MIN_FEE_BPS, the floor a rate can never
+// go below. A club can be discounted between the two deliberately.
+var DEFAULT_FEE_BPS = 1000;
 function clubFeeBps(club) {
   return club && club.fee_bps != null ? club.fee_bps : DEFAULT_FEE_BPS;
 }
@@ -1893,6 +1894,52 @@ var index_default = {
       }), { clubs: 0, teams: 0, athletes: 0, funded: 0, fronted_cents: 0, collected_cents: 0 });
       return json({ clubs: enriched, totals });
     }
+    // What each family and the club have earned in cash back, for the person
+    // who sends it. PlayFund staff only: it lists parent emails and the
+    // processor's reference for a payment. Nothing here moves money.
+    if (method === "GET" && path.startsWith("/admin/clubs/") && path.endsWith("/cashback")) {
+      const clubId = path.split("/")[3];
+      if (!clubId) return err("Club ID required");
+      const authHeader = request.headers.get("Authorization") || "";
+      const token = authHeader.replace("Bearer ", "").trim();
+      if (!token) return err("Authorization required", 401);
+      const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+        headers: { "apikey": env.SUPABASE_ANON_KEY, "Authorization": `Bearer ${token}` }
+      });
+      if (!userRes.ok) return err("Invalid token", 401);
+      const userData = await userRes.json();
+      const profileRes = await supabase(env, "GET", `/user_profiles?id=eq.${userData.id}&select=role`);
+      if (profileRes.data?.[0]?.role !== "playfund_admin") return err("Forbidden", 403);
+      const teamsRes = await supabase(env, "GET", `/teams?select=id,name,season_start&club_id=eq.${clubId}`);
+      const teams = teamsRes.data || [];
+      const teamIds = teams.map((t) => t.id);
+      let athletes = [];
+      let payments = [];
+      if (teamIds.length) {
+        const athRes = await supabase(
+          env,
+          "GET",
+          `/athletes?select=id,name,team_id,parent_email&team_id=in.(${teamIds.join(",")})`
+        );
+        athletes = athRes.data || [];
+        const athleteIds = athletes.map((a) => a.id);
+        if (athleteIds.length) {
+          const paymentsRes = await supabase(
+            env,
+            "GET",
+            `/payments?select=id,amount_cents,status,payment_method,athlete_id,stripe_payment_intent&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
+          );
+          payments = paymentsRes.data || [];
+        }
+      }
+      const families = familyCashbackList(payments, athletes, teams, todayInUS());
+      return json({
+        offer_version: CASHBACK_OFFER_VERSION,
+        club: clubCashback(payments),
+        families,
+        family_total_cents: families.reduce((sum, f) => sum + f.cashback_cents, 0)
+      });
+    }
     if (method === "GET" && path.startsWith("/admin/clubs/") && path.endsWith("/payments")) {
       const clubId = path.split("/")[3];
       if (!clubId) return err("Club ID required");
@@ -2103,6 +2150,9 @@ var index_default = {
             // Checkout enforces it either way.
             klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
             default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
+            // PlayFund Cash for families: the percentage and the cap per
+            // family, or null when the offer is off.
+            family_cashback: familyCashbackOffer(),
             teams: teams.map((team) => ({ ...team, dues: team.dues_cents / 100 }))
           }
         });
@@ -2135,20 +2185,26 @@ var index_default = {
         }
       });
       let collected_cents = 0;
+      let succeededPayments = [];
       if (athletes.length) {
         const athleteIds = athletes.map((a) => a.id);
         const paymentsRes = await supabase(
           env,
           "GET",
-          `/payments?select=amount_cents&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
+          `/payments?select=amount_cents,status,payment_method&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
         );
-        collected_cents = (paymentsRes.data || []).reduce((sum, p) => sum + (p.amount_cents || 0), 0);
+        succeededPayments = paymentsRes.data || [];
+        collected_cents = succeededPayments.reduce((sum, p) => sum + (p.amount_cents || 0), 0);
       }
       return json({
         club: {
           ...club,
           klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
           default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
+          family_cashback: familyCashbackOffer(),
+          // Founding Club Cash Back earned so far: a percentage of the dues
+          // families paid in installments. Null when the offer is off.
+          founding_cashback: clubCashback(succeededPayments),
           teams: teamsWithAthletes
         },
         stats: { total_athletes: totalAthletes, funded_athletes: fundedAthletes, fronted_cents, collected_cents }
@@ -2917,7 +2973,9 @@ var index_default = {
           metadata: {
             athlete_id: athleteId,
             payment_choice: paymentChoice,
-            application_fee_cents: applicationFeeAmount
+            application_fee_cents: applicationFeeAmount,
+            // Which cash back terms were on offer when this was paid.
+            cashback_offer: CASHBACK_OFFER_VERSION
           }
         },
         metadata: { athlete_id: athleteId, payment_choice: paymentChoice },

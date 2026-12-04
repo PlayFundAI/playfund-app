@@ -1,0 +1,21 @@
+// Cash back for the founding clubs and their families.
+//
+// These are the only numbers to change when an offer changes. The arithmetic
+// lives in cashback.js. Setting a percentage to 0 switches that offer off:
+// the Worker then reports no offer and the page shows nothing.
+//
+// Percentages are fractions (0.01 is 1%). Amounts are in cents.
+
+// PlayFund Cash, for families: a percentage of what a family paid for
+// registration through PlayFund, however they paid, up to a cap per family.
+export const FAMILY_CASHBACK_PERCENT = 0.01;
+export const FAMILY_CASHBACK_CAP_CENTS = 1000;
+
+// Founding Club Cash Back: a percentage of the dues a club's families paid
+// in installments, sent to the club after its first season.
+export const FOUNDING_CLUB_CASHBACK_PERCENT = 0.01;
+
+// Which wording of the offers a payment was made under. It rides along on
+// the payment at the processor, so a promise can be reconstructed later.
+// Change the numbers or the published terms and this together.
+export const CASHBACK_OFFER_VERSION = "2026-12-03";

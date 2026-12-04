@@ -178,12 +178,9 @@ export const copy = {
   },
 
   act2Payout: {
-    // No line for now: the count-up plays without narration. The line that
-    // used to be here said when the money reaches the club's bank, which is
-    // the processor's date and not ours to promise. To narrate the beat
-    // again, put a line here that says only that the club is paid up front,
-    // then record it alone with VO_ONLY=act2-payout npm run vo.
-    voice: '',
+    // Says the club is paid up front and nothing about when the money
+    // reaches its bank: that date is the processor's, not ours to promise.
+    voice: 'The club gets its money up front.',
   },
 
   act2Alongside: {
@@ -197,7 +194,7 @@ export const copy = {
   act3Split: {
     voice:
       'If approved, a family can split their payments up over time, ' +
-      'but we still pay the club everything up front.',
+      'and the club still gets its money up front.',
     // The schedule is shown, not narrated and not captioned: four dated cards
     // say "four payments, two weeks apart" without anyone reading it out.
     // Deliberately no figure here. The club is paid dues less the service

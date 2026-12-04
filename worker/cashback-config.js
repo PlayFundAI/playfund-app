@@ -18,6 +18,16 @@ export const FAMILY_CASHBACK_CAP_CENTS = 1000;
 // in installments, sent to the club after its first season.
 export const FOUNDING_CLUB_CASHBACK_PERCENT = 0.01;
 
+// How long a club's first season lasts for Founding Club Cash Back, counted
+// in months from the club's first payment through PlayFund. Installment
+// payments made after that earn the club nothing.
+export const FOUNDING_SEASON_MONTHS = 12;
+
+// The label put on a refund or transfer at the processor once a person has
+// sent it as cash back. The processor is the record of what was sent: the
+// staff list reads these labels back and keeps no record of its own.
+export const CASHBACK_LABEL = "playfund_cashback";
+
 // Which wording of the offers a payment was made under. It rides along on
 // the payment at the processor, so a promise can be reconstructed later.
 // Change the numbers or the published terms and this together.

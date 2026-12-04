@@ -2,8 +2,8 @@ import { KLARNA_PERCENT, KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
 import { applicationFeeCents, PAYMENT_CHOICES, STRIPE_METHOD_FOR_CHOICE } from "./fees.js";
 import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
-import { CASHBACK_OFFER_VERSION } from "./cashback-config.js";
-import { familyCashbackOffer, clubCashback, familyCashbackList } from "./cashback.js";
+import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS } from "./cashback-config.js";
+import { familyCashbackOffer, clubCashback, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -140,6 +140,118 @@ async function expectedPayoutDates(env, payments) {
   return found;
 }
 __name(expectedPayoutDates, "expectedPayoutDates");
+// Every page of a list at the processor, oldest request first. Null when a
+// page fails or the list is longer than the pages allowed, so a caller never
+// works from part of a list without knowing.
+const PROCESSOR_LIST_PAGES = 10;
+async function stripeListAll(env, path) {
+  const rows = [];
+  let after = "";
+  for (let page = 0; page < PROCESSOR_LIST_PAGES; page++) {
+    const sep = path.includes("?") ? "&" : "?";
+    const res = await stripe(env, "GET", `${path}${sep}limit=100${after ? `&starting_after=${encodeURIComponent(after)}` : ""}`);
+    if (!res.ok || !Array.isArray(res.data?.data)) return null;
+    rows.push(...res.data.data);
+    if (!res.data.has_more || !res.data.data.length) return rows;
+    after = res.data.data[res.data.data.length - 1].id;
+  }
+  return null;
+}
+__name(stripeListAll, "stripeListAll");
+// What the processor knows about a club's payments that the Worker's own
+// records do not: refunds, disputes, and cash back already sent. The
+// processor is the only record of what was sent. A refund or transfer counts
+// as cash back once a person has marked it sent, which labels it there.
+//
+// Returns { adjustments, club_sent_cents } in the shape cashback.js takes, or
+// null when the processor could not be read in full. Reads only.
+async function cashbackProcessorState(env, payments, clubAccountId) {
+  try {
+    const byIntent = {};
+    for (const p of payments) if (p.stripe_payment_intent) byIntent[p.stripe_payment_intent] = p.id;
+    const [refunds, disputes, transfers] = await Promise.all([
+      stripeListAll(env, "/refunds"),
+      stripeListAll(env, "/disputes"),
+      clubAccountId ? stripeListAll(env, `/transfers?destination=${encodeURIComponent(clubAccountId)}`) : Promise.resolve(void 0)
+    ]);
+    if (!refunds || !disputes || transfers === null) return null;
+    const adjustments = {};
+    const entry = (intent) => {
+      const id = byIntent[typeof intent === "string" ? intent : intent && intent.id];
+      if (!id) return null;
+      return adjustments[id] || (adjustments[id] = { refunded_cents: 0, disputed: false, cashback_sent_cents: 0 });
+    };
+    for (const r of refunds) {
+      if (r.status === "failed" || r.status === "canceled") continue;
+      const e = entry(r.payment_intent);
+      if (!e || !Number.isInteger(r.amount)) continue;
+      if (r.metadata && r.metadata[CASHBACK_LABEL] === "family") e.cashback_sent_cents += r.amount;
+      else e.refunded_cents += r.amount;
+    }
+    for (const d of disputes) {
+      // A dispute the club won leaves the payment standing.
+      if (d.status === "won") continue;
+      const e = entry(d.payment_intent);
+      if (e) e.disputed = true;
+    }
+    let clubSent;
+    if (transfers) {
+      clubSent = 0;
+      for (const t of transfers) {
+        if (t.metadata && t.metadata[CASHBACK_LABEL] === "club" && Number.isInteger(t.amount)) {
+          clubSent += t.amount - (Number.isInteger(t.amount_reversed) ? t.amount_reversed : 0);
+        }
+      }
+    }
+    return { adjustments, club_sent_cents: clubSent };
+  } catch (e) {
+    console.error(`Cash back: could not read the processor: ${e && e.message}`);
+    return null;
+  }
+}
+__name(cashbackProcessorState, "cashbackProcessorState");
+// Who may see and record cash back: PlayFund staff only.
+async function requirePlayfundAdmin(request, env) {
+  const authHeader = request.headers.get("Authorization") || "";
+  const token = authHeader.replace("Bearer ", "").trim();
+  if (!token) return err("Authorization required", 401);
+  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+    headers: { "apikey": env.SUPABASE_ANON_KEY, "Authorization": `Bearer ${token}` }
+  });
+  if (!userRes.ok) return err("Invalid token", 401);
+  const userData = await userRes.json();
+  const profileRes = await supabase(env, "GET", `/user_profiles?id=eq.${userData.id}&select=role`);
+  if (profileRes.data?.[0]?.role !== "playfund_admin") return err("Forbidden", 403);
+  return null;
+}
+__name(requirePlayfundAdmin, "requirePlayfundAdmin");
+// A club's teams, athletes and succeeded payments, as the cash back sums need them.
+async function clubCashbackRows(env, clubId) {
+  const teamsRes = await supabase(env, "GET", `/teams?select=id,name,season_start&club_id=eq.${clubId}`);
+  const teams = teamsRes.data || [];
+  const teamIds = teams.map((t) => t.id);
+  let athletes = [];
+  let payments = [];
+  if (teamIds.length) {
+    const athRes = await supabase(
+      env,
+      "GET",
+      `/athletes?select=id,name,team_id,parent_email&team_id=in.(${teamIds.join(",")})`
+    );
+    athletes = athRes.data || [];
+    const athleteIds = athletes.map((a) => a.id);
+    if (athleteIds.length) {
+      const paymentsRes = await supabase(
+        env,
+        "GET",
+        `/payments?select=id,created_at,amount_cents,status,payment_method,athlete_id,stripe_payment_intent&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
+      );
+      payments = paymentsRes.data || [];
+    }
+  }
+  return { teams, athletes, payments };
+}
+__name(clubCashbackRows, "clubCashbackRows");
 async function stripeV2(env, method, path, body) {
   const res = await fetch(`https://api.stripe.com/v2${path}`, {
     method,
@@ -1894,51 +2006,92 @@ var index_default = {
       }), { clubs: 0, teams: 0, athletes: 0, funded: 0, fronted_cents: 0, collected_cents: 0 });
       return json({ clubs: enriched, totals });
     }
-    // What each family and the club have earned in cash back, for the person
-    // who sends it. PlayFund staff only: it lists parent emails and the
-    // processor's reference for a payment. Nothing here moves money.
+    // What each family and the club have earned in cash back, what has been
+    // sent and what is left, for the person who sends it. PlayFund staff
+    // only: it lists parent emails and the processor's reference for a
+    // payment. Nothing here moves money.
     if (method === "GET" && path.startsWith("/admin/clubs/") && path.endsWith("/cashback")) {
       const clubId = path.split("/")[3];
       if (!clubId) return err("Club ID required");
-      const authHeader = request.headers.get("Authorization") || "";
-      const token = authHeader.replace("Bearer ", "").trim();
-      if (!token) return err("Authorization required", 401);
-      const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
-        headers: { "apikey": env.SUPABASE_ANON_KEY, "Authorization": `Bearer ${token}` }
-      });
-      if (!userRes.ok) return err("Invalid token", 401);
-      const userData = await userRes.json();
-      const profileRes = await supabase(env, "GET", `/user_profiles?id=eq.${userData.id}&select=role`);
-      if (profileRes.data?.[0]?.role !== "playfund_admin") return err("Forbidden", 403);
-      const teamsRes = await supabase(env, "GET", `/teams?select=id,name,season_start&club_id=eq.${clubId}`);
-      const teams = teamsRes.data || [];
-      const teamIds = teams.map((t) => t.id);
-      let athletes = [];
-      let payments = [];
-      if (teamIds.length) {
-        const athRes = await supabase(
-          env,
-          "GET",
-          `/athletes?select=id,name,team_id,parent_email&team_id=in.(${teamIds.join(",")})`
-        );
-        athletes = athRes.data || [];
-        const athleteIds = athletes.map((a) => a.id);
-        if (athleteIds.length) {
-          const paymentsRes = await supabase(
-            env,
-            "GET",
-            `/payments?select=id,amount_cents,status,payment_method,athlete_id,stripe_payment_intent&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
-          );
-          payments = paymentsRes.data || [];
-        }
-      }
-      const families = familyCashbackList(payments, athletes, teams, todayInUS());
+      const refused = await requirePlayfundAdmin(request, env);
+      if (refused) return refused;
+      const clubRes = await supabase(env, "GET", `/clubs?select=id,stripe_account_id&id=eq.${clubId}`);
+      const { teams, athletes, payments } = await clubCashbackRows(env, clubId);
+      const state = await cashbackProcessorState(env, payments, clubRes.data?.[0]?.stripe_account_id || null);
+      const adjustments = state ? state.adjustments : void 0;
+      const families = familyCashbackList(payments, athletes, teams, todayInUS(), adjustments);
       return json({
         offer_version: CASHBACK_OFFER_VERSION,
-        club: clubCashback(payments),
+        // False when refunds, disputes and what was sent could not be read.
+        // The amounts below are then too high and nothing should be sent.
+        processor_read: !!state,
+        club: clubCashback(payments, { adjustments, sent_cents: state ? state.club_sent_cents : void 0 }),
         families,
-        family_total_cents: families.reduce((sum, f) => sum + f.cashback_cents, 0)
+        family_total_cents: families.reduce((sum, f) => sum + f.cashback_cents, 0),
+        family_left_cents: families.reduce((sum, f) => sum + f.left_cents, 0)
       });
+    }
+    // Record that a cash back was sent. A person sends the money at the
+    // processor, then gives its reference here. This checks the reference is
+    // what it claims to be and labels it at the processor, which is the only
+    // record kept. It moves no money.
+    if (method === "POST" && path.startsWith("/admin/clubs/") && path.endsWith("/cashback/sent")) {
+      const clubId = path.split("/")[3];
+      if (!clubId) return err("Club ID required");
+      const refused = await requirePlayfundAdmin(request, env);
+      if (refused) return refused;
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return err("Invalid JSON");
+      }
+      const reference = typeof body.reference === "string" ? body.reference.trim() : "";
+      if (!/^[A-Za-z0-9_]{6,80}$/.test(reference)) return err("Paste the reference the processor gave for what you sent.");
+      const label = { [CASHBACK_LABEL]: body.kind, [`${CASHBACK_LABEL}_offer`]: CASHBACK_OFFER_VERSION, [`${CASHBACK_LABEL}_marked`]: todayInUS() };
+      if (body.kind === "family") {
+        if (!reference.startsWith("re_")) return err("A family's cash back is a refund. Its reference starts with re_.");
+        const { payments } = await clubCashbackRows(env, clubId);
+        const payment = payments.find((p) => p.id === body.payment_id);
+        if (!payment || !payment.stripe_payment_intent) return err("That payment is not one of this club's.", 404);
+        const found = await stripe(env, "GET", `/refunds/${encodeURIComponent(reference)}`);
+        if (!found.ok) return err("The processor has no refund with that reference.", 404);
+        const refund = found.data;
+        const intent = typeof refund.payment_intent === "string" ? refund.payment_intent : refund.payment_intent?.id;
+        if (intent !== payment.stripe_payment_intent) return err("That refund is on a different payment from the one listed for this family.");
+        if (refund.status === "failed" || refund.status === "canceled") return err("That refund did not go through.");
+        if (refund.metadata && refund.metadata[CASHBACK_LABEL]) return err("That refund is already marked as sent.", 409);
+        if (!Number.isInteger(refund.amount) || refund.amount > FAMILY_CASHBACK_CAP_CENTS) {
+          return err("That refund is larger than a family can earn in cash back, so it was not marked.");
+        }
+        const saved = await stripe(env, "POST", `/refunds/${encodeURIComponent(reference)}`, { metadata: label });
+        if (!saved.ok) return err("The processor did not accept the label. Nothing was marked.", 502);
+        return json({
+          marked: true,
+          amount_cents: refund.amount,
+          // The refund should come from PlayFund's balance. If it pulled the
+          // club's share back as well, the club paid for it.
+          warning: refund.transfer_reversal ? "This refund also took money back from the club. The club needs to be made whole." : null
+        });
+      }
+      if (body.kind === "club") {
+        if (!reference.startsWith("tr_")) return err("A club's cash back is a transfer. Its reference starts with tr_.");
+        const clubRes = await supabase(env, "GET", `/clubs?select=id,stripe_account_id&id=eq.${clubId}`);
+        const account = clubRes.data?.[0]?.stripe_account_id;
+        if (!account) return err("This club has no account at the processor.", 404);
+        const found = await stripe(env, "GET", `/transfers/${encodeURIComponent(reference)}`);
+        if (!found.ok) return err("The processor has no transfer with that reference.", 404);
+        const transfer = found.data;
+        const destination = typeof transfer.destination === "string" ? transfer.destination : transfer.destination?.id;
+        if (destination !== account) return err("That transfer went to a different club.");
+        if (transfer.source_transaction) return err("That transfer is a family's payment reaching the club, not cash back.");
+        if (transfer.reversed) return err("That transfer was reversed.");
+        if (transfer.metadata && transfer.metadata[CASHBACK_LABEL]) return err("That transfer is already marked as sent.", 409);
+        const saved = await stripe(env, "POST", `/transfers/${encodeURIComponent(reference)}`, { metadata: label });
+        if (!saved.ok) return err("The processor did not accept the label. Nothing was marked.", 502);
+        return json({ marked: true, amount_cents: transfer.amount, warning: null });
+      }
+      return err("kind must be 'family' or 'club'");
     }
     if (method === "GET" && path.startsWith("/admin/clubs/") && path.endsWith("/payments")) {
       const clubId = path.split("/")[3];
@@ -2191,11 +2344,18 @@ var index_default = {
         const paymentsRes = await supabase(
           env,
           "GET",
-          `/payments?select=amount_cents,status,payment_method&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
+          `/payments?select=id,created_at,amount_cents,status,payment_method,stripe_payment_intent&athlete_id=in.(${athleteIds.join(",")})&status=eq.succeeded`
         );
         succeededPayments = paymentsRes.data || [];
         collected_cents = succeededPayments.reduce((sum, p) => sum + (p.amount_cents || 0), 0);
       }
+      // Refunds and disputes come off what the club has earned. If the
+      // processor cannot be read the figure is shown without them and marked
+      // as not final.
+      const cashbackState = succeededPayments.some((p) => p.payment_method === "klarna")
+        ? await cashbackProcessorState(env, succeededPayments, null) : { adjustments: {} };
+      const foundingCashback = clubCashback(succeededPayments, { adjustments: cashbackState ? cashbackState.adjustments : void 0 });
+      if (foundingCashback) foundingCashback.after_refunds = !!cashbackState;
       return json({
         club: {
           ...club,
@@ -2203,8 +2363,9 @@ var index_default = {
           default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
           family_cashback: familyCashbackOffer(),
           // Founding Club Cash Back earned so far: a percentage of the dues
-          // families paid in installments. Null when the offer is off.
-          founding_cashback: clubCashback(succeededPayments),
+          // families paid in installments in the club's first season. Null
+          // when the offer is off.
+          founding_cashback: foundingCashback,
           teams: teamsWithAthletes
         },
         stats: { total_athletes: totalAthletes, funded_athletes: fundedAthletes, fronted_cents, collected_cents }
@@ -3107,11 +3268,30 @@ var index_default = {
         `/teams?id=eq.${athlete.team_id}&select=name,dues_cents`
       );
       const team = teamRes.data?.[0] || {};
+      // What the rest of this athlete's family has already paid at the club,
+      // so the page holds a second child to the family cash back cap on any
+      // device. Only the total leaves here: no email, no sibling's name.
+      let familyPaidElsewhere = 0;
+      if (familyCashbackOffer() && athlete.club_id) {
+        const familyRes = await supabase(env, "GET", `/athletes?select=id,parent_email&club_id=eq.${athlete.club_id}`);
+        const clubAthletes = familyRes.data || [];
+        const self = clubAthletes.find((a) => a.id === athlete.id);
+        const others = self && self.parent_email ? clubAthletes.filter((a) => a.id !== athlete.id && a.parent_email) : [];
+        if (others.length) {
+          const othersPaid = await supabase(
+            env,
+            "GET",
+            `/payments?select=amount_cents,status,athlete_id&athlete_id=in.(${others.map((a) => a.id).join(",")})&status=eq.succeeded`
+          );
+          familyPaidElsewhere = familyPaidElsewhereCents(self, others, othersPaid.data || []);
+        }
+      }
       return json({
         athlete: {
           ...athlete,
           team_name: team.name,
-          dues: (team.dues_cents || 0) / 100
+          dues: (team.dues_cents || 0) / 100,
+          family_paid_elsewhere_cents: familyPaidElsewhere
         },
         payments
       });

@@ -134,7 +134,7 @@ const decode = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&qu
 // the new name.
 const OWN_TAGS = new Set(["div", "span", "p", "b", "small", "button", "input", "option", "svg", "path", "circle", "line", "polyline", "rect"]);
 const OWN_ATTRS = new Set([
-  "class", "style", "title", "type", "placeholder", "value", "inputmode", "aria-label", "onclick", "oninput", "data-payout-for",
+  "class", "style", "title", "type", "placeholder", "value", "inputmode", "aria-label", "onclick", "oninput", "data-payout-for", "data-kind", "data-payment",
   "viewbox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
   "d", "cx", "cy", "r", "rx", "x", "y", "x1", "y1", "x2", "y2", "width", "height", "points"
 ]);
@@ -434,7 +434,8 @@ test("club registration: a refusal shows the Worker's reason, as text", async ()
 
 // A parent's device with saved athletes at one club.
 function parentPage(athletes, teamFields = {}) {
-  const p = openPage();
+  // The payment screen asks the Worker what the rest of the family has paid.
+  const p = openPage({ answers: [[/^\/athlete\/[^/]+$/, { data: { athlete: { family_paid_elsewhere_cents: 100000 } } }]] });
   const theClub = club({ name: typed("club_name"), teams: [team({ name: typed("team_name"), dues: 500, ...teamFields })] });
   p.app.clubCache.TESTCLB = theClub;
   p.app.state.athletes = athletes.map((fields) => row({ clubId: "club_1", teamId: "team_1", paymentStatus: null, history: null, ...fields }));
@@ -554,16 +555,18 @@ test("staff: one club, its teams, its payments and its cash back", async () => {
     row({ created_at: typedDate("created_at") })
   ];
   const cashback = {
-    club: { percent: 1, installment_cents: 120000, earned_cents: 1200 },
+    processor_read: true,
+    club: { percent: 1, installment_cents: 120000, earned_cents: 1200, season_ends: typed("cashback_season_ends"), sent_cents: 200, left_cents: 1000 },
     family_total_cents: 1650,
+    family_left_cents: 1150,
     families: [
       {
         parent_email: typed("cashback_email"), athlete_names: [typed("cashback_athlete")],
-        paid_cents: 120000, cashback_cents: 1000, ready: true,
+        paid_cents: 120000, cashback_cents: 1000, sent_cents: 500, left_cents: 500, refunded_cents: 2500, disputed: true, ready: true,
         send_against: { payment_id: "payment_1", processor_payment: typed("cashback_reference"), payment_method: typed("cashback_method"), amount_cents: 120000 }
       },
       {
-        parent_email: null, athlete_names: [], paid_cents: 65000, cashback_cents: 650, ready: false,
+        parent_email: null, athlete_names: [], paid_cents: 65000, cashback_cents: 650, sent_cents: 0, left_cents: 650, ready: false,
         send_against: { payment_id: typed("cashback_payment_id"), processor_payment: null, payment_method: "klarna", amount_cents: 65000 }
       }
     ]
@@ -578,7 +581,47 @@ test("staff: one club, its teams, its payments and its cash back", async () => {
   const shown = p.shown();
   for (const field of ["team_name", "athlete_name", "amount", "payment_method", "status"]) showsAsTyped(shown, typed(field), field);
   showsAsTyped(shown, typedDate("created_at"), "a date the page could not read");
-  for (const field of ["cashback_email", "cashback_athlete", "cashback_reference", "cashback_method", "cashback_payment_id"]) showsAsTyped(shown, typed(field), field);
+  for (const field of ["cashback_email", "cashback_athlete", "cashback_reference", "cashback_method", "cashback_payment_id", "cashback_season_ends"]) showsAsTyped(shown, typed(field), field);
+
+  // Marking one sent: the Worker's refusal and its warning are shown as text.
+  for (const answer of [
+    { status: 400, data: { error: typed("mark_error") } },
+    { data: { marked: true, warning: typed("mark_warning") } }
+  ]) {
+    const m = openPage({ answers: [
+      [/payments$/, { data: { payments: [] } }],
+      [/cashback$/, { data: cashback }],
+      [/cashback\/sent$/, answer]
+    ] });
+    m.app.adminSession = "placeholder-session";
+    m.app.openAdminClubDetail(staffClub());
+    await m.settle();
+    // The row's own box and message line, as the button finds them.
+    const input = { value: typed("mark_reference") };
+    const message = { textContent: "", style: {} };
+    const button = {
+      disabled: false,
+      getAttribute: (name) => (name === "data-kind" ? "family" : "payment_1"),
+      closest: () => ({ querySelector: (selector) => (selector === ".cashback-ref" ? input : message) })
+    };
+    await m.app.markCashbackSent(button);
+    await m.settle();
+    m.shown();
+    // Written with textContent, so it can only ever be text.
+    assert.ok(message.textContent.includes(typed(answer.data.error ? "mark_error" : "mark_warning")), "what the Worker said about marking is shown");
+    assert.equal(button.disabled, false);
+  }
+
+  // The processor could not be read: amounts are shown, with no way to mark.
+  const unread = openPage({ answers: [
+    [/payments$/, { data: { payments: [] } }],
+    [/cashback$/, { data: { ...cashback, processor_read: false } }]
+  ] });
+  unread.app.adminSession = "placeholder-session";
+  unread.app.openAdminClubDetail(staffClub());
+  await unread.settle();
+  unread.shown();
+  assert.ok(!unread.byId("adminClubCashbackList").innerHTML.includes("markCashbackSent"), "nothing can be marked sent from amounts that were not checked");
 
   const failed = openPage({ answers: [
     [/payments$/, { status: 500, data: { error: typed("error") } }],

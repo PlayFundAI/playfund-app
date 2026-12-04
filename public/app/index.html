@@ -4354,8 +4354,13 @@ var usStates = ["Virginia"];
     return { cents: cents, full: !(cents > 0), amount: fmtCashbackCents(Math.max(cents, 0)), percent: offer.percent, cap: fmtCashbackCents(offer.cap_cents) };
   }
   // What this family has already paid for its other athletes at the same
-  // club, from the athletes saved on this device.
+  // club: the larger of what the Worker reports for the parent's email and
+  // what the athletes saved on this device add up to.
   function familyPaidElsewhere(athlete){
+    var known = athlete && athlete.familyPaidElsewhereCents > 0 ? athlete.familyPaidElsewhereCents / 100 : 0;
+    return Math.max(known, familyPaidOnThisDevice(athlete));
+  }
+  function familyPaidOnThisDevice(athlete){
     var total = 0;
     (state.athletes || []).forEach(function(other){
       if(!athlete || other.id === athlete.id || other.clubId !== athlete.clubId) return;
@@ -4373,6 +4378,10 @@ var usStates = ["Virginia"];
     var offer = club && club.founding_cashback;
     if(!offer || !(offer.percent > 0)){ el.style.display = 'none'; el.textContent = ''; return; }
     var terms = 'You get ' + offer.percent + '% of the dues your families pay in installments, sent after your first season. Refunded or disputed payments are taken out before we send it.';
+    if(offer.season_ends){
+      var ends = new Date(offer.season_ends + 'T12:00:00');
+      if(!isNaN(ends)) terms += ' Your first season runs to ' + ends.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '.';
+    }
     el.textContent = offer.earned_cents > 0
       ? 'Founding Club Cash Back so far: ' + fmtCashbackCents(offer.earned_cents) + '. ' + terms
       : 'Founding Club Cash Back: ' + terms.charAt(0).toLowerCase() + terms.slice(1);
@@ -5167,6 +5176,43 @@ var usStates = ["Virginia"];
     openAthleteDetail(localAthleteId);
   }
 
+  // PlayFund Cash on the payment screen, shown at the price.
+  function renderParentCashback(athlete, ct){
+  var cashbackEl = document.getElementById('parentCashback');
+  var cashback = familyCashbackFor(ct.club, ct.team.dues, familyPaidElsewhere(athlete));
+  if(cashbackEl){
+    if(cashback && cashback.full){
+      document.getElementById('parentCashbackAmt').textContent = 'Your family has already earned its ' + cashback.cap + ' of PlayFund Cash.';
+      document.getElementById('parentCashbackTerms').textContent = 'It is ' + cashback.percent + '% back, up to ' + cashback.cap + ' per family.';
+      cashbackEl.style.display = '';
+    } else if(cashback){
+      document.getElementById('parentCashbackAmt').textContent = 'Get ' + cashback.amount + ' back with PlayFund Cash.';
+      document.getElementById('parentCashbackTerms').textContent =
+        cashback.percent + '% of your registration, up to ' + cashback.cap + ' per family, however you pay. ' +
+        'We send it back to the payment you used after the season starts.';
+      cashbackEl.style.display = '';
+    } else {
+      cashbackEl.style.display = 'none';
+    }
+  }
+  }
+  // Ask the Worker what the rest of the family has already paid at this
+  // club, so a second child is held to the family cap on a device that has
+  // never seen the first. Only a total comes back.
+  async function refreshFamilyPaid(athlete, ct){
+    if(!athlete || !athlete.supabaseId) return;
+    try {
+      var res = await fetch(WORKER_URL + '/athlete/' + encodeURIComponent(athlete.supabaseId));
+      if(!res.ok) return;
+      var data = await res.json();
+      var cents = data.athlete && data.athlete.family_paid_elsewhere_cents;
+      if(!(cents >= 0) || cents === athlete.familyPaidElsewhereCents) return;
+      athlete.familyPaidElsewhereCents = cents;
+      saveAthletes(state.athletes);
+      if(state.activeAthleteId === athlete.id) renderParentCashback(athlete, ct);
+    } catch(e){}
+  }
+
   function openAthleteDetail(athleteId){
     var athlete = state.athletes.find(function(a){ return a.id === athleteId; });
     if(!athlete) return;
@@ -5206,23 +5252,8 @@ var usStates = ["Virginia"];
     var bankNoteEl = document.getElementById('bankLongerNote');
     if(bankNoteEl) bankNoteEl.style.display = ct.team.bank_takes_longer ? '' : 'none';
     // PlayFund Cash on this registration, shown at the price.
-    var cashbackEl = document.getElementById('parentCashback');
-    var cashback = familyCashbackFor(ct.club, ct.team.dues, familyPaidElsewhere(athlete));
-    if(cashbackEl){
-      if(cashback && cashback.full){
-        document.getElementById('parentCashbackAmt').textContent = 'Your family has already earned its ' + cashback.cap + ' of PlayFund Cash.';
-        document.getElementById('parentCashbackTerms').textContent = 'It is ' + cashback.percent + '% back, up to ' + cashback.cap + ' per family.';
-        cashbackEl.style.display = '';
-      } else if(cashback){
-        document.getElementById('parentCashbackAmt').textContent = 'Get ' + cashback.amount + ' back with PlayFund Cash.';
-        document.getElementById('parentCashbackTerms').textContent =
-          cashback.percent + '% of your registration, up to ' + cashback.cap + ' per family, however you pay. ' +
-          'We send it back to the payment you used after the season starts.';
-        cashbackEl.style.display = '';
-      } else {
-        cashbackEl.style.display = 'none';
-      }
-    }
+    renderParentCashback(athlete, ct);
+    refreshFamilyPaid(athlete, ct);
     // Shallow-copy the team so we can safely set a display name without mutating
     // the shared clubs/teams dataset (ct.team is a direct reference into it).
     state.parentClub = Object.assign({}, ct.team, { name: ct.club.name + ' \u2014 ' + ct.team.name });
@@ -6380,6 +6411,15 @@ var usStates = ["Virginia"];
   // What the club and each family have earned in cash back. It is sent by
   // hand at the payment processor, so this list is a worksheet: it does not
   // know what has already been sent.
+  // One line of the staff list's "mark sent" control: a box for the
+  // processor's reference and a button. Nothing here sends money.
+  function cashbackMarkControl(kind, paymentId, placeholder){
+    return '<div style="display:flex; gap:6px; margin-top:6px;">' +
+      '<input type="text" class="cashback-ref" placeholder="' + placeholder + '" style="flex:1; min-width:0; font-size:12.5px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; font-family:\'Inter\',sans-serif;">' +
+      '<button type="button" data-kind="' + kind + '" data-payment="' + escapeHtml(paymentId || '') + '" onclick="markCashbackSent(this)" style="font-size:12.5px; font-weight:700; padding:6px 10px; border:1px solid var(--fund-green); border-radius:8px; background:none; color:var(--fund-green); cursor:pointer; font-family:\'Inter\',sans-serif;">Mark sent</button>' +
+    '</div>' +
+    '<div class="cashback-ref-msg roster-age" style="display:none;"></div>';
+  }
   async function loadAdminClubCashback(clubId){
     var listEl = document.getElementById('adminClubCashbackList');
     if(!listEl) return;
@@ -6394,37 +6434,80 @@ var usStates = ["Virginia"];
       var data = await res.json();
       if(clubId !== adminDetailClubId) return;
       if(!res.ok){ listEl.innerHTML = note(data.error || 'Failed to load cash back.', '--unpaid'); return; }
+      var read = data.processor_read === true;
       var html = '';
+      if(!read) html += note('Refunds, disputes and what has already been sent could not be read from the processor. These amounts are too high. Do not send anything from this list until it loads without this message.', '--unpaid');
       if(data.club){
+        var club = data.club;
+        var clubLine = club.percent + '% of ' + fmtCashbackCents(club.installment_cents) + ' paid in installments' +
+          (club.season_ends ? ' · first season ends ' + club.season_ends : '') + ' · send after the first season';
+        var clubSent = read && club.sent_cents >= 0;
         html += '<div class="roster-row">' +
           '<div class="roster-name-block">' +
             '<div class="roster-name">Founding Club Cash Back</div>' +
-            '<div class="roster-age">' + escapeHtml(data.club.percent + '% of ' + fmtCashbackCents(data.club.installment_cents) + ' paid in installments · send after the first season, less refunds and disputes') + '</div>' +
+            '<div class="roster-age">' + escapeHtml(clubLine) + '</div>' +
+            (clubSent ? '<div class="roster-age">' + escapeHtml('Earned ' + fmtCashbackCents(club.earned_cents) + ' · sent ' + fmtCashbackCents(club.sent_cents)) + '</div>' : '') +
+            (read && club.left_cents > 0 ? cashbackMarkControl('club', '', 'tr_…') : '') +
           '</div>' +
-          '<div class="roster-right"><div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(data.club.earned_cents)) + '</div></div>' +
+          '<div class="roster-right">' +
+            '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(clubSent ? club.left_cents : club.earned_cents)) + '</div>' +
+            (clubSent ? '<div class="status-pill ' + (club.left_cents > 0 ? 'status-unpaid' : 'status-paid') + '" style="margin-top:3px;">' + (club.left_cents > 0 ? 'Left to send' : 'Sent') + '</div>' : '') +
+          '</div>' +
         '</div>';
       }
       var families = data.families || [];
       html += families.map(function(f){
         var against = f.send_against || {};
         var method = against.payment_method === 'klarna' ? 'installments' : against.payment_method === 'us_bank_account' ? 'bank' : (against.payment_method || 'card');
+        var left = read ? f.left_cents : f.cashback_cents;
+        var taken = (f.disputed ? ' · a payment is disputed' : '') + (f.refunded_cents > 0 ? ' · ' + fmtCashbackCents(f.refunded_cents) + ' refunded' : '');
+        var pill = !read ? ['status-unpaid', 'Not checked'] : !(left > 0) ? ['status-paid', 'Sent'] : f.ready ? ['status-paid', 'Ready'] : ['status-unpaid', 'Season not started'];
         return '<div class="roster-row">' +
           '<div class="roster-name-block">' +
             '<div class="roster-name">' + escapeHtml(f.parent_email || 'No parent email') + '</div>' +
-            '<div class="roster-age">' + escapeHtml((f.athlete_names || []).join(', ') + ' · paid ' + fmtCashbackCents(f.paid_cents) + ' · ' + method) + '</div>' +
-            '<div class="roster-age">' + escapeHtml('Send against ' + (against.processor_payment || 'payment ' + against.payment_id)) + '</div>' +
+            '<div class="roster-age">' + escapeHtml((f.athlete_names || []).join(', ') + ' · counts ' + fmtCashbackCents(f.paid_cents) + ' · ' + method + taken) + '</div>' +
+            '<div class="roster-age">' + escapeHtml('Earned ' + fmtCashbackCents(f.cashback_cents) + (read ? ' · sent ' + fmtCashbackCents(f.sent_cents || 0) : '')) + '</div>' +
+            (left > 0 ? '<div class="roster-age">' + escapeHtml('Send against ' + (against.processor_payment || 'payment ' + against.payment_id)) + '</div>' : '') +
+            (read && left > 0 ? cashbackMarkControl('family', against.payment_id, 're_…') : '') +
           '</div>' +
           '<div class="roster-right">' +
-            '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(f.cashback_cents)) + '</div>' +
-            '<div class="status-pill ' + (f.ready ? 'status-paid' : 'status-unpaid') + '" style="margin-top:3px;">' + (f.ready ? 'Ready' : 'Season not started') + '</div>' +
+            '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(left > 0 ? left : 0)) + '</div>' +
+            '<div class="status-pill ' + pill[0] + '" style="margin-top:3px;">' + pill[1] + '</div>' +
           '</div>' +
         '</div>';
       }).join('');
       if(!families.length) html += note('No family has earned PlayFund Cash yet.', '--ink-soft');
-      else html += note('Families total ' + fmtCashbackCents(data.family_total_cents || 0) + '. Send each one as a partial refund on the payment shown, and leave the transfer reversal off so it comes from PlayFund and not the club. This list does not know what has already been sent, or which payments were later refunded or disputed. Check each payment at the processor first.', '--ink-soft');
+      else html += note('Families: ' + fmtCashbackCents(data.family_total_cents || 0) + ' earned, ' + fmtCashbackCents(read ? (data.family_left_cents || 0) : (data.family_total_cents || 0)) + ' left to send. Send each one at the processor as a partial refund on the payment shown, with the transfer reversal left off so it comes from PlayFund and not the club. Then paste the refund reference here and mark it sent. Marking labels the refund at the processor, which is the only record kept. A refund that is not marked counts as an ordinary refund.', '--ink-soft');
       listEl.innerHTML = html;
     } catch(e){
       listEl.innerHTML = '<p style="font-size:12.5px; color:var(--unpaid);">Network error loading cash back.</p>';
+    }
+  }
+  // Record that a cash back was sent. The Worker checks the reference with
+  // the processor and labels it there. No money moves.
+  async function markCashbackSent(btn){
+    var block = btn.closest('.roster-name-block');
+    var input = block && block.querySelector('.cashback-ref');
+    var msg = block && block.querySelector('.cashback-ref-msg');
+    if(!input || !msg) return;
+    var say = function(text, bad){ msg.textContent = text; msg.style.color = bad ? 'var(--unpaid)' : ''; msg.style.display = ''; };
+    var reference = input.value.trim();
+    if(!reference){ say('Paste the reference the processor gave for what you sent.', true); return; }
+    var clubId = adminDetailClubId;
+    btn.disabled = true;
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId + '/cashback/sent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminSession },
+        body: JSON.stringify({ kind: btn.getAttribute('data-kind'), payment_id: btn.getAttribute('data-payment') || null, reference: reference })
+      });
+      var data = await res.json();
+      if(!res.ok){ say(data.error || 'That could not be marked.', true); btn.disabled = false; return; }
+      if(data.warning){ say('Marked. ' + data.warning, true); btn.disabled = false; return; }
+      if(clubId === adminDetailClubId) loadAdminClubCashback(clubId);
+    } catch(e){
+      say('Network error. Nothing was marked.', true);
+      btn.disabled = false;
     }
   }
 

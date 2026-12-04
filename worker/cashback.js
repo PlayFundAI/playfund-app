@@ -1,17 +1,24 @@
-// What a family and a club have earned in cash back.
-//
-// Two limits, both left to the person who sends the money: a payment that was
-// later refunded or disputed still counts here, because the Worker is never
-// told about refunds, and every succeeded payment counts, with no notion of
-// which season it belongs to.
+// What a family and a club have earned in cash back, what has been sent, and
+// what is left to send.
 //
 // Nothing here moves money. It works out amounts from payments that have
 // already succeeded, so a person can send them. Rates live in
 // cashback-config.js.
+//
+// The Worker's own records do not know about refunds or disputes. The caller
+// reads those from the processor and passes them in as `adjustments`:
+//
+//   { [payment id]: { refunded_cents, disputed, cashback_sent_cents } }
+//
+// refunded_cents is money refunded for any reason other than cash back. It no
+// longer counts as paid. A disputed payment counts for nothing. With no
+// adjustments every succeeded payment counts in full, which overstates what
+// is owed, so a caller that could not read the processor must say so.
 import {
   FAMILY_CASHBACK_PERCENT,
   FAMILY_CASHBACK_CAP_CENTS,
-  FOUNDING_CLUB_CASHBACK_PERCENT
+  FOUNDING_CLUB_CASHBACK_PERCENT,
+  FOUNDING_SEASON_MONTHS
 } from "./cashback-config.js";
 
 // The payment method name the processor reports for an installment payment.
@@ -21,13 +28,25 @@ function wholeCents(n) {
   return Number.isInteger(n) && n > 0 ? n : 0;
 }
 
+function percentOf(cents, fraction) {
+  return Math.round(Math.round(cents * fraction * 1e6) / 1e6);
+}
+
+// How much of a payment still counts once refunds and disputes are known.
+export function countedCents(payment, adjustments) {
+  const amount = wholeCents(payment && payment.amount_cents);
+  const adj = adjustments && payment ? adjustments[payment.id] : null;
+  if (!adj) return amount;
+  if (adj.disputed) return 0;
+  return Math.max(0, amount - wholeCents(adj.refunded_cents));
+}
+
 // Cash back on an amount a family paid. The cap is per family, so pass the
 // family's total, not one payment at a time.
 export function familyCashbackCents(paidCents) {
   const paid = wholeCents(paidCents);
   if (!paid || !(FAMILY_CASHBACK_PERCENT > 0)) return 0;
-  const earned = Math.round(Math.round(paid * FAMILY_CASHBACK_PERCENT * 1e6) / 1e6);
-  return Math.min(earned, FAMILY_CASHBACK_CAP_CENTS);
+  return Math.min(percentOf(paid, FAMILY_CASHBACK_PERCENT), FAMILY_CASHBACK_CAP_CENTS);
 }
 
 // What the page needs to describe the family offer, or null when it is off.
@@ -39,30 +58,75 @@ export function familyCashbackOffer() {
   };
 }
 
-// Founding Club Cash Back on a club's payments: a percentage of the
-// succeeded installment payments. Payments made in full earn the club none.
-export function clubCashback(payments) {
+// The day a club's first season ends: FOUNDING_SEASON_MONTHS after its first
+// succeeded payment of any kind. Null until the club has a dated payment.
+export function foundingSeasonEnd(payments) {
+  let first = null;
+  for (const p of payments || []) {
+    if (!p || p.status !== "succeeded" || typeof p.created_at !== "string") continue;
+    const t = Date.parse(p.created_at);
+    if (Number.isFinite(t) && (first === null || t < first)) first = t;
+  }
+  if (first === null) return null;
+  const end = new Date(first);
+  end.setUTCMonth(end.getUTCMonth() + FOUNDING_SEASON_MONTHS);
+  return end.toISOString();
+}
+
+// Founding Club Cash Back on a club's payments: a percentage of the succeeded
+// installment payments made in the club's first season. Payments made in
+// full earn the club none.
+//
+// options.adjustments: see the top of this file.
+// options.sent_cents: what has already been sent to the club, when known.
+export function clubCashback(payments, options = {}) {
   if (!(FOUNDING_CLUB_CASHBACK_PERCENT > 0)) return null;
+  const seasonEnd = foundingSeasonEnd(payments);
   let installmentCents = 0;
   for (const p of payments || []) {
-    if (p && p.status === "succeeded" && p.payment_method === INSTALLMENT_METHOD) {
-      installmentCents += wholeCents(p.amount_cents);
-    }
+    if (!p || p.status !== "succeeded" || p.payment_method !== INSTALLMENT_METHOD) continue;
+    // A payment with no date on record is counted rather than dropped.
+    if (seasonEnd && typeof p.created_at === "string" && p.created_at >= seasonEnd) continue;
+    installmentCents += countedCents(p, options.adjustments);
   }
-  return {
+  const earned = percentOf(installmentCents, FOUNDING_CLUB_CASHBACK_PERCENT);
+  const result = {
     percent: Math.round(FOUNDING_CLUB_CASHBACK_PERCENT * 1e4) / 100,
     installment_cents: installmentCents,
-    earned_cents: Math.round(Math.round(installmentCents * FOUNDING_CLUB_CASHBACK_PERCENT * 1e6) / 1e6)
+    earned_cents: earned,
+    season_ends: seasonEnd ? seasonEnd.slice(0, 10) : null
   };
+  if (Number.isInteger(options.sent_cents)) {
+    result.sent_cents = options.sent_cents;
+    result.left_cents = Math.max(0, earned - options.sent_cents);
+  }
+  return result;
 }
 
 // One family is one parent email within a club. An athlete with no parent
 // email on record is treated as a family of their own, so two such athletes
 // are never merged by accident.
-function familyKey(athlete) {
+export function familyKey(athlete) {
   const email = athlete && typeof athlete.parent_email === "string"
     ? athlete.parent_email.trim().toLowerCase() : "";
   return email ? `email:${email}` : `athlete:${athlete.id}`;
+}
+
+// What the rest of an athlete's family has already paid at the same club:
+// the other athletes with the same parent email. The payment page uses it to
+// hold a second child to the family cap on any device.
+export function familyPaidElsewhereCents(athlete, siblings, payments) {
+  if (!athlete) return 0;
+  const key = familyKey(athlete);
+  const siblingIds = new Set();
+  for (const a of siblings || []) {
+    if (a && a.id !== athlete.id && familyKey(a) === key) siblingIds.add(a.id);
+  }
+  let total = 0;
+  for (const p of payments || []) {
+    if (p && p.status === "succeeded" && siblingIds.has(p.athlete_id)) total += wholeCents(p.amount_cents);
+  }
+  return total;
 }
 
 // Every family's cash back for one club, for the person who sends it.
@@ -71,12 +135,13 @@ function familyKey(athlete) {
 // athletes: rows with id, name, team_id, parent_email.
 // teams: rows with id, season_start (YYYY-MM-DD or null).
 // today: YYYY-MM-DD.
+// adjustments: see the top of this file. Optional.
 //
-// Each family comes back with one payment to send the cash back against: the
-// largest one they made. `ready` is true once every team the family paid for
-// has started its season, because a registration cancelled before then earns
-// nothing.
-export function familyCashbackList(payments, athletes, teams, today) {
+// Each family comes back with what it earned, what has been sent, what is
+// left, and one payment to send against: the largest one still standing.
+// `ready` is true once every team the family paid for has started its season,
+// because a registration cancelled before then earns nothing.
+export function familyCashbackList(payments, athletes, teams, today, adjustments) {
   const athleteById = {};
   for (const a of athletes || []) athleteById[a.id] = a;
   const seasonStartByTeam = {};
@@ -93,31 +158,44 @@ export function familyCashbackList(payments, athletes, teams, today) {
       parent_email: athlete.parent_email || null,
       athlete_names: [],
       paid_cents: 0,
+      refunded_cents: 0,
+      disputed: false,
+      sent_cents: 0,
       payments: [],
       season_starts: []
     });
+    const adj = (adjustments && adjustments[p.id]) || {};
+    const counted = countedCents(p, adjustments);
     if (!family.athlete_names.includes(athlete.name)) family.athlete_names.push(athlete.name);
-    family.paid_cents += amount;
-    family.payments.push(p);
+    family.paid_cents += counted;
+    family.refunded_cents += adj.disputed ? 0 : Math.min(amount, wholeCents(adj.refunded_cents));
+    if (adj.disputed) family.disputed = true;
+    family.sent_cents += wholeCents(adj.cashback_sent_cents);
+    family.payments.push({ row: p, counted });
     family.season_starts.push(seasonStartByTeam[athlete.team_id] || null);
   }
 
   return Object.values(families).map((f) => {
-    const largest = f.payments.reduce((best, p) => (p.amount_cents > best.amount_cents ? p : best));
+    const largest = f.payments.reduce((best, p) => (p.counted > best.counted ? p : best));
     const ready = f.season_starts.every((d) => typeof d === "string" && d <= today);
+    const earned = familyCashbackCents(f.paid_cents);
     return {
       parent_email: f.parent_email,
       athlete_names: f.athlete_names.sort(),
       paid_cents: f.paid_cents,
-      cashback_cents: familyCashbackCents(f.paid_cents),
+      refunded_cents: f.refunded_cents,
+      disputed: f.disputed,
+      cashback_cents: earned,
+      sent_cents: f.sent_cents,
+      left_cents: Math.max(0, earned - f.sent_cents),
       ready,
       send_against: {
-        payment_id: largest.id,
-        processor_payment: largest.stripe_payment_intent || null,
-        payment_method: largest.payment_method || null,
-        amount_cents: largest.amount_cents
+        payment_id: largest.row.id,
+        processor_payment: largest.row.stripe_payment_intent || null,
+        payment_method: largest.row.payment_method || null,
+        amount_cents: largest.row.amount_cents
       }
     };
-  }).filter((f) => f.cashback_cents > 0)
+  }).filter((f) => f.cashback_cents > 0 || f.sent_cents > 0)
     .sort((a, b) => String(a.parent_email || "").localeCompare(String(b.parent_email || "")));
 }

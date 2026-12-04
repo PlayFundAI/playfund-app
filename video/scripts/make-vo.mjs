@@ -10,7 +10,7 @@
 // Keys come from the environment and are never written to disk, logged, or
 // committed. Export one in your shell before running; this script only reads it.
 import {execFileSync} from 'node:child_process';
-import {mkdirSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {build} from 'esbuild';
@@ -161,13 +161,22 @@ rmSync(tmp, {force: true});
 const camel = (id) => id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
 
 mkdirSync(voDir, {recursive: true});
-const durations = {};
+// VO_ONLY=act2-payout re-records that one beat and keeps every other clip
+// and its timing, so changing one line does not change the whole read.
+const only = (process.env.VO_ONLY ?? '').split(',').map((s) => s.trim()).filter(Boolean);
+const durations = only.length
+  ? {...JSON.parse(readFileSync(join(voDir, 'durations.json'), 'utf8')).seconds}
+  : {};
 let label = ENGINE;
 
 for (const beat of timeline) {
   const line = copy[camel(beat.id)]?.voice;
   if (!line) {
     console.log(`  ${beat.id}: no voice line, skipping`);
+    continue;
+  }
+  if (only.length && !only.includes(beat.id)) {
+    console.log(`  ${beat.id}: kept as recorded`);
     continue;
   }
 

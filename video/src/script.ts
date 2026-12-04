@@ -41,7 +41,9 @@ const envStr = (name: string, dflt: string) => (env[name] || '').trim() || dflt;
 // arithmetic on screen always holds: change duesPerAthlete and every figure in
 // the video follows.
 const duesPerAthlete = envNum('REMOTION_DUES', 1000);
-const serviceFeeBps = envNum('REMOTION_FEE_BPS', 800, 100, 2000); // 8%, the default in migrations/2026-09-16-default-fee-bps-800.sql
+// 10%, the standard rate on installments. The film shows a club whose
+// families all paid that way, which is the most a club gives up.
+const serviceFeeBps = envNum('REMOTION_FEE_BPS', 1000, 100, 2000);
 
 // Sized to a real club rather than a league. A treasurer at a 60-athlete club
 // does not see themselves in a 312-athlete roster, and eight names on screen
@@ -176,7 +178,12 @@ export const copy = {
   },
 
   act2Payout: {
-    voice: "The whole season lands in the club's account before it starts.",
+    // No line for now: the count-up plays without narration. The line that
+    // used to be here said when the money reaches the club's bank, which is
+    // the processor's date and not ours to promise. To narrate the beat
+    // again, put a line here that says only that the club is paid up front,
+    // then record it alone with VO_ONLY=act2-payout npm run vo.
+    voice: '',
   },
 
   act2Alongside: {

@@ -36,7 +36,7 @@
      &city=Charlotte,+NC
      &dues=1200                    season dues per athlete (1,200 also works)
      &athletes=64                  roster size (funded/deciding/declined scale)
-     &fee=800                      the club's rate in basis points (local
+     &fee=1000                     the club's rate in basis points (local
                                    server or one-file build only)
      &clubcode=NSS26               the club code families would type
      &guide=1                      presenter overlay, → to advance
@@ -139,7 +139,7 @@
     dues:     number('dues', 1000, 1, 50000),
     // A rate outside 1% to 20% is taken as a typing slip and the default is
     // shown, so a mistyped link cannot put a made-up rate on the dashboard.
-    feeBps:   (ON_LOCAL_SERVER || FROM_A_FILE) ? number('fee', 800, 100, 2000, true) : 800,
+    feeBps:   (ON_LOCAL_SERVER || FROM_A_FILE) ? number('fee', 1000, 100, 2000, true) : 1000,
     athletes: number('athletes', 58, 3, 500),
     hold:     number('hold', 5200, 1000, 60000),
     adminName:  text('admin', 'Dana Whitfield', 60),
@@ -327,6 +327,8 @@
     // Fixture copy of the Worker's DEFAULT_DEADLINE_DAYS_BEFORE_SEASON, so the
     // add-team form fills in its deadline the way the real one does.
     default_deadline_days_before_season: 7,
+    // Fixture copy of the Worker's PlayFund Cash offer for families.
+    family_cashback: { percent: 1, cap_cents: 1000 },
     teams: teams
   };
 
@@ -349,8 +351,21 @@
     });
     return c;
   }
+  // Fixture copy of the Worker's Founding Club Cash Back: 1% of the dues
+  // paid in installments.
+  function foundingCashback() {
+    var installmentCents = 0;
+    athletes.forEach(function (a) {
+      if (a.payment_method === 'klarna' &&
+          ['bnpl_active', 'bnpl_complete'].indexOf(a.payment_status) !== -1) {
+        installmentCents += duesCents;
+      }
+    });
+    return { percent: 1, installment_cents: installmentCents, earned_cents: Math.round(installmentCents * 0.01) };
+  }
   function authorizedClub() {
     var c = Object.assign({}, club);
+    c.founding_cashback = foundingCashback();
     c.teams = teams.map(function (t) {
       return Object.assign({}, t, { dues: t.dues_cents / 100 });
     });

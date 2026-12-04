@@ -548,26 +548,53 @@ test("staff: the club list, the work queue and the filter", async () => {
   none.shown();
 });
 
-test("staff: one club, its teams and its payments", async () => {
+test("staff: one club, its teams, its payments and its cash back", async () => {
   const payments = [
     row({ created_at: "2026-01-02T00:00:00Z", status: "succeeded" }),
     row({ created_at: typedDate("created_at") })
   ];
-  const p = openPage({ answers: [[/^\/admin\/clubs\/club_1\/payments$/, { data: { payments } }]] });
+  const cashback = {
+    club: { percent: 1, installment_cents: 120000, earned_cents: 1200 },
+    family_total_cents: 1650,
+    families: [
+      {
+        parent_email: typed("cashback_email"), athlete_names: [typed("cashback_athlete")],
+        paid_cents: 120000, cashback_cents: 1000, ready: true,
+        send_against: { payment_id: "payment_1", processor_payment: typed("cashback_reference"), payment_method: typed("cashback_method"), amount_cents: 120000 }
+      },
+      {
+        parent_email: null, athlete_names: [], paid_cents: 65000, cashback_cents: 650, ready: false,
+        send_against: { payment_id: typed("cashback_payment_id"), processor_payment: null, payment_method: "klarna", amount_cents: 65000 }
+      }
+    ]
+  };
+  const p = openPage({ answers: [
+    [/^\/admin\/clubs\/club_1\/payments$/, { data: { payments } }],
+    [/^\/admin\/clubs\/club_1\/cashback$/, { data: cashback }]
+  ] });
   p.app.adminSession = "placeholder-session";
   p.app.openAdminClubDetail(staffClub());
   await p.settle();
   const shown = p.shown();
   for (const field of ["team_name", "athlete_name", "amount", "payment_method", "status"]) showsAsTyped(shown, typed(field), field);
   showsAsTyped(shown, typedDate("created_at"), "a date the page could not read");
+  for (const field of ["cashback_email", "cashback_athlete", "cashback_reference", "cashback_method", "cashback_payment_id"]) showsAsTyped(shown, typed(field), field);
 
-  const failed = openPage({ answers: [[/payments$/, { status: 500, data: { error: typed("error") } }]] });
+  const failed = openPage({ answers: [
+    [/payments$/, { status: 500, data: { error: typed("error") } }],
+    [/cashback$/, { status: 500, data: { error: typed("cashback_error") } }]
+  ] });
   failed.app.adminSession = "placeholder-session";
   failed.app.openAdminClubDetail(staffClub());
   await failed.settle();
-  showsAsTyped(failed.shown(), typed("error"), "the Worker's error text");
+  const failedShown = failed.shown();
+  showsAsTyped(failedShown, typed("error"), "the Worker's error text");
+  showsAsTyped(failedShown, typed("cashback_error"), "the Worker's cash back error text");
 
-  const none = openPage({ answers: [[/payments$/, { data: { payments: [] } }]] });
+  const none = openPage({ answers: [
+    [/payments$/, { data: { payments: [] } }],
+    [/cashback$/, { data: { club: null, families: [], family_total_cents: 0 } }]
+  ] });
   none.app.adminSession = "placeholder-session";
   none.app.openAdminClubDetail(staffClub());
   await none.settle();

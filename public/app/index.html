@@ -6461,13 +6461,23 @@ var usStates = ["Virginia"];
         var method = against.payment_method === 'klarna' ? 'installments' : against.payment_method === 'us_bank_account' ? 'bank' : (against.payment_method || 'card');
         var left = read ? f.left_cents : f.cashback_cents;
         var taken = (f.disputed ? ' · a payment is disputed' : '') + (f.refunded_cents > 0 ? ' · ' + fmtCashbackCents(f.refunded_cents) + ' refunded' : '');
-        var pill = !read ? ['status-unpaid', 'Not checked'] : !(left > 0) ? ['status-paid', 'Sent'] : f.ready ? ['status-paid', 'Ready'] : ['status-unpaid', 'Season not started'];
+        var late = left > 0 && f.send_by_passed === true;
+        var pill = !read ? ['status-unpaid', 'Not checked'] : !(left > 0) ? ['status-paid', 'Sent'] : late ? ['status-unpaid', 'Past send-by date'] : f.ready ? ['status-paid', 'Ready'] : ['status-unpaid', 'Season not started'];
+        var sendBy = '';
+        if(left > 0 && f.send_by){
+          var sendByText = late ? 'Send-by date ' + f.send_by + ' has passed. A refund on a bank or installment payment may now be refused.'
+            : !f.ready && f.season_after_send_by === true ? 'Send by ' + f.send_by + '. The season starts after that, or has no date.'
+            : 'Send by ' + f.send_by;
+          var sendByWarn = late || (!f.ready && f.season_after_send_by === true);
+          sendBy = '<div class="roster-age"' + (sendByWarn ? ' style="color:var(--unpaid); font-weight:700;"' : '') + '>' + escapeHtml(sendByText) + '</div>';
+        }
         return '<div class="roster-row">' +
           '<div class="roster-name-block">' +
             '<div class="roster-name">' + escapeHtml(f.parent_email || 'No parent email') + '</div>' +
             '<div class="roster-age">' + escapeHtml((f.athlete_names || []).join(', ') + ' · counts ' + fmtCashbackCents(f.paid_cents) + ' · ' + method + taken) + '</div>' +
             '<div class="roster-age">' + escapeHtml('Earned ' + fmtCashbackCents(f.cashback_cents) + (read ? ' · sent ' + fmtCashbackCents(f.sent_cents || 0) : '')) + '</div>' +
             (left > 0 ? '<div class="roster-age">' + escapeHtml('Send against ' + (against.processor_payment || 'payment ' + against.payment_id)) + '</div>' : '') +
+            sendBy +
             (read && left > 0 ? cashbackMarkControl('family', against.payment_id, 're_…') : '') +
           '</div>' +
           '<div class="roster-right">' +
@@ -6477,7 +6487,7 @@ var usStates = ["Virginia"];
         '</div>';
       }).join('');
       if(!families.length) html += note('No family has earned PlayFund Cash yet.', '--ink-soft');
-      else html += note('Families: ' + fmtCashbackCents(data.family_total_cents || 0) + ' earned, ' + fmtCashbackCents(read ? (data.family_left_cents || 0) : (data.family_total_cents || 0)) + ' left to send. Send each one at the processor as a partial refund on the payment shown, with the transfer reversal left off so it comes from PlayFund and not the club. Then paste the refund reference here and mark it sent. Marking labels the refund at the processor, which is the only record kept. A refund that is not marked counts as an ordinary refund.', '--ink-soft');
+      else html += note('Families: ' + fmtCashbackCents(data.family_total_cents || 0) + ' earned, ' + fmtCashbackCents(read ? (data.family_left_cents || 0) : (data.family_total_cents || 0)) + ' left to send. Send each one at the processor as a partial refund on the payment shown, with the transfer reversal left off so it comes from PlayFund and not the club. Then paste the refund reference here and mark it sent. Marking labels the refund at the processor, which is the only record kept. A refund that is not marked counts as an ordinary refund. The send-by date is 150 days after the payment: the processor refuses a refund on a bank or installment payment after 180 days.', '--ink-soft');
       listEl.innerHTML = html;
     } catch(e){
       listEl.innerHTML = '<p style="font-size:12.5px; color:var(--unpaid);">Network error loading cash back.</p>';

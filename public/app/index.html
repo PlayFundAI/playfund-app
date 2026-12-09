@@ -4067,7 +4067,7 @@ var usStates = ["Virginia"];
     c.teams.forEach(function(team){
       var athletes = team.athletes || [];
       var dues = team.dues || (team.dues_cents ? team.dues_cents / 100 : 0);
-      var advanceCents = Math.round(dues * clubFeeRate() * 100);
+      var duesCents = Math.round(dues * 100);
 
       var teamFunded = 0, teamPending = 0;
       athletes.forEach(function(a){
@@ -4077,7 +4077,7 @@ var usStates = ["Virginia"];
         totalDuesCents += dues * 100;
         if(s === 'paid_full' || s === 'bnpl_active' || s === 'bnpl_complete'){
           totalFunded++; teamFunded++;
-          fundedCents += advanceCents;
+          fundedCents += clubShareCents(duesCents, a.payment_method);
         } else if(s === 'defaulted'){
           totalDefaulted++;
           defaultedCents += Math.round(dues * 100);
@@ -4322,7 +4322,7 @@ var usStates = ["Virginia"];
   }
 
   // Mirrors clubFeeBps/clubPayoutCents in worker/index.js. The rate is per
-  // club (clubs.fee_bps, set by a PlayFund admin); 500 is only a fallback for
+  // club (clubs.fee_bps, set by a PlayFund admin); 1000 is only a fallback for
   // a club whose rate was never set, never a published price. These screens
   // are shown after a club has signed up, so their real rate is the right
   // thing to use -- unlike the registration screens, which show dues rather
@@ -4331,6 +4331,28 @@ var usStates = ["Virginia"];
     var c = club || state.club;
     var bps = (c && c.fee_bps != null) ? c.fee_bps : 1000;
     return 1 - (bps / 10000);
+  }
+
+  // The club's share of one registration, in cents, by how the family paid.
+  // The club's own rate applies to installments only. Card and bank payments
+  // have their own fees, the same for every club. These numbers mirror
+  // worker/fee-config.js and the arithmetic mirrors worker/fees.js; a test in
+  // worker/app-text.test.mjs fails if the two drift apart.
+  var PAY_IN_FULL_FEES = {
+    cardPercent: 0.039, cardFixedCents: 30,
+    bankPercent: 0.01, bankProcessorPercent: 0.008, bankProcessorCapCents: 500
+  };
+  function clubShareCents(duesCents, method, club){
+    var fee;
+    if(method === 'klarna' || method === 'bnpl'){
+      return Math.round(duesCents * clubFeeRate(club));
+    } else if(method === 'us_bank_account' || method === 'ach' || method === 'bank'){
+      fee = duesCents * PAY_IN_FULL_FEES.bankPercent +
+        Math.min(duesCents * PAY_IN_FULL_FEES.bankProcessorPercent, PAY_IN_FULL_FEES.bankProcessorCapCents);
+    } else {
+      fee = duesCents * PAY_IN_FULL_FEES.cardPercent + PAY_IN_FULL_FEES.cardFixedCents;
+    }
+    return duesCents - Math.round(Math.round(fee * 1e6) / 1e6);
   }
 
   // PlayFund Cash: what a family gets back on one registration. The
@@ -4450,12 +4472,15 @@ var usStates = ["Virginia"];
     if(labelEl) labelEl.textContent = 'Roster \u00b7 ' + athletes.length + ' athlete' + (athletes.length!==1?'s':'');
 
     // Funded stats \u2014 computed from real per-athlete status, not placeholders.
-    var fundedCount = athletes.filter(function(a){
+    var fundedAthletes = athletes.filter(function(a){
       var s = a.payment_status || 'unpaid';
       return s !== 'unpaid' && s !== 'defaulted';
-    }).length;
+    });
+    var fundedCount = fundedAthletes.length;
     var totalCount = athletes.length;
-    var frontedAmt = Math.round(fundedCount * dues * clubFeeRate());
+    var frontedAmt = Math.round(fundedAthletes.reduce(function(sum, a){
+      return sum + clubShareCents(Math.round(dues * 100), a.payment_method);
+    }, 0) / 100);
     var pct = totalCount > 0 ? Math.round(fundedCount / totalCount * 100) : 0;
 
     var fracEl = document.getElementById('statFundedFraction');
@@ -6670,13 +6695,12 @@ var usStates = ["Virginia"];
 
       var athletes = liveTeam.athletes || [];
       var dues = liveTeam.dues_cents / 100;
-      var advanceAmt = Math.round(dues * clubFeeRate(data.club));
       var funded = 0, fronted = 0;
       athletes.forEach(function(a){
         var s = a.payment_status || 'unpaid';
         if(['paid_full','bnpl_active','bnpl_complete'].includes(s)){
           funded++;
-          fronted += advanceAmt;
+          fronted += Math.round(clubShareCents(Math.round(dues * 100), a.payment_method, data.club) / 100);
         }
       });
 

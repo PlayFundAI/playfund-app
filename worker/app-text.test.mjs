@@ -28,6 +28,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import { applicationFeeCents } from "./fees.js";
 
 const PAGE_NAME = "public/app/index.html";
 const page = readFileSync(new URL(`../${PAGE_NAME}`, import.meta.url), "utf8");
@@ -675,6 +676,28 @@ test("a toast shows its message as text", () => {
   p.shown();
   const toastElement = p.byId("toastStack").children[0];
   assert.equal(toastElement.found(".toast-text").textContent, typed("message"));
+});
+
+// ---------------------------------------------------------------------------
+// The club's share
+// ---------------------------------------------------------------------------
+test("the club's share follows how the family paid, and matches the Worker's fees", () => {
+  const p = openPage();
+  const share = (cents, method, club) => p.app.clubShareCents(cents, method, club);
+  for (const cents of [5000, 9000, 50000, 65000, 100000, 200000]) {
+    assert.equal(share(cents, "card"), cents - applicationFeeCents(cents, "card"), `card, ${cents}`);
+    assert.equal(share(cents, "us_bank_account"), cents - applicationFeeCents(cents, "bank"), `bank, ${cents}`);
+    assert.equal(
+      share(cents, "klarna", { fee_bps: 800 }),
+      cents - applicationFeeCents(cents, "klarna", { klarnaPercent: 0.08 }),
+      `installments, ${cents}`
+    );
+  }
+  // A club with no rate on record gets the standard rate, the Worker's default.
+  assert.equal(share(50000, "klarna", {}), 45000);
+  // $500 by card is $480.20 to the club, not the installment share.
+  assert.equal(share(50000, "card", { fee_bps: 1000 }), 48020);
+  assert.equal(share(50000, "us_bank_account", { fee_bps: 1000 }), 49100);
 });
 
 // ---------------------------------------------------------------------------

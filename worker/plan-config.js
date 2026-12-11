@@ -44,9 +44,16 @@ export const PLAN_TOTAL_OUTSTANDING_CEILING_CENTS = 500000;
 // The most PlayFund sends one club to make up for missed payments.
 export const PLAN_SHORTFALL_CAP_PER_CLUB_CENTS = 250000;
 
+// A checkout page for a plan payment stays open this long, the shortest the
+// processor allows plus a minute to spare. A plan whose first checkout was
+// opened within PLAN_PENDING_HOLD_MINUTES still counts toward the ceiling
+// above, because that checkout can still be paid.
+export const PLAN_CHECKOUT_SECONDS = 31 * 60;
+export const PLAN_PENDING_HOLD_MINUTES = 35;
+
 // Emails about a plan are sent only between these hours, US Eastern time
-// (from 8 a.m. up to 9 p.m.), and at most PLAN_MAX_CONTACTS of them in any
-// PLAN_CONTACT_PERIOD_DAYS days. Receipts are not counted.
+// (from 8 a.m. up to 9 p.m.), and at most PLAN_MAX_CONTACTS of them to one
+// family in any PLAN_CONTACT_PERIOD_DAYS days. Receipts are not counted.
 export const PLAN_CONTACT_START_HOUR = 8;
 export const PLAN_CONTACT_END_HOUR = 21;
 export const PLAN_MAX_CONTACTS = 2;

@@ -24,19 +24,21 @@ MIN_FEE_BPS = "605"
 APP_URL = "https://www.playfundai.com/app/"
 WORKER_URL = "https://playfund-worker.playfund.workers.dev"
 
-# Two schedules, dispatched in the worker's scheduled() handler on event.cron:
-#   0 13 * * *  daily reminder-email sweep  (runScheduledReminders), then the
-#               four-payment plan's daily run (runPlanSweep). 13:00 UTC is
-#               8 or 9 a.m. US Eastern, inside the hours plan emails may go.
-#   0 14 * * 1  Monday metrics digest       (runWeeklyMetrics)
+# Three schedules, dispatched in the worker's scheduled() handler on event.cron:
+#   0 13 * * *  daily reminder-email sweep      (runScheduledReminders)
+#   0 14 * * *  four-payment plan's daily run   (runPlanSweep). 14:00 UTC is
+#               9 or 10 a.m. US Eastern, an hour after the reminders and
+#               inside the hours plan emails may go, summer and winter.
+#   0 14 * * 1  Monday metrics digest           (runWeeklyMetrics)
 #
-# Different hours on purpose. Overlapping expressions fire the handler once per
-# expression, which is correct but reads as a duplicate run in the logs.
+# Overlapping expressions fire the handler once per expression, each with its
+# own event.cron. On Mondays the plan's run and the digest fire in the same
+# minute, as two separate runs.
 #
 # The daily sweep was previously configured only through the Cloudflare
 # dashboard and not declared here; it was matched against the live schedule via
 # the Cloudflare API before being added. The weekly expression also appears in
-# worker/index.js as WEEKLY_METRICS_CRON, and the two have to match or the
-# digest silently never sends.
+# worker/index.js as WEEKLY_METRICS_CRON, and the plan's as PLAN_SWEEP_CRON.
+# Each pair has to match, or that run silently never happens.
 [triggers]
-crons = ["0 13 * * *", "0 14 * * 1"]
+crons = ["0 13 * * *", "0 14 * * *", "0 14 * * 1"]

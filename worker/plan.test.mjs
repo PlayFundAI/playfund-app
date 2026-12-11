@@ -11,9 +11,10 @@ import {
   installmentFeeCents, clubShareCents, daysBetween, lastGraceDay, isPastGrace,
   planOutstandingCents, totalOutstandingCents, planFitsUnderCeiling,
   installmentsToCharge, installmentsToRemind, retryDue, installmentsToRetry,
-  installmentsToMarkMissed, secondNoticeDue, planStatusAfterPayment,
+  installmentsToReplay, installmentsToMarkMissed, redatedInstallments,
+  pendingHoldCents, secondNoticeDue, planStatusAfterPayment,
   clubShortfall, familyBlocked, inContactWindow, planContactTimes,
-  contactAllowed, dateMoveCheck
+  familyContactTimes, contactAllowed, dateMoveCheck
 } from "./plan.js";
 import {
   PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_RETRY_DAYS, PLAN_REMINDER_LEAD_DAYS,
@@ -26,7 +27,7 @@ import { KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
 const plan = (over = {}) => ({ id: "plan_1", status: "active", parent_email: "parent@family.invalid", total_cents: 65000, ...over });
 const inst = (number, over = {}) => ({
   id: `inst_${number}`, plan_id: "plan_1", number, amount_cents: 16250, due_date: "2026-03-01",
-  status: "due", attempts: 0, last_attempt_at: null, reminder_sent_at: null, shortfall_sent_cents: 0, ...over
+  status: "due", attempts: 0, attempt_state: null, last_attempt_at: null, reminder_sent_at: null, shortfall_sent_cents: 0, ...over
 });
 // Noon US Eastern on a given date, as the timestamp the database would hold.
 const noonEastern = (date) => `${date}T17:00:00Z`;
@@ -163,15 +164,26 @@ test("a payment is charged on its date, once, and only on an active plan", () =>
   assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-15").map((i) => i.number), [2]);
   // A day the sweep did not run is made up.
   assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-17").map((i) => i.number), [2]);
-  // Tried already: it is a retry now, not a first charge.
-  assert.deepEqual(installmentsToCharge(plan(), [inst(2, { due_date: "2026-03-15", attempts: 1 })], "2026-03-15"), []);
+  // Tried already: it is a retry or a repeat now, not a first charge.
+  for (const attempt_state of ["open", "declined", "error"]) {
+    assert.deepEqual(installmentsToCharge(plan(), [inst(2, { due_date: "2026-03-15", attempts: 1, attempt_state })], "2026-03-15"), [], attempt_state);
+  }
   for (const status of ["paused", "pending", "complete", "cancelled"]) {
     assert.deepEqual(installmentsToCharge(plan({ status }), rows, "2026-03-15"), [], status);
   }
   // Another plan's payments are not this plan's.
   assert.deepEqual(installmentsToCharge(plan({ id: "plan_2" }), rows, "2026-03-15"), []);
-  // Past the grace period it is missed, not charged.
-  assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-30").map((i) => i.number), [3]);
+  // A payment that was never tried is charged however late it is. It is
+  // never missed without a try.
+  assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-30").map((i) => i.number), [2, 3]);
+});
+
+test("the first payment is never charged, reminded, retried or repeated automatically", () => {
+  const first = (over) => [inst(1, { due_date: "2026-03-01", ...over })];
+  assert.deepEqual(installmentsToCharge(plan(), first(), "2026-03-01"), []);
+  assert.deepEqual(installmentsToRemind(plan(), first({ due_date: "2026-03-03" }), "2026-03-01"), []);
+  assert.deepEqual(installmentsToRetry(plan(), first({ status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-01") }), "2026-03-04"), []);
+  assert.deepEqual(installmentsToReplay(plan(), first({ attempts: 1, attempt_state: "open", last_attempt_at: noonEastern("2026-03-01") }), "2026-03-02"), []);
 });
 
 test("a reminder goes out two days before, once", () => {
@@ -208,9 +220,20 @@ test("a retry day the sweep did not run on is made up the next day", () => {
   assert.equal(retryDue(i, "2026-03-05"), true);
 });
 
-test("a charge that was tried but never answered is retried like a failed one", () => {
-  const i = inst(2, { due_date: "2026-03-01", status: "due", attempts: 1, last_attempt_at: noonEastern("2026-03-01") });
-  assert.equal(retryDue(i, "2026-03-04"), true);
+test("a charge with no outcome on record, or that could not be made, is repeated the next day and uses no retry day", () => {
+  for (const attempt_state of ["open", "error"]) {
+    const i = inst(2, { due_date: "2026-03-01", status: "due", attempts: 1, attempt_state, last_attempt_at: noonEastern("2026-03-01") });
+    assert.equal(retryDue(i, "2026-03-04"), false, attempt_state);
+    assert.deepEqual(installmentsToReplay(plan(), [i], "2026-03-01"), [], `${attempt_state}: not the same day`);
+    assert.deepEqual(installmentsToReplay(plan(), [i], "2026-03-02").map((x) => x.number), [2], attempt_state);
+    assert.deepEqual(installmentsToReplay(plan({ status: "paused" }), [i], "2026-03-02"), [], `${attempt_state}: not on a paused plan`);
+    // The same after an earlier decline.
+    const later = { ...i, status: "failed_retrying", attempts: 2, last_attempt_at: noonEastern("2026-03-04") };
+    assert.equal(retryDue(later, "2026-03-08"), false);
+    assert.deepEqual(installmentsToReplay(plan(), [later], "2026-03-05").map((x) => x.number), [2]);
+  }
+  assert.deepEqual(installmentsToReplay(plan(), [inst(2, { status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-01") })], "2026-03-02"), []);
+  assert.deepEqual(installmentsToReplay(plan(), [inst(2, { status: "paid", attempts: 1, attempt_state: "open" })], "2026-03-02"), []);
 });
 
 test("nothing is retried that was never tried, is paid, or is missed", () => {
@@ -235,16 +258,43 @@ test("payments past the grace period are marked missed, on active and paused pla
   const rows = [
     inst(1, { status: "paid" }),
     inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 5 }),
-    inst(3, { due_date: "2026-03-15" }),
+    inst(3, { due_date: "2026-03-15", status: "failed_retrying", attempts: 1 }),
     inst(4, { due_date: "2026-03-29" })
   ];
   assert.deepEqual(installmentsToMarkMissed(plan(), rows, "2026-03-15"), []);
   assert.deepEqual(installmentsToMarkMissed(plan(), rows, "2026-03-16").map((i) => i.number), [2]);
-  // Later payments of a paused plan follow, each 14 days after its own date.
+  // A payment that was already being retried when the plan paused follows,
+  // 14 days after its own date. One that was never tried does not.
   const paused = rows.map((i) => (i.number === 2 ? { ...i, status: "missed" } : i));
   assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-03-29"), []);
   assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-03-30").map((i) => i.number), [3]);
+  assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-06-01").map((i) => i.number), [3], "payment 4 was never tried");
   assert.deepEqual(installmentsToMarkMissed(plan({ status: "complete" }), rows, "2026-06-01"), []);
+});
+
+test("a plan that picks up again is re-dated from the day the missed payment was paid", () => {
+  const rows = [inst(1, { status: "paid" }), inst(2, { status: "paid" }), inst(3, { due_date: "2026-03-29" }), inst(4, { due_date: "2026-04-12" })];
+  assert.deepEqual(redatedInstallments(plan(), rows, "2026-05-20"), [
+    { id: "inst_3", number: 3, due_date: "2026-06-03" },
+    { id: "inst_4", number: 4, due_date: "2026-06-17" }
+  ]);
+  assert.deepEqual(redatedInstallments(plan(), [inst(4, { due_date: "2026-04-12" })], "2026-12-25"), [{ id: "inst_4", number: 4, due_date: "2027-01-08" }]);
+  assert.deepEqual(redatedInstallments(plan(), rows.map((i) => ({ ...i, status: "paid" })), "2026-05-20"), []);
+  assert.deepEqual(redatedInstallments(plan(), rows, "not a date"), []);
+});
+
+test("a plan still in checkout is held against the ceiling for 35 minutes", () => {
+  const now = new Date("2026-03-01T15:00:00Z");
+  const pending = (id, minutesAgo, over = {}) => plan({ id, status: "pending", checkout_started_at: new Date(now.getTime() - minutesAgo * 60000).toISOString(), ...over });
+  const parts = (id) => [1, 2, 3, 4].map((n) => inst(n, { id: `${id}_${n}`, plan_id: id }));
+  const rows = [...parts("a"), ...parts("b"), ...parts("c"), ...parts("d")];
+  // The later three payments of each plan opened in the last 35 minutes.
+  assert.equal(pendingHoldCents([pending("a", 1)], rows, now), 48750);
+  assert.equal(pendingHoldCents([pending("a", 34), pending("b", 35), pending("c", 600)], rows, now), 48750);
+  assert.equal(pendingHoldCents([pending("a", 1), plan({ id: "d" }), plan({ id: "b", status: "cancelled" })], rows, now), 48750, "only pending plans");
+  // With no checkout time on record, the time the plan was made stands in.
+  assert.equal(pendingHoldCents([pending("a", 0, { checkout_started_at: null, created_at: now.toISOString() })], rows, now), 48750);
+  assert.equal(pendingHoldCents([], rows, now), 0);
 });
 
 test("a second email about a failed payment goes on day 7 only", () => {
@@ -282,7 +332,34 @@ test("a club's shortfall is its share of each missed payment", () => {
   // 162.50 less 10% is 146.25, and 162.51 less 10% (16.25) is 146.26.
   assert.equal(s.left_cents, 14625 + 14626);
   assert.equal(s.capped, false);
-  assert.deepEqual(s.installments.map((i) => [i.number, i.club_share_cents, i.left_cents]), [[2, 14625, 14625], [3, 14626, 14626]]);
+  assert.deepEqual(s.installments.map((i) => [i.number, i.club_share_cents, i.left_cents, i.owed_cents]), [[2, 14625, 14625, 14625], [3, 14626, 14626, 14626]]);
+});
+
+test("each plan's share uses the rate that plan was started at", () => {
+  const rows = [inst(2, { status: "missed" }), inst(2, { id: "other", plan_id: "plan_2", status: "missed" })];
+  const s = clubShortfall(rows, (planId) => (planId === "plan_2" ? 800 : 1000));
+  assert.deepEqual(s.installments.map((i) => i.club_share_cents), [14625, 14950]);
+});
+
+test("the amount to send for one payment stops at what is left under the cap", () => {
+  const rows = [inst(2, { status: "paid", shortfall_sent_cents: 240000 }), inst(3, { status: "missed", amount_cents: 50000 })];
+  // Its share is $450, and $100 is left under the cap.
+  assert.equal(clubShortfall(rows, 1000).installments[0].owed_cents, 10000);
+});
+
+test("a payment the parent made after a cut-short shortfall leaves the club owed the rest", () => {
+  const rows = [
+    // $450 share, $100 sent because of the cap, then the parent paid.
+    inst(2, { status: "paid", amount_cents: 50000, shortfall_sent_cents: 10000 }),
+    // Sent in full, then paid: nothing more is owed.
+    inst(3, { status: "paid", amount_cents: 50000, shortfall_sent_cents: 45000 }),
+    // Paid in the ordinary way.
+    inst(4, { status: "paid", amount_cents: 50000 })
+  ];
+  const s = clubShortfall(rows, 1000);
+  assert.equal(s.owed_after_late_payment_cents, 35000);
+  assert.deepEqual(s.late.map((i) => [i.number, i.left_cents]), [[2, 35000]]);
+  assert.equal(s.left_cents, 0);
 });
 
 test("what was already sent comes off what is left", () => {
@@ -318,7 +395,8 @@ test("money sent for a payment the parent later made still counts toward the cap
 
 test("no missed payments, nothing owed", () => {
   assert.deepEqual(clubShortfall([inst(1, { status: "paid" }), inst(2)], 1000), {
-    cap_cents: PLAN_SHORTFALL_CAP_PER_CLUB_CENTS, sent_cents: 0, left_cents: 0, capped: false, installments: []
+    cap_cents: PLAN_SHORTFALL_CAP_PER_CLUB_CENTS, sent_cents: 0, left_cents: 0, capped: false, installments: [],
+    owed_after_late_payment_cents: 0, late: []
   });
   assert.equal(clubShortfall(null, 1000).left_cents, 0);
 });
@@ -371,11 +449,33 @@ test("the emails already sent about a plan", () => {
   assert.deepEqual(planContactTimes(plan(), []), []);
 });
 
-test("staff can move one untried payment later, once, by up to 14 days", () => {
+test("the emails a family has had are counted across all of its plans", () => {
+  const mine = plan({ id: "plan_1" });
+  const sibling = plan({ id: "plan_2", parent_email: " PARENT@family.invalid" });
+  const stranger = plan({ id: "plan_3", parent_email: "other@family.invalid" });
+  const rows = [
+    inst(2, { reminder_sent_at: "a" }),
+    inst(2, { plan_id: "plan_2", failed_email_sent_at: "b" }),
+    inst(2, { plan_id: "plan_3", reminder_sent_at: "not this family" })
+  ];
+  assert.deepEqual(familyContactTimes(mine, [mine, sibling, stranger], rows).sort(), ["a", "b"]);
+  assert.deepEqual(familyContactTimes(mine, [], rows), ["a"]);
+  // Plans with no address on record are not one family.
+  const blank = plan({ id: "plan_4", parent_email: "" });
+  assert.deepEqual(familyContactTimes(blank, [blank, plan({ id: "plan_2", parent_email: "" })], rows), []);
+});
+
+test("staff can move one untried payment later, once, by up to 14 days and not past the next one", () => {
   const i = inst(3, { due_date: "2026-03-29" });
-  assert.deepEqual(dateMoveCheck(plan(), i, "2026-04-05"), { ok: true });
-  assert.deepEqual(dateMoveCheck(plan(), i, "2026-04-12"), { ok: true }, "14 days is allowed");
-  assert.ok(dateMoveCheck(plan(), i, "2026-04-13").error, "15 days is not");
+  const all = [inst(2, { due_date: "2026-03-15" }), i, inst(4, { due_date: "2026-04-12" })];
+  assert.deepEqual(dateMoveCheck(plan(), i, "2026-04-05", all), { ok: true });
+  assert.deepEqual(dateMoveCheck(plan(), i, "2026-04-11", all), { ok: true });
+  assert.ok(dateMoveCheck(plan(), i, "2026-04-12", all).error, "not onto the next payment's date");
+  // The last payment has none after it: 14 days is allowed, 15 is not.
+  const last = inst(4, { due_date: "2026-04-12" });
+  assert.deepEqual(dateMoveCheck(plan(), last, "2026-04-26", [last]), { ok: true });
+  assert.ok(dateMoveCheck(plan(), last, "2026-04-27", [last]).error, "15 days is not");
+  assert.ok(dateMoveCheck(plan(), { ...i, attempts: 1, attempt_state: "open" }, "2026-04-05", all).error);
   assert.ok(dateMoveCheck(plan(), i, "2026-03-29").error, "the same date is not a move");
   assert.ok(dateMoveCheck(plan(), i, "2026-03-20").error, "never earlier");
   assert.ok(dateMoveCheck(plan(), i, "2026-02-30").error, "a real date");

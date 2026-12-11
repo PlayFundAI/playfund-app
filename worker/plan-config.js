@@ -49,6 +49,15 @@ export const PLAN_SHORTFALL_CAP_PER_CLUB_CENTS = 250000;
 // opened within PLAN_PENDING_HOLD_MINUTES still counts toward the ceiling
 // above, because that checkout can still be paid.
 export const PLAN_CHECKOUT_SECONDS = 31 * 60;
+
+// When a payment that was being retried is paid, a later payment due within
+// this many days (or already past) is moved on, so two payments never land
+// together.
+export const PLAN_REDATE_WITHIN_DAYS = 3;
+
+// A payment whose charge could not be made, or whose outcome could not be
+// checked, on this many daily runs in a row is listed for staff.
+export const PLAN_STUCK_RUNS = 3;
 export const PLAN_PENDING_HOLD_MINUTES = 35;
 
 // Emails about a plan are sent only between these hours, US Eastern time

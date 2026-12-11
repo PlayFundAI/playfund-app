@@ -493,7 +493,18 @@ test("the plan's first payment: the receipt and the schedule show stored names a
 });
 
 test("the plan's reminder and its failed-payment email show stored names as text", async () => {
-  const tables = {
+  // A payment coming up in two days.
+  const coming = {
+    ...STORED,
+    payment_plans: [PLAN],
+    plan_installments: [planPart(1, "2026-02-13", { status: "paid" }), planPart(2, "2026-03-15"), planPart(3, "2026-03-29"), planPart(4, "2026-04-12")]
+  };
+  const reminder = await atPlanTime(() => call("/admin/run-plan-sweep", { tables: coming, role: "playfund_admin" }));
+  assert.equal(reminder.status, 200);
+  assert.equal(reminder.emails.length, 1);
+  assertPlanEmail(reminder.emails[0], "Upcoming payment on your payment plan with ");
+  // A payment whose card was declined two days ago. The one after it waits.
+  const declined = {
     ...STORED,
     payment_plans: [PLAN],
     plan_installments: [
@@ -503,11 +514,10 @@ test("the plan's reminder and its failed-payment email show stored names as text
       planPart(4, "2026-03-29")
     ]
   };
-  const { status, emails } = await atPlanTime(() => call("/admin/run-plan-sweep", { tables, role: "playfund_admin" }));
-  assert.equal(status, 200);
-  assert.equal(emails.length, 2);
-  assertPlanEmail(emails[0], "Upcoming payment on your payment plan with ");
-  assertPlanEmail(emails[1], "A payment didn't go through on your payment plan with ");
+  const failed = await atPlanTime(() => call("/admin/run-plan-sweep", { tables: declined, role: "playfund_admin" }));
+  assert.equal(failed.status, 200);
+  assert.equal(failed.emails.length, 1);
+  assertPlanEmail(failed.emails[0], "A payment didn't go through on your payment plan with ");
 });
 
 test("the plan's paused email shows stored names as text", async () => {

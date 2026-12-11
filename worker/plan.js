@@ -41,7 +41,8 @@ import {
   PLAN_MAX_CONTACTS,
   PLAN_CONTACT_PERIOD_DAYS,
   PLAN_DATE_MOVE_MAX_DAYS,
-  PLAN_PENDING_HOLD_MINUTES
+  PLAN_PENDING_HOLD_MINUTES,
+  PLAN_REDATE_WITHIN_DAYS
 } from "./plan-config.js";
 import { isDate, addDays, todayInUS } from "./timing.js";
 import { applicationFeeCents } from "./fees.js";
@@ -113,9 +114,17 @@ export function isUnpaid(installment) {
   return !!installment && installment.status !== "paid";
 }
 
+// The day the retry days and the grace period are counted from: the day
+// the charge was first tried, which is the due date unless the charge had
+// to wait. Before any try, the due date.
+export function countFromDay(installment) {
+  const at = installment.first_attempt_at ? new Date(installment.first_attempt_at) : null;
+  return at && !isNaN(at) ? todayInUS(at) : installment.due_date;
+}
+
 // The last day an unpaid payment can be paid before it counts as missed.
 export function lastGraceDay(installment) {
-  return addDays(installment.due_date, PLAN_GRACE_DAYS);
+  return addDays(countFromDay(installment), PLAN_GRACE_DAYS);
 }
 
 // True once an unpaid payment is past its last grace day. This is when it
@@ -164,21 +173,49 @@ function untried(installment) {
   return installment.status === "due" && !installment.attempt_state;
 }
 
-// The payments to charge automatically today: due today or earlier and not
-// yet tried, on an active plan. A paused plan is never charged
-// automatically. A day the run was missed is made up, however late.
-export function installmentsToCharge(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
-  return ofPlan(plan, installments).filter((i) => automatic(i) && untried(i) && i.due_date <= today);
+// Whether a payment waits on an earlier one of the same plan: one whose card
+// was declined and is being retried, or one that was missed. While it
+// waits it is not reminded, charged or marked missed, so a plan has one
+// payment in trouble at a time.
+export function heldBack(installment, installments) {
+  return (installments || []).some((i) =>
+    i && i.plan_id === installment.plan_id && i.number < installment.number &&
+    (i.status === "failed_retrying" || i.status === "missed")
+  );
 }
 
-// The payments to send a reminder for today: coming up within the reminder
-// lead, not yet due, and not reminded already.
+// The day a payment not yet tried is charged: its due date, or
+// PLAN_REMINDER_LEAD_DAYS after its reminder went out if that is later. A
+// payment is never charged without a reminder that far ahead. Before the
+// reminder has gone, this is the day it would be charged if the reminder
+// went today.
+export function chargeDay(installment, today) {
+  const reminded = installment.reminder_sent_at ? new Date(installment.reminder_sent_at) : null;
+  const from = reminded && !isNaN(reminded) ? todayInUS(reminded) : today;
+  const earliest = addDays(from, PLAN_REMINDER_LEAD_DAYS);
+  return earliest > installment.due_date ? earliest : installment.due_date;
+}
+
+// The payments to charge automatically today, on an active plan: not yet
+// tried, reminded, and at their charge day or past it. A paused plan is
+// never charged automatically. A day the run was missed is made up.
+export function installmentsToCharge(plan, installments, today) {
+  if (!plan || plan.status !== "active") return [];
+  return ofPlan(plan, installments).filter((i) =>
+    automatic(i) && untried(i) && !heldBack(i, installments) &&
+    !!i.reminder_sent_at && chargeDay(i, today) <= today
+  );
+}
+
+// The payments to send a reminder for today: within the reminder lead of
+// their due date, or past it, and not reminded yet. A reminder that could
+// not go on its day goes on the next day it can, and the charge waits for
+// it.
 export function installmentsToRemind(plan, installments, today) {
   if (!plan || plan.status !== "active") return [];
   return ofPlan(plan, installments).filter((i) =>
-    automatic(i) && untried(i) && !i.reminder_sent_at &&
-    i.due_date > today && addDays(i.due_date, -PLAN_REMINDER_LEAD_DAYS) <= today
+    automatic(i) && untried(i) && !heldBack(i, installments) && !i.reminder_sent_at &&
+    addDays(i.due_date, -PLAN_REMINDER_LEAD_DAYS) <= today
   );
 }
 
@@ -194,8 +231,9 @@ export function retryDue(installment, today) {
   if (installment.attempt_state === "open" || installment.attempt_state === "error") return false;
   if (isPastGrace(installment, today)) return false;
   const last = lastAttemptDay(installment);
+  const from = countFromDay(installment);
   return PLAN_RETRY_DAYS.some((days) => {
-    const day = addDays(installment.due_date, days);
+    const day = addDays(from, days);
     return day <= today && (!last || last < day);
   });
 }
@@ -225,7 +263,23 @@ export function installmentsToReplay(plan, installments, today) {
 // retried when it paused.
 export function installmentsToMarkMissed(plan, installments, today) {
   if (!plan || (plan.status !== "active" && plan.status !== "paused")) return [];
-  return ofPlan(plan, installments).filter((i) => i.status === "failed_retrying" && isPastGrace(i, today));
+  return ofPlan(plan, installments).filter((i) =>
+    i.status === "failed_retrying" && isPastGrace(i, today) && !heldBack(i, installments)
+  );
+}
+
+// The new dates for the payments after one that was paid while it was being
+// retried. If the next of them is due within PLAN_REDATE_WITHIN_DAYS of the
+// day it was paid, or is already past, they all move: the next is due
+// PLAN_SPACING_DAYS after that day, and each one after it the same distance
+// on. Otherwise nothing moves. Returns [{ id, number, due_date }].
+export function laterToRedate(plan, installments, paid, paidOn) {
+  if (!isDate(paidOn) || !paid) return [];
+  const later = ofPlan(plan, installments)
+    .filter((i) => i.status !== "paid" && i.number > paid.number)
+    .sort((a, b) => a.number - b.number);
+  if (!later.some((i) => i.due_date < addDays(paidOn, PLAN_REDATE_WITHIN_DAYS))) return [];
+  return later.map((i, n) => ({ id: i.id, number: i.number, due_date: addDays(paidOn, (n + 1) * PLAN_SPACING_DAYS) }));
 }
 
 // The new dates for what is left of a plan that picks up again after a
@@ -258,12 +312,13 @@ export function pendingHoldCents(plans, installments, now) {
   return total;
 }
 
-// Whether today is the one day a second email goes out about a payment that
-// did not go through. It needs a first email on an earlier day.
+// Whether a second email is due about a payment that did not go through:
+// once, on the first day at or after PLAN_SECOND_NOTICE_DAY days from the
+// first try. It needs a first email on an earlier day.
 export function secondNoticeDue(installment, today) {
   if (!installment || installment.status !== "failed_retrying") return false;
   if (!installment.failed_email_sent_at || installment.retry_email_sent_at) return false;
-  if (today !== addDays(installment.due_date, PLAN_SECOND_NOTICE_DAY)) return false;
+  if (today < addDays(countFromDay(installment), PLAN_SECOND_NOTICE_DAY)) return false;
   return todayInUS(new Date(installment.failed_email_sent_at)) < today;
 }
 
@@ -296,7 +351,9 @@ export function planStatusAfterPayment(plan, installments) {
 // When the cap cut short what was sent for a payment and the parent later
 // made that payment, the payment stayed with PlayFund and the club is still
 // owed the rest of its share. Those are listed under `late`, and
-// `owed_after_late_payment_cents` is their total. It is not held to the cap.
+// `owed_after_late_payment_cents` is their total. It is not held to the
+// cap, and what is sent for it (shortfall_late_cents) does not count toward
+// the cap either: it is the club's own share of a payment that was made.
 export function clubShortfall(installments, feeBps) {
   const rate = typeof feeBps === "function" ? feeBps : () => feeBps;
   const rows = [];
@@ -317,14 +374,14 @@ export function clubShortfall(installments, feeBps) {
       due_date: i.due_date,
       club_share_cents: share,
       sent_cents: already,
-      left_cents: Math.max(0, share - already)
+      left_cents: Math.max(0, share - already - wholeCents(i.shortfall_late_cents))
     };
     if (i.status === "missed") {
       open += row.left_cents;
       rows.push(row);
     } else if (i.status === "paid" && already > 0 && row.left_cents > 0) {
       owedLate += row.left_cents;
-      late.push(row);
+      late.push({ ...row, late_sent_cents: wholeCents(i.shortfall_late_cents), owed_cents: row.left_cents });
     }
   }
   const capLeft = Math.max(0, PLAN_SHORTFALL_CAP_PER_CLUB_CENTS - sent);

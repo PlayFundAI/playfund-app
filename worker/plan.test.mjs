@@ -10,7 +10,7 @@ import {
   splitInstallments, installmentDueDates, planSchedule, planAmountAllowed,
   installmentFeeCents, clubShareCents, daysBetween, lastGraceDay, isPastGrace,
   planOutstandingCents, totalOutstandingCents, planFitsUnderCeiling,
-  installmentsToCharge, installmentsToRemind, retryDue, installmentsToRetry,
+  installmentsToCharge, installmentsToRemind, heldBack, chargeDay, countFromDay, laterToRedate, retryDue, installmentsToRetry,
   installmentsToReplay, installmentsToMarkMissed, redatedInstallments,
   pendingHoldCents, secondNoticeDue, planStatusAfterPayment,
   clubShortfall, familyBlocked, inContactWindow, planContactTimes,
@@ -23,6 +23,7 @@ import {
   PLAN_CONTACT_START_HOUR, PLAN_CONTACT_END_HOUR, PLAN_TERMS_VERSION
 } from "./plan-config.js";
 import { KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
+import { addDays } from "./timing.js";
 
 const plan = (over = {}) => ({ id: "plan_1", status: "active", parent_email: "parent@family.invalid", total_cents: 65000, ...over });
 const inst = (number, over = {}) => ({
@@ -159,14 +160,15 @@ test("a new plan fits when its three later payments stay within the ceiling", ()
 });
 
 test("a payment is charged on its date, once, and only on an active plan", () => {
-  const rows = [inst(1, { status: "paid" }), inst(2, { due_date: "2026-03-15" }), inst(3, { due_date: "2026-03-29" })];
+  const reminded = (n, due_date, over = {}) => inst(n, { due_date, reminder_sent_at: noonEastern(addDays(due_date, -2)), ...over });
+  const rows = [inst(1, { status: "paid" }), reminded(2, "2026-03-15"), reminded(3, "2026-03-29")];
   assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-14"), []);
   assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-15").map((i) => i.number), [2]);
   // A day the sweep did not run is made up.
   assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-17").map((i) => i.number), [2]);
   // Tried already: it is a retry or a repeat now, not a first charge.
   for (const attempt_state of ["open", "declined", "error"]) {
-    assert.deepEqual(installmentsToCharge(plan(), [inst(2, { due_date: "2026-03-15", attempts: 1, attempt_state })], "2026-03-15"), [], attempt_state);
+    assert.deepEqual(installmentsToCharge(plan(), [reminded(2, "2026-03-15", { attempts: 1, attempt_state })], "2026-03-15"), [], attempt_state);
   }
   for (const status of ["paused", "pending", "complete", "cancelled"]) {
     assert.deepEqual(installmentsToCharge(plan({ status }), rows, "2026-03-15"), [], status);
@@ -178,6 +180,86 @@ test("a payment is charged on its date, once, and only on an active plan", () =>
   assert.deepEqual(installmentsToCharge(plan(), rows, "2026-03-30").map((i) => i.number), [2, 3]);
 });
 
+test("a payment is never charged without a reminder two days ahead", () => {
+  const due = "2026-03-15";
+  // No reminder: not charged on its date, or ever, until one has gone.
+  assert.deepEqual(installmentsToCharge(plan(), [inst(2, { due_date: due })], "2026-03-15"), []);
+  assert.deepEqual(installmentsToCharge(plan(), [inst(2, { due_date: due })], "2026-04-30"), []);
+  // The reminder went a day late, on the 14th: the charge moves to the 16th.
+  const late = inst(2, { due_date: due, reminder_sent_at: noonEastern("2026-03-14") });
+  assert.equal(chargeDay(late, "2026-03-15"), "2026-03-16");
+  assert.deepEqual(installmentsToCharge(plan(), [late], "2026-03-15"), []);
+  assert.deepEqual(installmentsToCharge(plan(), [late], "2026-03-16").map((i) => i.number), [2]);
+  // It went on the due date itself: two days after that.
+  const later = inst(2, { due_date: due, reminder_sent_at: noonEastern("2026-03-15") });
+  assert.deepEqual(installmentsToCharge(plan(), [later], "2026-03-16"), []);
+  assert.deepEqual(installmentsToCharge(plan(), [later], "2026-03-17").map((i) => i.number), [2]);
+  // It went early: the charge is still on the due date, not before.
+  const early = inst(2, { due_date: due, reminder_sent_at: noonEastern("2026-03-10") });
+  assert.equal(chargeDay(early, "2026-03-12"), due);
+  assert.deepEqual(installmentsToCharge(plan(), [early], "2026-03-14"), []);
+  // Before any reminder, the day it would be charged if one went today.
+  assert.equal(chargeDay(inst(2, { due_date: due }), "2026-03-13"), "2026-03-15");
+  assert.equal(chargeDay(inst(2, { due_date: due }), "2026-03-20"), "2026-03-22");
+  // The due date is not changed by any of this.
+  assert.equal(late.due_date, due);
+});
+
+test("the retry days and the grace period count from the day the charge was first tried", () => {
+  // Due on the 1st, first tried on the 4th because the reminder was late.
+  const i = inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 1, attempt_state: "declined", first_attempt_at: noonEastern("2026-03-04"), last_attempt_at: noonEastern("2026-03-04") });
+  assert.equal(countFromDay(i), "2026-03-04");
+  assert.equal(countFromDay(inst(2, { due_date: "2026-03-01" })), "2026-03-01");
+  assert.equal(retryDue(i, "2026-03-06"), false);
+  assert.equal(retryDue(i, "2026-03-07"), true, "day 3 after the first try");
+  assert.equal(lastGraceDay(i), "2026-03-18");
+  assert.equal(isPastGrace(i, "2026-03-18"), false);
+  assert.equal(isPastGrace(i, "2026-03-19"), true);
+  assert.deepEqual(installmentsToMarkMissed(plan(), [i], "2026-03-16"), []);
+  assert.deepEqual(installmentsToMarkMissed(plan(), [i], "2026-03-19").map((x) => x.number), [2]);
+});
+
+test("while an earlier payment is being retried or is missed, a later one is not reminded, charged or marked missed", () => {
+  for (const status of ["failed_retrying", "missed"]) {
+    const earlier = inst(2, { due_date: "2026-03-01", status, attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-01") });
+    const next = inst(3, { due_date: "2026-03-15" });
+    const reminded = { ...next, reminder_sent_at: noonEastern("2026-03-13") };
+    const failing = { ...next, status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-15") };
+    assert.equal(heldBack(next, [earlier, next]), true, status);
+    assert.deepEqual(installmentsToRemind(plan(), [earlier, next], "2026-03-13"), [], status);
+    assert.deepEqual(installmentsToCharge(plan(), [earlier, reminded], "2026-03-15"), [], status);
+    assert.deepEqual(installmentsToMarkMissed(plan(), [earlier, failing], "2026-04-30").map((i) => i.number), status === "missed" ? [] : [2], status);
+    // Once the earlier one is paid, the later one goes on as usual.
+    const paid = { ...earlier, status: "paid" };
+    assert.equal(heldBack(next, [paid, next]), false);
+    assert.deepEqual(installmentsToRemind(plan(), [paid, next], "2026-03-13").map((i) => i.number), [3]);
+    assert.deepEqual(installmentsToCharge(plan(), [paid, reminded], "2026-03-15").map((i) => i.number), [3]);
+  }
+  // A later payment does not hold an earlier one, and another plan's does not count.
+  assert.equal(heldBack(inst(2), [inst(2), inst(3, { status: "missed" })]), false);
+  assert.equal(heldBack(inst(3), [inst(2, { plan_id: "plan_2", status: "missed" }), inst(3)]), false);
+});
+
+test("a payment made during its retries moves the next ones on when they would land within three days", () => {
+  const retried = inst(2, { due_date: "2026-03-01", status: "failed_retrying" });
+  const rows = [inst(1, { status: "paid" }), retried, inst(3, { due_date: "2026-03-15" }), inst(4, { due_date: "2026-03-29" })];
+  // Paid on the 8th: payment 3 is a week away, so nothing moves.
+  assert.deepEqual(laterToRedate(plan(), rows, retried, "2026-03-08"), []);
+  assert.deepEqual(laterToRedate(plan(), rows, retried, "2026-03-12"), [], "three days away is far enough");
+  // Paid on the 13th: payment 3 is two days away. Both move.
+  assert.deepEqual(laterToRedate(plan(), rows, retried, "2026-03-13"), [
+    { id: "inst_3", number: 3, due_date: "2026-03-27" },
+    { id: "inst_4", number: 4, due_date: "2026-04-10" }
+  ]);
+  // Paid on the 15th, the last day of grace, with payment 3 already due.
+  assert.deepEqual(laterToRedate(plan(), rows, retried, "2026-03-15").map((r) => r.due_date), ["2026-03-29", "2026-04-12"]);
+  // The last payment has none after it.
+  assert.deepEqual(laterToRedate(plan(), rows, rows[3], "2026-03-29"), []);
+  // Payments already made are left alone.
+  const third = { ...rows[2], status: "paid" };
+  assert.deepEqual(laterToRedate(plan(), [rows[0], retried, third, rows[3]], retried, "2026-03-28").map((r) => r.number), [4]);
+});
+
 test("the first payment is never charged, reminded, retried or repeated automatically", () => {
   const first = (over) => [inst(1, { due_date: "2026-03-01", ...over })];
   assert.deepEqual(installmentsToCharge(plan(), first(), "2026-03-01"), []);
@@ -186,12 +268,15 @@ test("the first payment is never charged, reminded, retried or repeated automati
   assert.deepEqual(installmentsToReplay(plan(), first({ attempts: 1, attempt_state: "open", last_attempt_at: noonEastern("2026-03-01") }), "2026-03-02"), []);
 });
 
-test("a reminder goes out two days before, once", () => {
+test("a reminder goes out two days before, once, and late if it could not go on its day", () => {
   const rows = [inst(1, { status: "paid" }), inst(2, { due_date: "2026-03-15" })];
   assert.deepEqual(installmentsToRemind(plan(), rows, "2026-03-12"), []);
   assert.deepEqual(installmentsToRemind(plan(), rows, "2026-03-13").map((i) => i.number), [2]);
-  assert.deepEqual(installmentsToRemind(plan(), rows, "2026-03-14").map((i) => i.number), [2], "a day late is still before the charge");
-  assert.deepEqual(installmentsToRemind(plan(), rows, "2026-03-15"), [], "not on the day of the charge");
+  // It could not go on its day: it goes on the next day it can, on the
+  // due date or after it too, and the charge waits for it.
+  for (const day of ["2026-03-14", "2026-03-15", "2026-03-20"]) {
+    assert.deepEqual(installmentsToRemind(plan(), rows, day).map((i) => i.number), [2], day);
+  }
   assert.deepEqual(installmentsToRemind(plan(), [inst(2, { due_date: "2026-03-15", reminder_sent_at: noonEastern("2026-03-13") })], "2026-03-13"), []);
   assert.deepEqual(installmentsToRemind(plan({ status: "paused" }), rows, "2026-03-13"), []);
   // Across a month end.
@@ -254,21 +339,19 @@ test("retries stop when the plan is not active", () => {
   assert.equal(installmentsToRetry(plan({ status: "paused" }), rows, "2026-03-04").length, 0);
 });
 
-test("payments past the grace period are marked missed, on active and paused plans", () => {
+test("a payment past the grace period is marked missed, and only one at a time", () => {
   const rows = [
     inst(1, { status: "paid" }),
     inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 5 }),
-    inst(3, { due_date: "2026-03-15", status: "failed_retrying", attempts: 1 }),
+    inst(3, { due_date: "2026-03-15" }),
     inst(4, { due_date: "2026-03-29" })
   ];
   assert.deepEqual(installmentsToMarkMissed(plan(), rows, "2026-03-15"), []);
   assert.deepEqual(installmentsToMarkMissed(plan(), rows, "2026-03-16").map((i) => i.number), [2]);
-  // A payment that was already being retried when the plan paused follows,
-  // 14 days after its own date. One that was never tried does not.
+  // On a paused plan the payments after the missed one were never tried
+  // and wait for it: nothing more becomes missed.
   const paused = rows.map((i) => (i.number === 2 ? { ...i, status: "missed" } : i));
-  assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-03-29"), []);
-  assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-03-30").map((i) => i.number), [3]);
-  assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-06-01").map((i) => i.number), [3], "payment 4 was never tried");
+  assert.deepEqual(installmentsToMarkMissed(plan({ status: "paused" }), paused, "2026-06-01"), []);
   assert.deepEqual(installmentsToMarkMissed(plan({ status: "complete" }), rows, "2026-06-01"), []);
 });
 
@@ -297,15 +380,21 @@ test("a plan still in checkout is held against the ceiling for 35 minutes", () =
   assert.equal(pendingHoldCents([], rows, now), 0);
 });
 
-test("a second email about a failed payment goes on day 7 only", () => {
+test("a second email about a failed payment goes once, on day 7 or the first day after it", () => {
   const i = inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 2, failed_email_sent_at: noonEastern("2026-03-01") });
   assert.equal(secondNoticeDue(i, "2026-03-07"), false);
   assert.equal(secondNoticeDue(i, "2026-03-08"), true);
-  assert.equal(secondNoticeDue(i, "2026-03-09"), false);
-  assert.equal(secondNoticeDue({ ...i, retry_email_sent_at: noonEastern("2026-03-08") }, "2026-03-08"), false, "once");
+  // If it could not go on day 7 it goes on the next day it can.
+  assert.equal(secondNoticeDue(i, "2026-03-09"), true);
+  assert.equal(secondNoticeDue(i, "2026-03-14"), true);
+  assert.equal(secondNoticeDue({ ...i, retry_email_sent_at: noonEastern("2026-03-08") }, "2026-03-09"), false, "once");
   assert.equal(secondNoticeDue({ ...i, failed_email_sent_at: null }, "2026-03-08"), false, "needs a first email");
   assert.equal(secondNoticeDue({ ...i, failed_email_sent_at: noonEastern("2026-03-08") }, "2026-03-08"), false, "not the same day as the first");
   assert.equal(secondNoticeDue({ ...i, status: "paid" }, "2026-03-08"), false);
+  // Counted from the first try when the charge had to wait.
+  const waited = { ...i, first_attempt_at: noonEastern("2026-03-03"), failed_email_sent_at: noonEastern("2026-03-03") };
+  assert.equal(secondNoticeDue(waited, "2026-03-09"), false);
+  assert.equal(secondNoticeDue(waited, "2026-03-10"), true);
 });
 
 test("a plan's status after a payment", () => {

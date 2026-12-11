@@ -46,13 +46,13 @@ function figure(o) {
     return `<g transform="translate(${P(h)}) rotate(${r(a)})"><ellipse class="f-${sk}" cx="1.6" cy="0" rx="${r(rr + 1)}" ry="${r(rr)}"/>` +
       `<circle class="f-${sk}" cx="0.6" cy="${r(-rr)}" r="${r(rr * 0.5)}"/></g>`;
   };
-  const arm = (from, a) => {
+  const arm = (from, a, bare) => {
     const [elbow, h] = a;
     const sleeve = o.sleeve === undefined ? 0.5 : o.sleeve;
     let s = line([from, elbow, h], sk, W.arm);
     if (sleeve >= 1) s += line([from, elbow, lerp(elbow, h, sleeve - 1)], o.top, W.sleeve - 1);
     else s += line([from, lerp(from, elbow, sleeve)], o.top, W.sleeve);
-    return s + hand(elbow, h);
+    return bare ? s : s + hand(elbow, h);
   };
   const shoe = (f, a, c) => {
     // Heel under the ankle, toe forward, a thin sole in a second color.
@@ -115,12 +115,12 @@ function figure(o) {
 
   const order = o.order || ['armB', 'legB', 'torso', 'legF', 'head', 'armF'];
   const parts = {
-    armB: () => arm(shB, o.aB),
+    armB: () => arm(shB, o.aB, o.bareB),
     legB: () => leg(hipB, o.lB, o.fB),
     torso: () => torso + (o.torsoExtra ? o.torsoExtra({ sh, hip, px, py, W }) : ''),
     legF: () => leg(hipF, o.lF, o.fF),
     head: () => hairBack + line([head, [lerp(head, sh, 0.72)[0], lerp(head, sh, 0.72)[1]]], sk, W.neck) + circ(head, R, sk) + hairFront,
-    armF: () => arm(shF, o.aF),
+    armF: () => arm(shF, o.aF, o.bareF),
     prop: () => o.prop || '',
   };
   for (const name of order) out.push(parts[name]());
@@ -180,8 +180,9 @@ const shadow = (x, y, rx, op = 0.32) => `<ellipse class="f-shade" cx="${x}" cy="
 const svg = (name, w, h, label, body, attrs = '') =>
   `<svg class="cb cb-${name}" viewBox="0 0 ${w} ${h}" ${label ? `role="img" aria-label="${label}"` : 'aria-hidden="true"'}${attrs}>${body}</svg>`;
 
-// Home hero. 960 wide, but the four kids all stand in the middle 690 so the
-// page can crop the two ends on a phone and keep the figures large.
+// Home hero. 960 wide. On a narrow screen the page shows only x 148 to 622,
+// which holds the first three kids whole, so nothing may straddle those two
+// lines. Things that only make sense with the batter in view are `cb-wide`.
 function heroScene() {
   const G = 286; // ground line
   let b = '';
@@ -238,30 +239,29 @@ function heroScene() {
 
   // baseball: batting stance, bat up behind the shoulder, facing the others
   b += shadow(712, G + 21, 42, 0.26);
-  const bat = `<path class="l s-wood" stroke-width="6" d="M34.6,24 L24,-5"/><path class="l s-wood" stroke-width="3.6" d="M36.6,32 L33,20"/>`;
+  const bat = `<path class="l s-wood" stroke-width="6" d="M33.6,22 L24.6,-6"/><path class="l s-wood" stroke-width="3.6" d="M37.6,35.6 L33,20"/>`;
   b += figure({
     at: [716, G], s: 2.02, flip: true, skin: 'sk3', hair: 'h4', style: 'cap', cap: 'amber', top: 'paper', bottom: 'ink', pants: true, shoe: 'paper',
     sh: [49, 27], hip: [48, 56], head: [51.6, 12.6],
-    aB: [[35, 38], [35, 28]], aF: [[45.6, 40], [37.6, 30.6]],
+    aB: [[30.6, 37], [34.6, 26]], aF: [[46.6, 42.6], [36.6, 31.6]],
     lB: [[39.6, 76], [32, 98]], fB: 0,
     lF: [[60, 76], [66.6, 98]], fF: 0,
     prop: bat, order: ['armB', 'legB', 'torso', 'legF', 'head', 'prop', 'armF'],
-    torsoExtra: chestBand('ink'), sleeve: 0.34,
+    torsoExtra: chestBand('ink'), sleeve: 0.5,
   });
-  b += baseball([604, 62], 7.4);
-  b += `<path class="l s-paper" stroke-width="2.6" stroke-dasharray="1 8" opacity=".8" d="M556,44 Q578,46 594,56"/>`;
+  b += `<g class="cb-wide">` + baseball([604, 62], 7.4) + `<path class="l s-paper" stroke-width="2.6" stroke-dasharray="1 8" opacity=".8" d="M556,44 Q578,46 594,56"/></g>`;
 
   // loose shapes
-  b += tri(520, 38, 18, 'amber', 1.2) + sq(826, 140, 28, 'paper', 1.1) + bar(252, 50, -28, 'paper', 1.2) + dot(150, 60, 'amber', 7);
+  b += tri(520, 38, 18, 'amber', 1.2) + sq(826, 140, 28, 'paper', 1.1) + bar(252, 50, -28, 'paper', 1.2) + dot(178, 58, 'amber', 7);
   b += tri(92, 178, -16, 'mint') + dot(806, 40, 'green', 6) + bar(700, 30, 34, 'mint') + sq(300, 108, 14, 'mint', 0.9) + bar(906, 244, -30, 'mint', 0.9);
-  return svg('hero', 960, 330, 'Four kids playing soccer, basketball, running and baseball', b, ' preserveAspectRatio="xMidYMax slice"');
+  return svg('hero', 960, 330, 'Four kids playing soccer, basketball, running and baseball', b);
 }
 
 // Parents page banner: a parent high-fives one child, a sibling holds a ball.
 function familyScene() {
   const G = 240, W = 560, H = 266;
   let b = `<rect class="f-ink" width="${W}" height="${H}"/>`;
-  b += `<rect class="f-green" x="52" y="24" width="164" height="${G - 24}" rx="14"/>`;
+  b += `<rect class="f-green" x="50" y="24" width="150" height="${G - 24}" rx="14"/>`;
   b += `<circle class="f-amber" cx="300" cy="140" r="86"/>`;
   b += `<path class="f-mint" d="M376,${G} A88,88 0 0 1 552,${G} Z"/>`;
   b += `<rect class="f-gdk" y="${G}" width="${W}" height="${H - G}"/><rect class="f-paper" y="${G}" width="${W}" height="4.4"/>`;
@@ -269,25 +269,27 @@ function familyScene() {
   b += dots(14, 150, 2, 4, 'mint', 14);
 
   // parent: one arm out for the high five, the other on the hip
-  b += shadow(136, G + 14, 40, 0.3);
+  b += shadow(140, G + 14, 40, 0.3);
   b += figure({
-    at: [132, G], s: 2.12, adult: true, skin: 'sk2', hair: 'h4', style: 'bob', top: 'ink', bottom: 'paper', pants: true, shoe: 'ink',
+    at: [136, G], s: 2.12, adult: true, skin: 'sk2', hair: 'h4', style: 'bob', top: 'ink', bottom: 'paper', pants: true, shoe: 'ink',
     sh: [50.6, 25.4], hip: [48.6, 57], head: [52.6, 11.4],
-    aB: [[38.6, 40], [36.6, 53.6]], aF: [[64, 34], [76.6, 26.6]],
+    aB: [[35.6, 41], [44.6, 52.6]], aF: [[65.6, 33.6], [81, 27.6]], bareF: true,
     lB: [[46, 78], [42, 98]], fB: 0, lF: [[54, 78], [58, 98]], fF: 0,
-    sleeve: 1.35,
+    sleeve: 0.62, order: ['legB', 'torso', 'legF', 'head', 'armB', 'armF'],
   });
   // the child reaches up to meet the hand, back heel lifting
-  b += shadow(272, G + 14, 32, 0.34);
+  b += shadow(266, G + 14, 32, 0.34);
   b += figure({
-    at: [268, G], s: 1.76, flip: true, skin: 'sk1', hair: 'h4', style: 'puffs', top: 'paper', bottom: 'ink', sock: 'paper', shoe: 'paper',
+    at: [262, G], s: 1.76, flip: true, skin: 'sk1', hair: 'h4', style: 'puffs', top: 'paper', bottom: 'ink', sock: 'paper', shoe: 'paper',
     sh: [51, 26.6], hip: [48.6, 56], head: [53.6, 12.6],
-    aB: [[39.6, 38], [33.6, 49]], aF: [[64, 22.6], [74.6, 10]],
+    aB: [[39.6, 38], [33.6, 49]], aF: [[64, 23.6], [74.6, 11.6]], bareF: true,
     lB: [[43.6, 77], [37, 97]], fB: 16, lF: [[55.6, 77], [59, 98]], fF: 0,
     torsoExtra: chestBand('amber'),
   });
   // the clap
-  b += `<g class="l s-paper" stroke-width="3.4"><path d="M213,62 L211,48"/><path d="M226,66 L236,56"/><path d="M199,66 L188,59"/></g>`;
+  b += `<rect class="f-sk2" x="203.6" y="58" width="8.4" height="28" rx="4.2"/><circle class="f-sk2" cx="204" cy="80" r="4.4"/>`;
+  b += `<rect class="f-sk1" x="212" y="61" width="7.6" height="24" rx="3.8"/><circle class="f-sk1" cx="219.4" cy="80" r="3.8"/>`;
+  b += `<g class="l s-paper" stroke-width="3.4"><path d="M212,48 L212,36"/><path d="M226,52 L234,43"/><path d="M198,52 L190,43"/></g>`;
 
   // sibling: facing us, ball held at the chest in both hands
   b += shadow(464, G + 14, 32, 0.22);
@@ -335,45 +337,9 @@ function spotCheer() {
   return svg('spot cb-cheer', 220, 170, 'A kid jumping with arms up among confetti shapes', b);
 }
 
-// Spot: keeping a soccer ball up on one knee.
-function spotJuggle() {
-  let b = `<rect class="f-amber" x="48" y="24" width="124" height="126" rx="14"/><path class="f-green" d="M152,150 A50,50 0 0 1 202,100 L202,150 Z"/>`;
-  b += `<rect class="f-ink" x="14" y="150" width="192" height="6" rx="3"/>`;
-  b += dots(12, 40, 2, 4, 'green', 13, 0.7);
-  b += figure({
-    at: [98, 150], s: 1.2, skin: 'sk5', hair: 'h1', style: 'crop', top: 'ink', bottom: 'paper', sock: 'ink', shoe: 'paper',
-    sh: [48, 26.6], hip: [48.6, 56], head: [50, 12.6],
-    aB: [[35.6, 31.6], [25.6, 36]], aF: [[62, 31], [73, 24]],
-    lB: [[47, 77.6], [45, 98]], fB: 0, lF: [[65, 61.6], [66.6, 81]], fF: 6,
-    torsoExtra: chestBand('paper'),
-  });
-  b += soccerBall([123, 86], 11.6, 'cb-bob');
-  b += tri(192, 44, 20, 'ink', 0.9) + bar(30, 118, -36, 'amber', 0.8) + sq(186, 78, 30, 'amber', 0.7) + dot(34, 20, 'ink', 4);
-  return svg('spot cb-juggle', 220, 170, 'A kid keeping a soccer ball up on one knee', b);
-}
-
-// Spot: a kid with a basketball under one arm, waving.
-function spotWave() {
-  let b = `<circle class="f-ink" cx="112" cy="88" r="64"/>`;
-  b += `<path class="f-mint" d="M22,60 A32,32 0 0 1 54,28 L54,60 Z"/>`;
-  b += `<rect class="f-ink" x="14" y="150" width="192" height="6" rx="3"/>`;
-  b += dots(176, 26, 3, 3, 'green', 13, 0.7);
-  b += figure({
-    at: [112, 150], s: 1.2, skin: 'sk2', hair: 'h2', style: 'long', top: 'green', bottom: 'paper', sock: 'amber', shoe: 'paper',
-    sh: [50, 26.4], hip: [50, 56], head: [51, 12.4], shB: [42, 28], shF: [58, 28],
-    aB: [[33, 38.6], [36.6, 50]], aF: [[68.6, 22], [72.6, 8]],
-    lB: [[46, 77], [43.6, 98]], fB: 0, lF: [[54.6, 77], [58, 98]], fF: 0,
-    prop: basketball([33, 47], 10.5), order: ['legB', 'legF', 'torso', 'head', 'prop', 'armB', 'armF'],
-    torsoExtra: chestBand('paper'),
-  });
-  b += tri(196, 96, 20, 'amber', 0.9) + bar(28, 104, 40, 'green', 0.8) + sq(160, 16, 24, 'amber', 0.7) + dot(22, 132, 'amber', 4);
-  return svg('spot cb-wave', 220, 170, 'A kid waving with a basketball under one arm', b);
-}
-
 const drawings = {
   hero: heroScene(), family: familyScene(),
   'spot cb-volley': spotVolley(), 'spot cb-cheer': spotCheer(),
-  'spot cb-juggle': spotJuggle(), 'spot cb-wave': spotWave(),
 };
 
 // ---------- write into the pages ----------
@@ -399,6 +365,6 @@ if (pv !== -1) {
   const sheet = `<!DOCTYPE html><meta charset="utf-8"><style>:root{--ink:#004643;--green:#5BA888;--green-dk:#3D8A6A;--paper:#FFFFFF;--paper-dim:#F4F7F6;--amber:#C2833B}
 body{margin:20px;background:#F4F7F6;font-family:sans-serif}svg{display:block;margin:0 0 20px}${css ? css[0] : ''}
 .cb-hero{width:960px;height:330px}.cb-family{width:560px}.cb-spot{width:440px;display:inline-block}.dark{background:#004643;display:inline-block}</style>` +
-    drawings.hero + drawings.family + drawings['spot cb-volley'] + `<span class="dark">${drawings['spot cb-cheer']}</span>` + drawings['spot cb-juggle'] + drawings['spot cb-wave'];
+    drawings.hero + drawings.family + drawings['spot cb-volley'] + `<span class="dark">${drawings['spot cb-cheer']}</span>`;
   writeFileSync(join(process.argv[pv + 1], 'sheet.html'), sheet);
 }

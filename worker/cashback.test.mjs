@@ -1,4 +1,4 @@
-// Checks cash back: what a family earns, what a founding club earns, and the
+// Checks cash back: what a family earns, what a founding club's bonus is, and the
 // routes that report both.
 //
 // Nothing here touches a real service. Every outgoing request the Worker makes
@@ -12,16 +12,23 @@ import assert from "node:assert/strict";
 import {
   FAMILY_CASHBACK_PERCENT,
   FAMILY_CASHBACK_CAP_CENTS,
-  FOUNDING_CLUB_CASHBACK_PERCENT
+  FOUNDING_CLUB_BONUS_PERCENT,
+  FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE,
+  FOUNDING_CLUB_BONUS_CAP_CENTS,
+  PROJECTED_DUES_MAX_CENTS,
+  CASHBACK_OFFER_VERSION
 } from "./cashback-config.js";
-import { familyCashbackCents, familyCashbackOffer, clubCashback, familyCashbackList, familyPaidElsewhereCents, foundingSeasonEnd } from "./cashback.js";
+import { familyCashbackCents, familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 
 // --- the offers as published -------------------------------------------------
 
-test("the published offers are 1% to families up to $10, and 1% to clubs", () => {
+test("the published offers are 1% to families up to $10, and a club bonus of 1% of projected installment dues up to $750", () => {
   assert.equal(FAMILY_CASHBACK_PERCENT, 0.01);
   assert.equal(FAMILY_CASHBACK_CAP_CENTS, 1000);
-  assert.equal(FOUNDING_CLUB_CASHBACK_PERCENT, 0.01);
+  assert.equal(FOUNDING_CLUB_BONUS_PERCENT, 0.01);
+  assert.equal(FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE, 0.20);
+  assert.equal(FOUNDING_CLUB_BONUS_CAP_CENTS, 75000);
+  assert.equal(CASHBACK_OFFER_VERSION, "2026-12-11");
   assert.deepEqual(familyCashbackOffer(), { percent: 1, cap_cents: 1000 });
 });
 
@@ -44,64 +51,83 @@ test("an amount that is not a positive whole number of cents earns nothing", () 
   }
 });
 
-// --- a club's cash back ------------------------------------------------------
+// --- a club's bonus ----------------------------------------------------------
 
-test("a club earns 1% of installment payments and nothing on pay in full", () => {
-  const result = clubCashback([
-    { status: "succeeded", payment_method: "klarna", amount_cents: 120000 },
-    { status: "succeeded", payment_method: "klarna", amount_cents: 80000 },
-    { status: "succeeded", payment_method: "card", amount_cents: 120000 },
-    { status: "succeeded", payment_method: "us_bank_account", amount_cents: 120000 }
-  ]);
-  assert.deepEqual(result, { percent: 1, installment_cents: 200000, earned_cents: 2000, season_ends: null });
+test("a club with no projection set has no bonus worked out", () => {
+  const none = { percent: 1, installment_share_percent: 20, cap_cents: 75000, projected_dues_cents: null, projected_installment_cents: 0, bonus_cents: 0 };
+  assert.deepEqual(foundingClubBonus(null), none);
+  assert.deepEqual(foundingClubBonus(undefined), none);
+  for (const bad of [0, -5, 1200.5, "13000000", NaN, PROJECTED_DUES_MAX_CENTS + 1]) {
+    assert.deepEqual(foundingClubBonus(bad), none, `${bad} is not a projection`);
+  }
 });
 
-test("a payment that did not succeed earns the club nothing", () => {
-  const result = clubCashback([
-    { status: "failed", payment_method: "klarna", amount_cents: 120000 },
-    { status: "processing", payment_method: "klarna", amount_cents: 120000 }
-  ]);
-  assert.equal(result.earned_cents, 0);
+test("a small club's bonus is 1% of 20% of its projected dues", () => {
+  // $18,000 in dues: $3,600 projected in installments, $36 bonus.
+  assert.deepEqual(foundingClubBonus(1800000), {
+    percent: 1, installment_share_percent: 20, cap_cents: 75000,
+    projected_dues_cents: 1800000, projected_installment_cents: 360000, bonus_cents: 3600
+  });
 });
 
-test("a club with no payments has earned nothing", () => {
-  assert.deepEqual(clubCashback([]), { percent: 1, installment_cents: 0, earned_cents: 0, season_ends: null });
+test("a club expecting $130,000 in dues gets $260", () => {
+  const bonus = foundingClubBonus(13000000);
+  assert.equal(bonus.projected_installment_cents, 2600000);
+  assert.equal(bonus.bonus_cents, 26000);
 });
 
-test("a club's first season is 12 months from its first payment, and later installments earn nothing", () => {
+test("the bonus stops at $750", () => {
+  // $375,000 in dues is exactly the cap.
+  assert.equal(foundingClubBonus(37500000).bonus_cents, 75000);
+  assert.equal(foundingClubBonus(37499900).bonus_cents, 75000);
+  assert.equal(foundingClubBonus(37499500).bonus_cents, 74999);
+  assert.equal(foundingClubBonus(50000000).bonus_cents, 75000);
+  assert.equal(foundingClubBonus(PROJECTED_DUES_MAX_CENTS).bonus_cents, 75000);
+});
+
+test("the bonus is ready once payouts are connected and a first family payment has succeeded", () => {
+  const paid = [{ id: "p1", status: "succeeded", amount_cents: 50000 }];
+  const ready = foundingClubBonusStatus(13000000, { payouts_connected: true, payments: paid, sent_cents: 0 });
+  assert.equal(ready.ready, true);
+  assert.equal(ready.first_payment, true);
+  assert.equal(ready.payouts_connected, true);
+  assert.equal(ready.bonus_cents, 26000);
+  assert.equal(ready.left_cents, 26000);
+
+  const noPayment = foundingClubBonusStatus(13000000, { payouts_connected: true, payments: [] });
+  assert.equal(noPayment.ready, false);
+  assert.equal(noPayment.first_payment, false);
+  assert.equal("sent_cents" in noPayment, false);
+
+  const notSucceeded = foundingClubBonusStatus(13000000, { payouts_connected: true, payments: [
+    { id: "p1", status: "failed", amount_cents: 50000 },
+    { id: "p2", status: "processing", amount_cents: 50000 }
+  ] });
+  assert.equal(notSucceeded.ready, false);
+
+  assert.equal(foundingClubBonusStatus(13000000, { payouts_connected: false, payments: paid }).ready, false);
+  assert.equal(foundingClubBonusStatus(13000000, { payments: paid }).ready, false);
+  assert.equal(foundingClubBonusStatus(null, { payouts_connected: true, payments: paid }).ready, false);
+});
+
+test("a first payment that was refunded in full or is disputed does not make the bonus ready", () => {
   const payments = [
-    { id: "p1", status: "succeeded", payment_method: "card", amount_cents: 50000, created_at: "2027-01-15T10:00:00Z" },
-    { id: "p2", status: "succeeded", payment_method: "klarna", amount_cents: 100000, created_at: "2027-06-01T10:00:00Z" },
-    { id: "p3", status: "succeeded", payment_method: "klarna", amount_cents: 100000, created_at: "2028-01-15T09:59:59Z" },
-    { id: "p4", status: "succeeded", payment_method: "klarna", amount_cents: 100000, created_at: "2028-01-15T10:00:00Z" },
-    { id: "p5", status: "failed", payment_method: "klarna", amount_cents: 100000, created_at: "2026-01-01T10:00:00Z" }
+    { id: "p1", status: "succeeded", amount_cents: 50000 },
+    { id: "p2", status: "succeeded", amount_cents: 50000 }
   ];
-  assert.equal(foundingSeasonEnd(payments), "2028-01-15T10:00:00.000Z");
-  const result = clubCashback(payments);
-  assert.equal(result.season_ends, "2028-01-15");
-  assert.equal(result.installment_cents, 200000);
-  assert.equal(result.earned_cents, 2000);
+  const gone = { p1: { refunded_cents: 50000, disputed: false, cashback_sent_cents: 0 }, p2: { refunded_cents: 0, disputed: true, cashback_sent_cents: 0 } };
+  assert.equal(foundingClubBonusStatus(13000000, { payouts_connected: true, payments, adjustments: gone }).ready, false);
+  // Cash back sent to the family leaves the payment standing.
+  const standing = { p1: { refunded_cents: 50000, disputed: false, cashback_sent_cents: 0 }, p2: { refunded_cents: 0, disputed: false, cashback_sent_cents: 500 } };
+  assert.equal(foundingClubBonusStatus(13000000, { payouts_connected: true, payments, adjustments: standing }).ready, true);
 });
 
-test("refunds and disputes come off what a club earns, and cash back sent to a family does not", () => {
-  const payments = [
-    { id: "p1", status: "succeeded", payment_method: "klarna", amount_cents: 100000 },
-    { id: "p2", status: "succeeded", payment_method: "klarna", amount_cents: 100000 },
-    { id: "p3", status: "succeeded", payment_method: "klarna", amount_cents: 100000 },
-    { id: "p4", status: "succeeded", payment_method: "klarna", amount_cents: 100000 }
-  ];
-  const adjustments = {
-    p1: { refunded_cents: 100000, disputed: false, cashback_sent_cents: 0 },
-    p2: { refunded_cents: 25000, disputed: false, cashback_sent_cents: 0 },
-    p3: { refunded_cents: 0, disputed: true, cashback_sent_cents: 0 },
-    p4: { refunded_cents: 0, disputed: false, cashback_sent_cents: 1000 }
-  };
-  const result = clubCashback(payments, { adjustments, sent_cents: 500 });
-  assert.equal(result.installment_cents, 175000);
-  assert.equal(result.earned_cents, 1750);
-  assert.equal(result.sent_cents, 500);
-  assert.equal(result.left_cents, 1250);
-  assert.equal(clubCashback(payments, { adjustments, sent_cents: 5000 }).left_cents, 0);
+test("what is left of a club's bonus is the bonus less what was sent, and never below zero", () => {
+  const paid = [{ id: "p1", status: "succeeded", amount_cents: 50000 }];
+  const part = foundingClubBonusStatus(13000000, { payouts_connected: true, payments: paid, sent_cents: 6000 });
+  assert.deepEqual([part.bonus_cents, part.sent_cents, part.left_cents], [26000, 6000, 20000]);
+  assert.equal(foundingClubBonusStatus(13000000, { payouts_connected: true, payments: paid, sent_cents: 26000 }).left_cents, 0);
+  assert.equal(foundingClubBonusStatus(13000000, { payouts_connected: true, payments: paid, sent_cents: 90000 }).left_cents, 0);
 });
 
 test("a family's list shows what was sent and what is left, after refunds and disputes", () => {
@@ -273,7 +299,7 @@ globalThis.fetch = async (input, init = {}) => {
 
 const { default: worker } = await import("./index.js");
 
-const CLUB = { id: "club_1", name: "Test Club", code: "TEST123", fee_bps: 1000, fee_agreed_at: "2026-01-01T00:00:00Z", stripe_account_id: "acct_club" };
+const CLUB = { id: "club_1", name: "Test Club", code: "TEST123", fee_bps: 1000, fee_agreed_at: "2026-01-01T00:00:00Z", stripe_account_id: "acct_club", projected_dues_cents: 13000000, athlete_count: 100, fees_per_athlete: 1200 };
 const PROCESSOR = "https://api.stripe.com/v1";
 const TEAM = { id: "team_1", name: "12U", dues_cents: 120000, season_start: "2020-01-01" };
 const ATHLETES = [
@@ -291,8 +317,14 @@ function signedInAs(role) {
     [`${DB}/user_profiles`, () => ({ data: [{ role, club_id: "club_1" }] })]
   ];
 }
+// Like the database, the stand-in returns only the columns a query selects.
+function selected(rowData, url) {
+  const select = new URL(url).searchParams.get("select");
+  if (!select || select === "*") return rowData;
+  return Object.fromEntries(select.split(",").filter((c) => c in rowData).map((c) => [c, rowData[c]]));
+}
 const clubData = [
-  [`${DB}/clubs`, () => ({ data: [CLUB] })],
+  [`${DB}/clubs`, ({ url }) => ({ data: [selected(CLUB, url)] })],
   [`${DB}/teams`, () => ({ data: [TEAM] })],
   [`${DB}/athletes`, () => ({ data: ATHLETES })],
   [`${DB}/payments`, () => ({ data: PAYMENTS })]
@@ -303,6 +335,8 @@ let refunds = [];
 let disputes = [];
 let transfers = [];
 let labelled = [];
+// The club's account at the processor. Each test may change it.
+let account = { id: "acct_club", payouts_enabled: true };
 const list = (data) => ({ data: { object: "list", data, has_more: false } });
 const processor = [
   [`${PROCESSOR}/refunds?`, () => list(refunds)],
@@ -311,6 +345,7 @@ const processor = [
     assert.ok(url.includes("destination=acct_club"), "only this club's transfers are read");
     return list(transfers);
   }],
+  [`${PROCESSOR}/accounts/acct_club`, () => (account ? { data: account } : { status: 500, data: { error: { message: "down" } } })],
   [`${PROCESSOR}/refunds/`, ({ url, method, body }) => {
     const id = url.slice(`${PROCESSOR}/refunds/`.length);
     const found = refunds.find((r) => r.id === id);
@@ -353,15 +388,19 @@ test("a parent's page is told the family offer and nothing about the club's", as
   const { status, body } = await get("/club/TEST123", clubData.slice(0, 2), false);
   assert.equal(status, 200);
   assert.deepEqual(body.club.family_cashback, { percent: 1, cap_cents: 1000 });
+  assert.equal("founding_bonus" in body.club, false);
   assert.equal("founding_cashback" in body.club, false);
+  assert.equal("projected_dues_cents" in body.club, false);
   assert.equal("fee_bps" in body.club, false);
 });
 
-test("a club's dashboard is told what the club has earned so far", async () => {
-  refunds = []; disputes = [];
-  const { status, body } = await get("/club/TEST123", [...signedInAs("club_admin"), ...clubData, ...processor], true);
+test("a club's dashboard is told the club's bonus, without asking the processor anything", async () => {
+  const { status, body } = await get("/club/TEST123", [...signedInAs("club_admin"), ...clubData], true);
   assert.equal(status, 200);
-  assert.deepEqual(body.club.founding_cashback, { percent: 1, installment_cents: 120000, earned_cents: 1200, season_ends: null, after_refunds: true });
+  assert.deepEqual(body.club.founding_bonus, {
+    percent: 1, installment_share_percent: 20, cap_cents: 75000,
+    projected_dues_cents: 13000000, projected_installment_cents: 2600000, bonus_cents: 26000
+  });
   assert.deepEqual(body.club.family_cashback, { percent: 1, cap_cents: 1000 });
 });
 
@@ -371,8 +410,13 @@ test("staff get the list of what to send, with each family's payment to send it 
   assert.equal(status, 200);
   assert.equal(body.processor_read, true);
   assert.equal(body.family_left_cents, 2000);
-  assert.equal(body.club.left_cents, 1200);
-  assert.equal(body.club.earned_cents, 1200);
+  assert.deepEqual(body.club, {
+    percent: 1, installment_share_percent: 20, cap_cents: 75000,
+    projected_dues_cents: 13000000, projected_installment_cents: 2600000, bonus_cents: 26000,
+    payouts_connected: true, first_payment: true, ready: true,
+    sent_cents: 0, left_cents: 26000,
+    signup_estimate_cents: 12000000
+  });
   assert.equal(body.family_total_cents, 2000);
   assert.equal(body.families.length, 2);
   assert.equal(body.families[0].parent_email, "one@example.invalid");
@@ -391,11 +435,86 @@ test("the list of what to send is refused without a sign-in", async () => {
   assert.equal(status, 401);
 });
 
-test("a club's dashboard takes a refunded installment payment off what the club earned", async () => {
-  refunds = [{ id: "re_real", payment_intent: "ref_one", amount: 120000, status: "succeeded", metadata: {} }];
-  disputes = [];
-  const { body } = await get("/club/TEST123", [...signedInAs("club_admin"), ...clubData, ...processor], true);
-  assert.equal(body.club.founding_cashback.earned_cents, 0);
+test("a club with no projection, or whose projection cannot be read, still loads, with no bonus amount", async () => {
+  const without = (answer) => [
+    [`${DB}/clubs?select=projected_dues_cents`, () => answer],
+    ...clubData
+  ];
+  for (const answer of [{ data: [{ projected_dues_cents: null }] }, { status: 400, data: { message: "column clubs.projected_dues_cents does not exist" } }]) {
+    const dashboard = await get("/club/TEST123", [...signedInAs("club_admin"), ...without(answer)], true);
+    assert.equal(dashboard.status, 200);
+    assert.equal(dashboard.body.club.founding_bonus.projected_dues_cents, null);
+    assert.equal(dashboard.body.club.founding_bonus.bonus_cents, 0);
+    refunds = []; disputes = []; transfers = [];
+    const staff = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...without(answer), ...processor], true);
+    assert.equal(staff.status, 200);
+    assert.equal(staff.body.club.bonus_cents, 0);
+    assert.equal(staff.body.club.ready, false);
+    assert.equal(staff.body.club.signup_estimate_cents, 12000000);
+    assert.equal(staff.body.families.length, 2);
+  }
+});
+
+test("the staff list says the bonus is not ready until payouts are connected and a family has paid", async () => {
+  refunds = []; disputes = []; transfers = [];
+  account = { id: "acct_club", payouts_enabled: false };
+  const notConnected = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...clubData, ...processor], true);
+  account = { id: "acct_club", payouts_enabled: true };
+  assert.deepEqual([notConnected.body.club.payouts_connected, notConnected.body.club.first_payment, notConnected.body.club.ready], [false, true, false]);
+
+  const noPayments = [...clubData.slice(0, 3), [`${DB}/payments`, () => ({ data: [] })]];
+  const unpaid = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...noPayments, ...processor], true);
+  assert.deepEqual([unpaid.body.club.payouts_connected, unpaid.body.club.first_payment, unpaid.body.club.ready], [true, false, false]);
+  assert.equal(unpaid.body.club.bonus_cents, 26000);
+
+  // A club with no account at the processor has nothing connected.
+  const noAccount = [[`${DB}/clubs`, ({ url }) => ({ data: [selected({ ...CLUB, stripe_account_id: null }, url)] })], ...clubData.slice(1)];
+  const unconnected = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...noAccount, ...processor], true);
+  assert.equal(unconnected.body.processor_read, true);
+  assert.deepEqual([unconnected.body.club.payouts_connected, unconnected.body.club.ready], [false, false]);
+  assert.equal("sent_cents" in unconnected.body.club, false);
+});
+
+async function setProjection(body, role = "playfund_admin") {
+  unexpected = [];
+  const saved = [];
+  routes = [
+    ...signedInAs(role),
+    [`${DB}/clubs`, ({ method, body: sent }) => {
+      if (method === "PATCH") saved.push(JSON.parse(sent));
+      return { data: [CLUB] };
+    }]
+  ];
+  const res = await worker.fetch(new Request("https://worker.invalid/admin/clubs/club_1", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", "Authorization": "Bearer placeholder" },
+    body: JSON.stringify(body)
+  }), ENV);
+  assert.deepEqual(unexpected, [], "the Worker made a request this test does not expect");
+  return { status: res.status, body: await res.json(), saved };
+}
+
+test("staff set a club's projected dues as a positive whole number of cents", async () => {
+  const good = await setProjection({ projected_dues_cents: 13000000 });
+  assert.equal(good.status, 200);
+  assert.deepEqual(good.saved, [{ projected_dues_cents: 13000000 }]);
+  assert.equal(good.body.projected_dues_cents, 13000000);
+
+  const cleared = await setProjection({ projected_dues_cents: null });
+  assert.equal(cleared.status, 200);
+  assert.deepEqual(cleared.saved, [{ projected_dues_cents: null }]);
+
+  for (const bad of [0, -1, 1300.5, "13000000", true, PROJECTED_DUES_MAX_CENTS + 1]) {
+    const refused = await setProjection({ projected_dues_cents: bad });
+    assert.equal(refused.status, 400, `${JSON.stringify(bad)} is refused`);
+    assert.deepEqual(refused.saved, []);
+  }
+});
+
+test("only staff can set a club's projected dues", async () => {
+  const refused = await setProjection({ projected_dues_cents: 13000000 }, "club_admin");
+  assert.equal(refused.status, 403);
+  assert.deepEqual(refused.saved, []);
 });
 
 test("the staff list reads refunds, disputes and what was sent from the processor", async () => {
@@ -410,7 +529,7 @@ test("the staff list reads refunds, disputes and what was sent from the processo
   ];
   transfers = [
     { id: "tr_payment", amount: 108000, source_transaction: "ch_1", metadata: {} },
-    { id: "tr_cashback", amount: 700, amount_reversed: 0, metadata: { playfund_cashback: "club" } }
+    { id: "tr_bonus", amount: 6000, amount_reversed: 0, metadata: { playfund_cashback: "club" } }
   ];
   const { body } = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...clubData, ...processor], true);
   assert.equal(body.processor_read, true);
@@ -420,7 +539,9 @@ test("the staff list reads refunds, disputes and what was sent from the processo
     [body.families[0].cashback_cents, body.families[0].sent_cents, body.families[0].left_cents],
     [1000, 400, 600]
   );
-  assert.deepEqual([body.club.earned_cents, body.club.sent_cents, body.club.left_cents], [1200, 700, 500]);
+  assert.deepEqual([body.club.bonus_cents, body.club.sent_cents, body.club.left_cents], [26000, 6000, 20000]);
+  // Family one's payment still stands, so the club has had its first payment.
+  assert.equal(body.club.ready, true);
 });
 
 test("when the processor cannot be read the staff list says so", async () => {
@@ -429,6 +550,16 @@ test("when the processor cannot be read the staff list says so", async () => {
   assert.equal(status, 200);
   assert.equal(body.processor_read, false);
   assert.equal("sent_cents" in body.club, false);
+  assert.equal(body.club.ready, false);
+});
+
+test("when only the club's account cannot be read the staff list says so", async () => {
+  refunds = []; disputes = []; transfers = [];
+  account = null;
+  const { body } = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...clubData, ...processor], true);
+  account = { id: "acct_club", payouts_enabled: true };
+  assert.equal(body.processor_read, false);
+  assert.equal(body.club.ready, false);
 });
 
 test("marking a family's cash back sent labels the refund at the processor and moves no money", async () => {
@@ -472,18 +603,20 @@ test("a refund is not marked when it is the wrong one", async () => {
   assert.equal(labelled.length, 0);
 });
 
-test("marking a club's cash back sent labels the transfer, and only a real cash back transfer", async () => {
+test("marking a club's bonus sent labels the transfer, and only a real bonus transfer", async () => {
   transfers = [
-    { id: "tr_cashback", destination: "acct_club", amount: 1200, metadata: {} },
+    { id: "tr_bonus", destination: "acct_club", amount: 26000, metadata: {} },
+    { id: "tr_too_large", destination: "acct_club", amount: 75001, metadata: {} },
     { id: "tr_payment", destination: "acct_club", amount: 108000, source_transaction: "ch_1", metadata: {} },
     { id: "tr_elsewhere", destination: "acct_other", amount: 1200, metadata: {} },
     { id: "tr_reversed", destination: "acct_club", amount: 1200, reversed: true, metadata: {} }
   ];
-  const good = await markSent({ kind: "club", reference: "tr_cashback" });
+  const good = await markSent({ kind: "club", reference: "tr_bonus" });
   assert.equal(good.status, 200);
-  assert.equal(good.body.amount_cents, 1200);
+  assert.equal(good.body.amount_cents, 26000);
+  assert.equal(new URLSearchParams(labelled[0].body).get("metadata[playfund_cashback_offer]"), "2026-12-11");
   assert.equal(new URLSearchParams(labelled[0].body).get("metadata[playfund_cashback]"), "club");
-  for (const [reference, reason] of [["tr_payment", /family's payment/], ["tr_elsewhere", /different club/], ["tr_reversed", /reversed/]]) {
+  for (const [reference, reason] of [["tr_payment", /family's payment/], ["tr_elsewhere", /different club/], ["tr_reversed", /reversed/], ["tr_too_large", /larger than/], ["re_wrong_kind", /starts with tr_/]]) {
     const { status, body } = await markSent({ kind: "club", reference });
     assert.ok(status >= 400);
     assert.match(body.error, reason);

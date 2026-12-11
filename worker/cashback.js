@@ -1,9 +1,9 @@
-// What a family and a club have earned in cash back, what has been sent, and
-// what is left to send.
+// What a family has earned in cash back and what a founding club's bonus is,
+// what has been sent, and what is left to send.
 //
 // Nothing here moves money. It works out amounts from payments that have
-// already succeeded, so a person can send them. Rates live in
-// cashback-config.js.
+// already succeeded and from a club's projected dues, so a person can send
+// them. Rates live in cashback-config.js.
 //
 // The Worker's own records do not know about refunds or disputes. The caller
 // reads those from the processor and passes them in as `adjustments`:
@@ -17,14 +17,13 @@
 import {
   FAMILY_CASHBACK_PERCENT,
   FAMILY_CASHBACK_CAP_CENTS,
-  FOUNDING_CLUB_CASHBACK_PERCENT,
-  FOUNDING_SEASON_MONTHS,
+  FOUNDING_CLUB_BONUS_PERCENT,
+  FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE,
+  FOUNDING_CLUB_BONUS_CAP_CENTS,
+  PROJECTED_DUES_MAX_CENTS,
   REFUND_WINDOW_DAYS,
   SEND_BY_MARGIN_DAYS
 } from "./cashback-config.js";
-
-// The payment method name the processor reports for an installment payment.
-const INSTALLMENT_METHOD = "klarna";
 
 function wholeCents(n) {
   return Number.isInteger(n) && n > 0 ? n : 0;
@@ -60,47 +59,60 @@ export function familyCashbackOffer() {
   };
 }
 
-// The day a club's first season ends: FOUNDING_SEASON_MONTHS after its first
-// succeeded payment of any kind. Null until the club has a dated payment.
-export function foundingSeasonEnd(payments) {
-  let first = null;
-  for (const p of payments || []) {
-    if (!p || p.status !== "succeeded" || typeof p.created_at !== "string") continue;
-    const t = Date.parse(p.created_at);
-    if (Number.isFinite(t) && (first === null || t < first)) first = t;
-  }
-  if (first === null) return null;
-  const end = new Date(first);
-  end.setUTCMonth(end.getUTCMonth() + FOUNDING_SEASON_MONTHS);
-  return end.toISOString();
+// A club's projected season dues as they may be stored: a positive whole
+// number of cents, no larger than PROJECTED_DUES_MAX_CENTS.
+export function validProjectedDuesCents(n) {
+  return Number.isInteger(n) && n > 0 && n <= PROJECTED_DUES_MAX_CENTS;
 }
 
-// Founding Club Cash Back on a club's payments: a percentage of the succeeded
-// installment payments made in the club's first season. Payments made in
-// full earn the club none.
+// The Founding Club Bonus for a club's projected season dues: a percentage
+// of the installment dues projected for its first season, up to the cap.
+// Projected installment dues are an assumed share of the projected dues.
 //
+// With no projection set the amounts are zero and projected_dues_cents is
+// null. Returns null when the offer is off.
+export function foundingClubBonus(projectedDuesCents) {
+  if (!(FOUNDING_CLUB_BONUS_PERCENT > 0)) return null;
+  const projected = validProjectedDuesCents(projectedDuesCents) ? projectedDuesCents : null;
+  const installment = projected ? percentOf(projected, FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE) : 0;
+  return {
+    percent: Math.round(FOUNDING_CLUB_BONUS_PERCENT * 1e4) / 100,
+    installment_share_percent: Math.round(FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE * 1e4) / 100,
+    cap_cents: FOUNDING_CLUB_BONUS_CAP_CENTS,
+    projected_dues_cents: projected,
+    projected_installment_cents: installment,
+    bonus_cents: Math.min(percentOf(installment, FOUNDING_CLUB_BONUS_PERCENT), FOUNDING_CLUB_BONUS_CAP_CENTS)
+  };
+}
+
+// The bonus with what the person who sends it needs to know: whether it is
+// ready to send, what has been sent and what is left.
+//
+// It is ready once a projection is set, the club's payouts are connected and
+// at least one family payment has succeeded. A payment that was refunded in
+// full or is disputed does not count as that first payment.
+//
+// options.payouts_connected: true when the processor says the club's account
+//   can be paid out. Anything else counts as not connected.
+// options.payments: the club's payment rows.
 // options.adjustments: see the top of this file.
 // options.sent_cents: what has already been sent to the club, when known.
-export function clubCashback(payments, options = {}) {
-  if (!(FOUNDING_CLUB_CASHBACK_PERCENT > 0)) return null;
-  const seasonEnd = foundingSeasonEnd(payments);
-  let installmentCents = 0;
-  for (const p of payments || []) {
-    if (!p || p.status !== "succeeded" || p.payment_method !== INSTALLMENT_METHOD) continue;
-    // A payment with no date on record is counted rather than dropped.
-    if (seasonEnd && typeof p.created_at === "string" && p.created_at >= seasonEnd) continue;
-    installmentCents += countedCents(p, options.adjustments);
-  }
-  const earned = percentOf(installmentCents, FOUNDING_CLUB_CASHBACK_PERCENT);
+export function foundingClubBonusStatus(projectedDuesCents, options = {}) {
+  const bonus = foundingClubBonus(projectedDuesCents);
+  if (!bonus) return null;
+  const firstPayment = (options.payments || []).some(
+    (p) => p && p.status === "succeeded" && countedCents(p, options.adjustments) > 0
+  );
+  const payoutsConnected = options.payouts_connected === true;
   const result = {
-    percent: Math.round(FOUNDING_CLUB_CASHBACK_PERCENT * 1e4) / 100,
-    installment_cents: installmentCents,
-    earned_cents: earned,
-    season_ends: seasonEnd ? seasonEnd.slice(0, 10) : null
+    ...bonus,
+    payouts_connected: payoutsConnected,
+    first_payment: firstPayment,
+    ready: bonus.bonus_cents > 0 && payoutsConnected && firstPayment
   };
   if (Number.isInteger(options.sent_cents)) {
     result.sent_cents = options.sent_cents;
-    result.left_cents = Math.max(0, earned - options.sent_cents);
+    result.left_cents = Math.max(0, bonus.bonus_cents - options.sent_cents);
   }
   return result;
 }

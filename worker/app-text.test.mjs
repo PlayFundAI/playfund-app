@@ -550,6 +550,23 @@ test("staff: the club list, the work queue and the filter", async () => {
   none.shown();
 });
 
+test("club dashboard: the Founding Club Bonus note, with and without a projection", () => {
+  const p = openPage();
+  const note = p.byId("overviewCashbackNote");
+  const offer = { percent: 1, installment_share_percent: 20, cap_cents: 75000, projected_dues_cents: 13000000, projected_installment_cents: 2600000, bonus_cents: 26000 };
+  p.app.setClubCashbackNote("overviewCashbackNote", { founding_bonus: offer });
+  assert.equal(note.textContent, "Founding Club Bonus: $260. It is 1% of the installment dues we project for your first season, up to $750. We send it once, at the start, after your payouts are connected and your first family payment has succeeded.");
+  p.app.setClubCashbackNote("overviewCashbackNote", { founding_bonus: { ...offer, projected_dues_cents: null, projected_installment_cents: 0, bonus_cents: 0 } });
+  assert.equal(note.textContent, "Founding Club Bonus: a bonus for your club at the start, sized to your season. It is 1% of the installment dues we project for your first season, up to $750. We send it once, at the start, after your payouts are connected and your first family payment has succeeded.");
+  assert.equal(note.style.display, "");
+  // With no offer the note is hidden and empty.
+  p.app.setClubCashbackNote("overviewCashbackNote", { founding_bonus: null });
+  assert.equal(note.textContent, "");
+  assert.equal(note.style.display, "none");
+  // Written with textContent, never as markup.
+  assert.equal(p.writes.length, 0);
+});
+
 test("staff: one club, its teams, its payments and its cash back", async () => {
   const payments = [
     row({ created_at: "2026-01-02T00:00:00Z", status: "succeeded" }),
@@ -557,7 +574,12 @@ test("staff: one club, its teams, its payments and its cash back", async () => {
   ];
   const cashback = {
     processor_read: true,
-    club: { percent: 1, installment_cents: 120000, earned_cents: 1200, season_ends: typed("cashback_season_ends"), sent_cents: 200, left_cents: 1000 },
+    club: {
+      percent: typed("bonus_percent"), installment_share_percent: typed("bonus_share"), cap_cents: 75000,
+      projected_dues_cents: 13000000, projected_installment_cents: 2600000, bonus_cents: 26000,
+      payouts_connected: true, first_payment: true, ready: true, sent_cents: 6000, left_cents: 20000,
+      signup_estimate_cents: 12000000
+    },
     family_total_cents: 1650,
     family_left_cents: 1150,
     families: [
@@ -584,7 +606,71 @@ test("staff: one club, its teams, its payments and its cash back", async () => {
   const shown = p.shown();
   for (const field of ["team_name", "athlete_name", "amount", "payment_method", "status"]) showsAsTyped(shown, typed(field), field);
   showsAsTyped(shown, typedDate("created_at"), "a date the page could not read");
-  for (const field of ["cashback_email", "cashback_athlete", "cashback_reference", "cashback_method", "cashback_payment_id", "cashback_season_ends"]) showsAsTyped(shown, typed(field), field);
+  for (const field of ["cashback_email", "cashback_athlete", "cashback_reference", "cashback_method", "cashback_payment_id", "bonus_percent", "bonus_share"]) showsAsTyped(shown, typed(field), field);
+  // The club's bonus: how it was worked out, what was sent, what is left.
+  assert.ok(shown.some((t) => t.includes("$26,000 projected installment dues") && t.includes("$130,000 projected dues") && t.includes("up to $750")), "the bonus arithmetic is shown");
+  assert.ok(shown.some((t) => t.includes("Bonus $260") && t.includes("sent $60")), "what was sent of the bonus is shown");
+  assert.equal(p.byId("adminDetailProjectedInput").value, 130000, "the projection box shows what is on record, in dollars");
+
+  // Each state of the bonus row, and what the projection line says.
+  for (const [fields, pill, message] of [
+    [{ ready: false, payouts_connected: false, sent_cents: 0, left_cents: 26000 }, "Not ready", /sized to this/],
+    [{ ready: true, sent_cents: 0, left_cents: 26000 }, "Ready", /sized to this/],
+    [{ sent_cents: 26000, left_cents: 0 }, "Sent", /sized to this/],
+    [{ projected_dues_cents: null, projected_installment_cents: 0, bonus_cents: 0, ready: false, sent_cents: 0, left_cents: 0 }, "No projection", /club estimated \$120,000 when it signed up/],
+    [{ projected_dues_cents: null, projected_installment_cents: 0, bonus_cents: 0, ready: false, sent_cents: 0, left_cents: 0, signup_estimate_cents: null }, "No projection", /Ask the club/]
+  ]) {
+    const s = openPage({ answers: [
+      [/payments$/, { data: { payments: [] } }],
+      [/cashback$/, { data: { ...cashback, club: { ...cashback.club, ...fields } } }]
+    ] });
+    s.app.adminSession = "placeholder-session";
+    s.app.openAdminClubDetail(staffClub());
+    await s.settle();
+    s.shown();
+    const listHtml = s.byId("adminClubCashbackList").innerHTML;
+    assert.ok(listHtml.split('<div class="roster-row">')[1].includes(`>${pill}</div>`), `the bonus row says ${pill}`);
+    assert.match(s.byId("adminDetailProjectedMsg").textContent, message);
+    assert.equal(listHtml.split('<div class="roster-row">')[1].includes("markCashbackSent"), fields.left_cents > 0, "a bonus can be marked sent only while some is left");
+  }
+
+  // Saving the projection: dollars typed, cents sent, and the Worker's
+  // refusal shown as text.
+  for (const [typedDollars, sent, answer] of [
+    ["130000", 13000000, { data: { success: true } }],
+    ["", null, { data: { success: true } }],
+    ["1800.50", 180050, { status: 400, data: { error: typed("projection_error") } }]
+  ]) {
+    const bodies = [];
+    const s = openPage({ answers: [
+      [/payments$/, { data: { payments: [] } }],
+      [/cashback$/, { data: cashback }],
+      [/^\/admin\/clubs\/club_1$/, ({ init }) => { bodies.push([init.method, JSON.parse(init.body)]); return answer; }]
+    ] });
+    s.app.adminSession = "placeholder-session";
+    s.app.openAdminClubDetail(staffClub());
+    await s.settle();
+    s.byId("adminDetailProjectedInput").value = typedDollars;
+    await s.app.saveClubProjectedDues();
+    await s.settle();
+    s.shown();
+    assert.deepEqual(bodies, [["PATCH", { projected_dues_cents: sent }]]);
+    // Written with textContent, so it can only ever be text.
+    if (answer.status) assert.equal(s.byId("adminDetailProjectedMsg").textContent, typed("projection_error"));
+  }
+  for (const bad of ["0", "-5", "abc", "10000000.01"]) {
+    const s = openPage({ answers: [
+      [/payments$/, { data: { payments: [] } }],
+      [/cashback$/, { data: cashback }]
+    ] });
+    s.app.adminSession = "placeholder-session";
+    s.app.openAdminClubDetail(staffClub());
+    await s.settle();
+    s.byId("adminDetailProjectedInput").value = bad;
+    await s.app.saveClubProjectedDues();
+    s.shown();
+    assert.match(s.byId("adminDetailProjectedMsg").textContent, /between \$1 and \$10,000,000/, `${bad} is not sent to the Worker`);
+  }
 
   // Marking one sent: the Worker's refusal and its warning are shown as text.
   for (const answer of [

@@ -351,21 +351,24 @@
     });
     return c;
   }
-  // Fixture copy of the Worker's Founding Club Cash Back: 1% of the dues
-  // paid in installments.
-  function foundingCashback() {
-    var installmentCents = 0;
-    athletes.forEach(function (a) {
-      if (a.payment_method === 'klarna' &&
-          ['bnpl_active', 'bnpl_complete'].indexOf(a.payment_status) !== -1) {
-        installmentCents += duesCents;
-      }
-    });
-    return { percent: 1, installment_cents: installmentCents, earned_cents: Math.round(installmentCents * 0.01) };
+  // Fixture copy of the Worker's Founding Club Bonus: 1% of projected
+  // installment dues, which are 20% of projected season dues, up to $750.
+  // The demo club's projection is its roster at full dues.
+  function foundingBonus() {
+    var projectedCents = athletes.length * duesCents;
+    var installmentCents = Math.round(projectedCents * 0.20);
+    return {
+      percent: 1,
+      installment_share_percent: 20,
+      cap_cents: 75000,
+      projected_dues_cents: projectedCents > 0 ? projectedCents : null,
+      projected_installment_cents: installmentCents,
+      bonus_cents: Math.min(Math.round(installmentCents * 0.01), 75000)
+    };
   }
   function authorizedClub() {
     var c = Object.assign({}, club);
-    c.founding_cashback = foundingCashback();
+    c.founding_bonus = foundingBonus();
     c.teams = teams.map(function (t) {
       return Object.assign({}, t, { dues: t.dues_cents / 100 });
     });

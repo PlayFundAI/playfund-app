@@ -1478,7 +1478,7 @@
          new account's first payout, and that wait starts with the first
          payment, so the useful thing to say is "start it early". -->
     <div class="funded-note" id="overviewFirstPayoutNote" style="display:none;"></div>
-    <!-- Founding Club Cash Back earned so far, from the Worker. -->
+    <!-- The club's Founding Club Bonus, from the Worker. -->
     <div class="funded-note" id="overviewCashbackNote" style="display:none;"></div>
 
     <!-- Status buckets. Labels are the design reference's — "Needs another
@@ -2275,6 +2275,21 @@
       </div>
     </div>
 
+    <!-- The dues this club expects to collect in its first season. The
+         Founding Club Bonus is sized to it. Staff only. -->
+    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+      <div>
+        <div class="admin-fin-label" style="margin-bottom:4px;">Projected dues for this club's first season</div>
+        <p id="adminDetailProjectedMsg" style="font-size:11px; min-height:14px; margin:0;"></p>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="font-size:14px; font-weight:700; color:var(--ink);">$</span>
+        <input type="number" id="adminDetailProjectedInput" min="1" max="10000000" step="1" placeholder="130000"
+          style="width:110px; padding:6px 8px; border:1.5px solid var(--line); border-radius:6px; font-family:'Inter',sans-serif; font-size:14px; font-weight:700; text-align:right;">
+        <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px;" onclick="saveClubProjectedDues()">Save</button>
+      </div>
+    </div>
+
     <div class="roster-section-label">Teams</div>
     <div id="adminTeamList"></div>
 
@@ -2284,9 +2299,10 @@
     </div>
     <div id="adminClubPaymentsList"></div>
 
-    <!-- Cash back this club and its families have earned, for the person who
-         sends it. Staff only. Nothing on this screen moves money. -->
-    <div class="roster-section-label">Cash back to send</div>
+    <!-- This club's Founding Club Bonus and the cash back its families have
+         earned, for the person who sends them. Staff only. Nothing on this
+         screen moves money. -->
+    <div class="roster-section-label">Bonus and cash back to send</div>
     <div id="adminClubCashbackList"></div>
   </div>
 
@@ -2730,10 +2746,10 @@
     <!-- About -->
     <div class="faq-item" onclick="toggleFaq(this)">
       <div class="faq-question">
-        <div class="faq-question-text">What is Founding Club Cash Back?</div>
+        <div class="faq-question-text">What is the Founding Club Bonus?</div>
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="faq-answer">As one of our first clubs, you get 1% of your installment dues back after your first season. When the season ends, we add up the dues your families paid in installments and send you 1% of it. Refunded or disputed payments don't count. Your dashboard shows the running total. Founding Club Cash Back covers your first season with PlayFund, the 12 months from your first payment.</div>
+      <div class="faq-answer">As one of our first clubs, you get a bonus at the start, sized to your season. It is 1% of the installment dues we project for your first season, up to $750. We project installment dues at 20% of the dues you tell us you expect to collect, so a club expecting $130,000 in dues gets $260. We send it once your payouts are connected and your first family payment has succeeded. It is one bonus per club, and it is not reduced later if your actual dues turn out different. Your dashboard shows the amount once your projection is set.</div>
     </div>
 
     <div class="faq-section-label">About PlayFund</div>
@@ -4392,21 +4408,18 @@ var usStates = ["Virginia"];
     });
     return total;
   }
-  // Founding Club Cash Back on the club's dashboard. The Worker sends what
-  // the club has earned so far. With no offer, the note stays hidden.
+  // Founding Club Bonus on the club's dashboard. The Worker sends the
+  // percentage, the cap and, once the club's projected dues are set, the
+  // amount. With no offer, the note stays hidden.
   function setClubCashbackNote(id, club){
     var el = document.getElementById(id);
     if(!el) return;
-    var offer = club && club.founding_cashback;
+    var offer = club && club.founding_bonus;
     if(!offer || !(offer.percent > 0)){ el.style.display = 'none'; el.textContent = ''; return; }
-    var terms = 'You get ' + offer.percent + '% of the dues your families pay in installments, sent after your first season. Refunded or disputed payments are taken out before we send it.';
-    if(offer.season_ends){
-      var ends = new Date(offer.season_ends + 'T12:00:00');
-      if(!isNaN(ends)) terms += ' Your first season runs to ' + ends.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) + '.';
-    }
-    el.textContent = offer.earned_cents > 0
-      ? 'Founding Club Cash Back so far: ' + fmtCashbackCents(offer.earned_cents) + '. ' + terms
-      : 'Founding Club Cash Back: ' + terms.charAt(0).toLowerCase() + terms.slice(1);
+    var terms = 'It is ' + offer.percent + '% of the installment dues we project for your first season, up to ' + fmtCashbackCents(offer.cap_cents) + '. We send it once, at the start, after your payouts are connected and your first family payment has succeeded.';
+    el.textContent = offer.bonus_cents > 0
+      ? 'Founding Club Bonus: ' + fmtCashbackCents(offer.bonus_cents) + '. ' + terms
+      : 'Founding Club Bonus: a bonus for your club at the start, sized to your season. ' + terms;
     el.style.display = '';
   }
 
@@ -6319,6 +6332,11 @@ var usStates = ["Virginia"];
     document.getElementById('adminClubDetailName').textContent = club.name;
     adminDetailClubId = club.id;
     loadAdminClubPayments(club.id);
+    // Blank until the cash back list below has loaded this club's own figure.
+    var projectedInput = document.getElementById('adminDetailProjectedInput');
+    if(projectedInput) projectedInput.value = '';
+    var projectedMsg = document.getElementById('adminDetailProjectedMsg');
+    if(projectedMsg) projectedMsg.textContent = '';
     loadAdminClubCashback(club.id);
     var feeInput = document.getElementById('adminDetailFeeInput');
     // Blank until a rate has actually been agreed. It used to prefill 5% --
@@ -6433,9 +6451,9 @@ var usStates = ["Virginia"];
     }
   }
 
-  // What the club and each family have earned in cash back. It is sent by
-  // hand at the payment processor, so this list is a worksheet: it does not
-  // know what has already been sent.
+  // The club's Founding Club Bonus and what each family has earned in cash
+  // back. Both are sent by hand at the payment processor, so this list is a
+  // worksheet. What has already been sent is read back from the processor.
   // One line of the staff list's "mark sent" control: a box for the
   // processor's reference and a button. Nothing here sends money.
   function cashbackMarkControl(kind, paymentId, placeholder){
@@ -6464,21 +6482,41 @@ var usStates = ["Virginia"];
       if(!read) html += note('Refunds, disputes and what has already been sent could not be read from the processor. These amounts are too high. Do not send anything from this list until it loads without this message.', '--unpaid');
       if(data.club){
         var club = data.club;
-        var clubLine = club.percent + '% of ' + fmtCashbackCents(club.installment_cents) + ' paid in installments' +
-          (club.season_ends ? ' · first season ends ' + club.season_ends : '') + ' · send after the first season';
+        var projected = club.projected_dues_cents > 0;
+        // The projection box above this list shows what is on record.
+        var projectedInput = document.getElementById('adminDetailProjectedInput');
+        if(projectedInput) projectedInput.value = projected ? (club.projected_dues_cents / 100) : '';
+        var projectedMsg = document.getElementById('adminDetailProjectedMsg');
+        if(projectedMsg){
+          projectedMsg.textContent = projected ? 'The Founding Club Bonus is sized to this.'
+            : club.signup_estimate_cents > 0 ? 'Not set. The club estimated ' + fmtCashbackCents(club.signup_estimate_cents) + ' when it signed up. Confirm the figure with the club before saving it.'
+            : 'Not set. Ask the club what it expects to collect in its first season.';
+          projectedMsg.style.color = projected ? 'var(--ink-soft)' : 'var(--unpaid)';
+        }
+        var clubLine = projected
+          ? club.percent + '% of ' + fmtCashbackCents(club.projected_installment_cents) + ' projected installment dues, which is ' + club.installment_share_percent + '% of ' + fmtCashbackCents(club.projected_dues_cents) + ' projected dues · up to ' + fmtCashbackCents(club.cap_cents)
+          : 'No projected dues set for this club, so no bonus is worked out yet.';
+        var clubWaiting = (club.payouts_connected === true ? 'Payouts connected' : 'Payouts not connected') + ' · ' + (club.first_payment === true ? 'first family payment succeeded' : 'no family payment has succeeded yet');
         var clubSent = read && club.sent_cents >= 0;
+        var clubPill = !read ? ['status-unpaid', 'Not checked']
+          : !projected ? ['status-unpaid', 'No projection']
+          : clubSent && club.sent_cents > 0 && !(club.left_cents > 0) ? ['status-paid', 'Sent']
+          : club.ready === true ? ['status-paid', 'Ready']
+          : ['status-unpaid', 'Not ready'];
         html += '<div class="roster-row">' +
           '<div class="roster-name-block">' +
-            '<div class="roster-name">Founding Club Cash Back</div>' +
+            '<div class="roster-name">Founding Club Bonus</div>' +
             '<div class="roster-age">' + escapeHtml(clubLine) + '</div>' +
-            (clubSent ? '<div class="roster-age">' + escapeHtml('Earned ' + fmtCashbackCents(club.earned_cents) + ' · sent ' + fmtCashbackCents(club.sent_cents)) + '</div>' : '') +
+            '<div class="roster-age">' + escapeHtml(clubWaiting) + '</div>' +
+            (clubSent ? '<div class="roster-age">' + escapeHtml('Bonus ' + fmtCashbackCents(club.bonus_cents) + ' · sent ' + fmtCashbackCents(club.sent_cents)) + '</div>' : '') +
             (read && club.left_cents > 0 ? cashbackMarkControl('club', '', 'tr_…') : '') +
           '</div>' +
           '<div class="roster-right">' +
-            '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(clubSent ? club.left_cents : club.earned_cents)) + '</div>' +
-            (clubSent ? '<div class="status-pill ' + (club.left_cents > 0 ? 'status-unpaid' : 'status-paid') + '" style="margin-top:3px;">' + (club.left_cents > 0 ? 'Left to send' : 'Sent') + '</div>' : '') +
+            '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(fmtCashbackCents(clubSent ? club.left_cents : club.bonus_cents)) + '</div>' +
+            '<div class="status-pill ' + clubPill[0] + '" style="margin-top:3px;">' + clubPill[1] + '</div>' +
           '</div>' +
         '</div>';
+        html += note('Founding Club Bonus: one per club. When the row says Ready, send it at the processor as a transfer to the club. Then paste the transfer reference here and mark it sent. Marking labels the transfer at the processor, which is the only record kept. It is not reduced later if the club collects less than it projected.', '--ink-soft');
       }
       var families = data.families || [];
       html += families.map(function(f){
@@ -6575,6 +6613,39 @@ var usStates = ["Virginia"];
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
+  }
+
+  // Save the dues a club expects to collect in its first season. The
+  // Founding Club Bonus is sized to it. An empty box clears it.
+  async function saveClubProjectedDues(){
+    var input = document.getElementById('adminDetailProjectedInput');
+    var msg   = document.getElementById('adminDetailProjectedMsg');
+    if(!adminDetailClubId || !input || !msg) return;
+    var typedValue = String(input.value).trim();
+    var cents = null;
+    if(typedValue !== ''){
+      var dollars = parseFloat(typedValue);
+      cents = Math.round(dollars * 100);
+      if(isNaN(dollars) || !(cents > 0) || cents > 1000000000){
+        msg.textContent = 'Enter the projected dues in dollars, between $1 and $10,000,000.'; msg.style.color = 'var(--unpaid)'; return;
+      }
+    }
+    var clubId = adminDetailClubId;
+    msg.textContent = 'Saving…'; msg.style.color = 'var(--ink-soft)';
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + adminSession
+        },
+        body: JSON.stringify({ projected_dues_cents: cents })
+      });
+      var data = await res.json();
+      if(!res.ok){ msg.textContent = data.error || 'Failed to save.'; msg.style.color = 'var(--unpaid)'; return; }
+      msg.textContent = 'Saved.'; msg.style.color = 'var(--paid)';
+      if(clubId === adminDetailClubId) loadAdminClubCashback(clubId);
+    } catch(e){ msg.textContent = 'Network error. Nothing was saved.'; msg.style.color = 'var(--unpaid)'; }
   }
 
   async function saveClubFee(){

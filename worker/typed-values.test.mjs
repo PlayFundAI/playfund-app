@@ -19,7 +19,7 @@
 //   node --test worker/typed-values.test.mjs
 //
 // Needs Node 22.12 or newer, which can load index.js as a module directly.
-import { test } from "node:test";
+import { test, mock } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 
@@ -429,4 +429,98 @@ test("POST /invite refuses markup in the name or the address", async () => {
     assert.equal(status, 400, JSON.stringify(change));
     assert.deepEqual(writes, []);
   }
+});
+
+// --- The four-payment plan's emails ------------------------------------------
+
+// A plan as it might sit in the database, for the athlete and club above.
+// The clock is set, because plan emails only go out in the daytime.
+const PLAN_NOW = "2026-03-13T15:00:00Z";
+const PLAN = {
+  id: "plan_1", athlete_id: "ath_1", club_id: "club_1", parent_email: "parent@family.invalid",
+  total_cents: 50000, status: "active", terms_version: "2026-12-12", stripe_customer: "cus_placeholder", stripe_payment_method: null,
+  date_moved_at: null, paused_email_sent_at: null
+};
+const planPart = (number, due_date, fields = {}) => ({
+  id: `inst_${number}`, plan_id: "plan_1", number, amount_cents: 12500, due_date, status: "due", attempts: 0,
+  last_attempt_at: null, reminder_sent_at: null, failed_email_sent_at: null, retry_email_sent_at: null, shortfall_sent_cents: 0, ...fields
+});
+async function atPlanTime(run) {
+  mock.timers.enable({ apis: ["Date"], now: new Date(PLAN_NOW) });
+  try {
+    return await run();
+  } finally {
+    mock.timers.reset();
+  }
+}
+function assertPlanEmail(mail, subjectStart) {
+  assert.ok(mail.subject.startsWith(subjectStart), `${mail.subject} starts with ${subjectStart}`);
+  assertTextOnly(mail.html, mail.subject);
+  for (const label of ["Club", "Athlete"]) assert.ok(mail.html.includes(asText(label)), `${mail.subject}: ${label} is shown as text`);
+  assertOneSender(mail.from);
+  // Plain and kind: none of these words belong in a plan email.
+  for (const word of ["collections", "credit", "legal", "fee", "Stripe", "Klarna", "guarantee"]) {
+    assert.ok(!new RegExp(`\\b${word}`, "i").test(mail.html.replace(/<style>[^]*?<\/style>/, "")), `${mail.subject}: no "${word}"`);
+  }
+  assert.ok(!mail.html.includes("\u2014") && !mail.subject.includes("\u2014"), `${mail.subject}: no em dash`);
+}
+
+test("the plan's first payment: the receipt and the schedule show stored names as text", async () => {
+  const { raw, headers } = signedEvent({
+    id: "evt_plan_first",
+    type: "payment_intent.succeeded",
+    data: { object: {
+      id: "pi_plan_first", amount_received: 12500, created: 1700000000, payment_method_types: ["card"],
+      customer: "cus_placeholder", payment_method: "pm_placeholder",
+      metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: "plan_1", installment: "1" }
+    } }
+  });
+  const tables = {
+    ...STORED, payments: [],
+    payment_plans: [{ ...PLAN, status: "pending" }],
+    plan_installments: [planPart(1, "2026-03-13"), planPart(2, "2026-03-27"), planPart(3, "2026-04-10"), planPart(4, "2026-04-24")]
+  };
+  const { status, emails } = await atPlanTime(() => call("/webhook/stripe", { raw, headers, tables }));
+  assert.equal(status, 200);
+  assert.equal(emails.length, 2);
+  assertTextOnly(emails[0].html, "plan receipt");
+  assert.ok(emails[0].html.includes("This is payment 1 of 4 on your payment plan."));
+  assertPlanEmail(emails[1], "Payment plan set up for");
+  assert.ok(emails[1].html.includes("Payment 2 of 4, Mar 27, 2026"));
+});
+
+test("the plan's reminder and its failed-payment email show stored names as text", async () => {
+  const tables = {
+    ...STORED,
+    payment_plans: [PLAN],
+    plan_installments: [
+      planPart(1, "2026-02-13", { status: "paid" }),
+      planPart(2, "2026-03-10", { status: "failed_retrying", attempts: 1, last_attempt_at: "2026-03-10T15:00:00Z" }),
+      planPart(3, "2026-03-15"),
+      planPart(4, "2026-03-29")
+    ]
+  };
+  const { status, emails } = await atPlanTime(() => call("/admin/run-plan-sweep", { tables, role: "playfund_admin" }));
+  assert.equal(status, 200);
+  assert.equal(emails.length, 2);
+  assertPlanEmail(emails[0], "Upcoming payment for");
+  assertPlanEmail(emails[1], "Payment didn't go through for");
+});
+
+test("the plan's paused email shows stored names as text", async () => {
+  const tables = {
+    ...STORED,
+    payment_plans: [{ ...PLAN, status: "paused" }],
+    plan_installments: [planPart(1, "2026-02-01", { status: "paid" }), planPart(2, "2026-02-15", { status: "missed", attempts: 5 }), planPart(3, "2026-03-01"), planPart(4, "2026-03-29")]
+  };
+  const { status, emails } = await atPlanTime(() => call("/admin/run-plan-sweep", { tables, role: "playfund_admin" }));
+  assert.equal(status, 200);
+  assert.equal(emails.length, 1);
+  assertPlanEmail(emails[0], "Payment plan paused for");
+});
+
+test("the pages behind a plan link show nothing typed as markup", async () => {
+  const { status, text } = await call(`/plan/pay?p=${encodeURIComponent("<b>x</b>")}&i=2&sig=abc`, { method: "GET" });
+  assert.equal(status, 403);
+  assert.ok(!text.includes("<b>x</b>"));
 });

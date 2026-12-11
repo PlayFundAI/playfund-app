@@ -1,4 +1,4 @@
-// Cash back for the founding clubs and their families.
+// Cash back for the families of founding clubs, and the Founding Club Bonus.
 //
 // These are the only numbers to change when an offer changes. The arithmetic
 // lives in cashback.js. Setting a percentage to 0 switches that offer off:
@@ -14,14 +14,18 @@
 export const FAMILY_CASHBACK_PERCENT = 0.01;
 export const FAMILY_CASHBACK_CAP_CENTS = 1000;
 
-// Founding Club Cash Back: a percentage of the dues a club's families paid
-// in installments, sent to the club after its first season.
-export const FOUNDING_CLUB_CASHBACK_PERCENT = 0.01;
+// Founding Club Bonus: one bonus per club, sent at the start. It is a
+// percentage of the installment dues projected for the club's first season,
+// up to a cap. Projected installment dues are an assumed share of the dues
+// the club expects to collect in that season. The bonus is not reduced later
+// if the club's actual dues differ.
+export const FOUNDING_CLUB_BONUS_PERCENT = 0.01;
+export const FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE = 0.20;
+export const FOUNDING_CLUB_BONUS_CAP_CENTS = 75000;
 
-// How long a club's first season lasts for Founding Club Cash Back, counted
-// in months from the club's first payment through PlayFund. Installment
-// payments made after that earn the club nothing.
-export const FOUNDING_SEASON_MONTHS = 12;
+// The most a club's projected season dues can be set to. It is there to
+// catch a slip of the hand, such as dollars typed as cents twice over.
+export const PROJECTED_DUES_MAX_CENTS = 1000000000;
 
 // Family cash back is sent as a partial refund, and the processor refuses a
 // refund on a bank or installment payment more than REFUND_WINDOW_DAYS after
@@ -32,11 +36,11 @@ export const REFUND_WINDOW_DAYS = 180;
 export const SEND_BY_MARGIN_DAYS = 30;
 
 // The label put on a refund or transfer at the processor once a person has
-// sent it as cash back. The processor is the record of what was sent: the
+// sent it as cash back or as a club's bonus. The processor is the record of what was sent: the
 // staff list reads these labels back and keeps no record of its own.
 export const CASHBACK_LABEL = "playfund_cashback";
 
 // Which wording of the offers a payment was made under. It rides along on
 // the payment at the processor, so a promise can be reconstructed later.
 // Change the numbers or the published terms and this together.
-export const CASHBACK_OFFER_VERSION = "2026-12-03";
+export const CASHBACK_OFFER_VERSION = "2026-12-11";

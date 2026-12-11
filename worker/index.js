@@ -2,8 +2,8 @@ import { KLARNA_PERCENT, KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
 import { applicationFeeCents, PAYMENT_CHOICES, STRIPE_METHOD_FOR_CHOICE } from "./fees.js";
 import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
-import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS } from "./cashback-config.js";
-import { familyCashbackOffer, clubCashback, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
+import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
+import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -159,22 +159,27 @@ async function stripeListAll(env, path) {
 }
 __name(stripeListAll, "stripeListAll");
 // What the processor knows about a club's payments that the Worker's own
-// records do not: refunds, disputes, and cash back already sent. The
-// processor is the only record of what was sent. A refund or transfer counts
-// as cash back once a person has marked it sent, which labels it there.
+// records do not: refunds, disputes, cash back already sent, a club's bonus
+// already sent, and whether the club's payouts are connected. The processor
+// is the only record of what was sent. A refund or transfer counts as cash
+// back or a bonus once a person has marked it sent, which labels it there.
 //
-// Returns { adjustments, club_sent_cents } in the shape cashback.js takes, or
-// null when the processor could not be read in full. Reads only.
+// Returns { adjustments, club_sent_cents, payouts_connected } in the shape
+// cashback.js takes, or null when the processor could not be read in full.
+// club_sent_cents and payouts_connected are only read when the club's
+// account is given. Reads only.
 async function cashbackProcessorState(env, payments, clubAccountId) {
   try {
     const byIntent = {};
     for (const p of payments) if (p.stripe_payment_intent) byIntent[p.stripe_payment_intent] = p.id;
-    const [refunds, disputes, transfers] = await Promise.all([
+    const [refunds, disputes, transfers, account] = await Promise.all([
       stripeListAll(env, "/refunds"),
       stripeListAll(env, "/disputes"),
-      clubAccountId ? stripeListAll(env, `/transfers?destination=${encodeURIComponent(clubAccountId)}`) : Promise.resolve(void 0)
+      clubAccountId ? stripeListAll(env, `/transfers?destination=${encodeURIComponent(clubAccountId)}`) : Promise.resolve(void 0),
+      clubAccountId ? stripe(env, "GET", `/accounts/${encodeURIComponent(clubAccountId)}`) : Promise.resolve(void 0)
     ]);
     if (!refunds || !disputes || transfers === null) return null;
+    if (account && !account.ok) return null;
     const adjustments = {};
     const entry = (intent) => {
       const id = byIntent[typeof intent === "string" ? intent : intent && intent.id];
@@ -203,7 +208,7 @@ async function cashbackProcessorState(env, payments, clubAccountId) {
         }
       }
     }
-    return { adjustments, club_sent_cents: clubSent };
+    return { adjustments, club_sent_cents: clubSent, payouts_connected: account ? account.data.payouts_enabled === true : false };
   } catch (e) {
     console.error(`Cash back: could not read the processor: ${e && e.message}`);
     return null;
@@ -252,6 +257,20 @@ async function clubCashbackRows(env, clubId) {
   return { teams, athletes, payments };
 }
 __name(clubCashbackRows, "clubCashbackRows");
+// The dues a club expects to collect in its first season, as staff set it,
+// or null. It is read on its own so that a failure here, such as the column
+// not being there yet, leaves the rest of the club's record readable.
+async function clubProjectedDuesCents(env, clubId) {
+  try {
+    const res = await supabase(env, "GET", `/clubs?select=projected_dues_cents&id=eq.${clubId}`);
+    const value = res.ok ? res.data?.[0]?.projected_dues_cents : null;
+    return validProjectedDuesCents(value) ? value : null;
+  } catch (e) {
+    console.error(`Projected dues: could not be read: ${e && e.message}`);
+    return null;
+  }
+}
+__name(clubProjectedDuesCents, "clubProjectedDuesCents");
 async function stripeV2(env, method, path, body) {
   const res = await fetch(`https://api.stripe.com/v2${path}`, {
     method,
@@ -1869,6 +1888,14 @@ var index_default = {
         // negotiated or just never touched, since the column defaults to 500.
         updateData.fee_agreed_at = (/* @__PURE__ */ new Date()).toISOString();
       }
+      // The dues the club expects to collect in its first season. The
+      // Founding Club Bonus is sized to it. Null clears it.
+      if (body.projected_dues_cents !== void 0) {
+        if (body.projected_dues_cents !== null && !validProjectedDuesCents(body.projected_dues_cents)) {
+          return err(`projected_dues_cents must be a whole number of cents between 1 and ${PROJECTED_DUES_MAX_CENTS}, or null`);
+        }
+        updateData.projected_dues_cents = body.projected_dues_cents;
+      }
       if (body.reminders_enabled !== void 0) {
         if (typeof body.reminders_enabled !== "boolean") return err("reminders_enabled must be a boolean");
         updateData.reminders_enabled = body.reminders_enabled;
@@ -2006,33 +2033,48 @@ var index_default = {
       }), { clubs: 0, teams: 0, athletes: 0, funded: 0, fronted_cents: 0, collected_cents: 0 });
       return json({ clubs: enriched, totals });
     }
-    // What each family and the club have earned in cash back, what has been
-    // sent and what is left, for the person who sends it. PlayFund staff
-    // only: it lists parent emails and the processor's reference for a
-    // payment. Nothing here moves money.
+    // What each family has earned in cash back and what the club's Founding
+    // Club Bonus is, what has been sent and what is left, for the person who
+    // sends it. PlayFund staff only: it lists parent emails and the
+    // processor's reference for a payment. Nothing here moves money.
     if (method === "GET" && path.startsWith("/admin/clubs/") && path.endsWith("/cashback")) {
       const clubId = path.split("/")[3];
       if (!clubId) return err("Club ID required");
       const refused = await requirePlayfundAdmin(request, env);
       if (refused) return refused;
-      const clubRes = await supabase(env, "GET", `/clubs?select=id,stripe_account_id&id=eq.${clubId}`);
+      const clubRes = await supabase(env, "GET", `/clubs?select=id,stripe_account_id,athlete_count,fees_per_athlete&id=eq.${clubId}`);
+      const clubRow = clubRes.data?.[0] || {};
       const { teams, athletes, payments } = await clubCashbackRows(env, clubId);
-      const state = await cashbackProcessorState(env, payments, clubRes.data?.[0]?.stripe_account_id || null);
+      const state = await cashbackProcessorState(env, payments, clubRow.stripe_account_id || null);
       const adjustments = state ? state.adjustments : void 0;
+      const bonus = foundingClubBonusStatus(await clubProjectedDuesCents(env, clubId), {
+        payments,
+        adjustments,
+        payouts_connected: state ? state.payouts_connected : false,
+        sent_cents: state ? state.club_sent_cents : void 0
+      });
+      // What the club typed when it signed up: athletes times dues each. It
+      // is the club's own rough figure, shown to staff as a starting point
+      // for the projection and used for nothing else.
+      if (bonus) {
+        const estimate = Number.isInteger(clubRow.athlete_count) && Number.isFinite(clubRow.fees_per_athlete)
+          ? Math.round(clubRow.athlete_count * clubRow.fees_per_athlete * 100) : 0;
+        bonus.signup_estimate_cents = estimate > 0 ? estimate : null;
+      }
       const families = familyCashbackList(payments, athletes, teams, todayInUS(), adjustments);
       return json({
         offer_version: CASHBACK_OFFER_VERSION,
         // False when refunds, disputes and what was sent could not be read.
         // The amounts below are then too high and nothing should be sent.
         processor_read: !!state,
-        club: clubCashback(payments, { adjustments, sent_cents: state ? state.club_sent_cents : void 0 }),
+        club: bonus,
         families,
         family_total_cents: families.reduce((sum, f) => sum + f.cashback_cents, 0),
         family_left_cents: families.reduce((sum, f) => sum + f.left_cents, 0)
       });
     }
-    // Record that a cash back was sent. A person sends the money at the
-    // processor, then gives its reference here. This checks the reference is
+    // Record that a cash back or a club's bonus was sent. A person sends the
+    // money at the processor, then gives its reference here. This checks the reference is
     // what it claims to be and labels it at the processor, which is the only
     // record kept. It moves no money.
     if (method === "POST" && path.startsWith("/admin/clubs/") && path.endsWith("/cashback/sent")) {
@@ -2075,7 +2117,7 @@ var index_default = {
         });
       }
       if (body.kind === "club") {
-        if (!reference.startsWith("tr_")) return err("A club's cash back is a transfer. Its reference starts with tr_.");
+        if (!reference.startsWith("tr_")) return err("A club's bonus is a transfer. Its reference starts with tr_.");
         const clubRes = await supabase(env, "GET", `/clubs?select=id,stripe_account_id&id=eq.${clubId}`);
         const account = clubRes.data?.[0]?.stripe_account_id;
         if (!account) return err("This club has no account at the processor.", 404);
@@ -2084,9 +2126,12 @@ var index_default = {
         const transfer = found.data;
         const destination = typeof transfer.destination === "string" ? transfer.destination : transfer.destination?.id;
         if (destination !== account) return err("That transfer went to a different club.");
-        if (transfer.source_transaction) return err("That transfer is a family's payment reaching the club, not cash back.");
+        if (transfer.source_transaction) return err("That transfer is a family's payment reaching the club, not a bonus.");
         if (transfer.reversed) return err("That transfer was reversed.");
         if (transfer.metadata && transfer.metadata[CASHBACK_LABEL]) return err("That transfer is already marked as sent.", 409);
+        if (!Number.isInteger(transfer.amount) || transfer.amount > FOUNDING_CLUB_BONUS_CAP_CENTS) {
+          return err("That transfer is larger than a Founding Club Bonus can be, so it was not marked.");
+        }
         const saved = await stripe(env, "POST", `/transfers/${encodeURIComponent(reference)}`, { metadata: label });
         if (!saved.ok) return err("The processor did not accept the label. Nothing was marked.", 502);
         return json({ marked: true, amount_cents: transfer.amount, warning: null });
@@ -2349,23 +2394,20 @@ var index_default = {
         succeededPayments = paymentsRes.data || [];
         collected_cents = succeededPayments.reduce((sum, p) => sum + (p.amount_cents || 0), 0);
       }
-      // Refunds and disputes come off what the club has earned. If the
-      // processor cannot be read the figure is shown without them and marked
-      // as not final.
-      const cashbackState = succeededPayments.some((p) => p.payment_method === "klarna")
-        ? await cashbackProcessorState(env, succeededPayments, null) : { adjustments: {} };
-      const foundingCashback = clubCashback(succeededPayments, { adjustments: cashbackState ? cashbackState.adjustments : void 0 });
-      if (foundingCashback) foundingCashback.after_refunds = !!cashbackState;
+      // The club's Founding Club Bonus, worked out from the dues it expects
+      // to collect in its first season. Whether it has been sent is not
+      // read here: the processor holds that, and the staff list reads it.
+      const foundingBonus = foundingClubBonus(await clubProjectedDuesCents(env, club.id));
       return json({
         club: {
           ...club,
           klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
           default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
           family_cashback: familyCashbackOffer(),
-          // Founding Club Cash Back earned so far: a percentage of the dues
-          // families paid in installments in the club's first season. Null
+          // Founding Club Bonus: the percentage, the assumed installment
+          // share, the cap, and the amount once a projection is set. Null
           // when the offer is off.
-          founding_cashback: foundingCashback,
+          founding_bonus: foundingBonus,
           teams: teamsWithAthletes
         },
         stats: { total_athletes: totalAthletes, funded_athletes: fundedAthletes, fronted_cents, collected_cents }

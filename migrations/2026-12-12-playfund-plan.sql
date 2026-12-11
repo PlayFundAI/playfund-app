@@ -59,22 +59,32 @@ alter table clubs add column if not exists playfund_plan_enabled boolean not nul
 -- stripe_customer and stripe_payment_method are the processor's references
 -- to the parent and the saved card. No card number is ever stored here.
 --
--- An athlete with a plan cannot be deleted while the plan row exists.
+-- fee_bps is the club's rate on the day the plan was made. Every payment of
+-- the plan uses it, whatever the club's rate becomes later.
+--
+-- An athlete with a plan cannot be deleted while the plan row exists. The
+-- Worker removes a plan nothing was ever paid on along with its athlete,
+-- and refuses to remove an athlete whose plan has a payment on it.
 create table if not exists payment_plans (
   id uuid primary key default gen_random_uuid(),
   athlete_id uuid not null references athletes(id),
   club_id uuid not null references clubs(id),
   parent_email text not null,
   total_cents integer not null check (total_cents > 0),
+  fee_bps integer not null check (fee_bps between 0 and 10000),
   status text not null default 'pending'
     check (status in ('pending', 'active', 'paused', 'complete', 'cancelled')),
   stripe_customer text,
   stripe_payment_method text,
   terms_version text not null,
   consented_at timestamptz not null,
+  -- When the checkout for the first payment was last opened. A plan still
+  -- in checkout counts toward the ceiling for a short while after this.
+  checkout_started_at timestamptz,
   -- Set when staff use the plan's one date move.
   date_moved_at timestamptz,
   -- Set when the email saying the plan is paused has gone out.
+  confirmed_email_sent_at timestamptz,
   paused_email_sent_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -83,14 +93,25 @@ create index if not exists payment_plans_athlete_id_idx on payment_plans (athlet
 create index if not exists payment_plans_club_id_idx on payment_plans (club_id);
 create index if not exists payment_plans_status_idx on payment_plans (status);
 
--- An athlete has at most one plan running at a time.
+-- An athlete has at most one plan running at a time, and at most one that
+-- has been started and not yet paid for.
 create unique index if not exists payment_plans_one_running_per_athlete
   on payment_plans (athlete_id) where status in ('active', 'paused');
+create unique index if not exists payment_plans_one_pending_per_athlete
+  on payment_plans (athlete_id) where status = 'pending';
 
 -- The four payments of a plan.
 --
--- attempts counts automatic charges tried. The daily sweep raises it before
+-- attempts counts automatic charges tried. The daily run raises it before
 -- it charges, so two runs on the same day cannot charge twice.
+-- attempt_state says how the latest one ended: 'open' while its outcome is
+-- not on record, 'declined' when the card was declined, 'error' when the
+-- charge could not be made for another reason (last_error says what). Null
+-- when none has been made since the payment was last scheduled.
+-- stripe_payment_intent is the processor's reference for the latest charge,
+-- or for the payment that paid it.
+-- checkout_session is the processor's reference for a checkout page that is
+-- open for this payment, so it can be closed before the card is charged.
 -- shortfall_sent_cents and shortfall_transfer_id record what a person sent
 -- the club for a missed payment, and the processor's reference for it.
 create table if not exists plan_installments (
@@ -102,9 +123,12 @@ create table if not exists plan_installments (
   status text not null default 'due'
     check (status in ('due', 'paid', 'failed_retrying', 'missed')),
   attempts integer not null default 0 check (attempts >= 0),
+  attempt_state text check (attempt_state in ('open', 'declined', 'error')),
+  last_error text,
   last_attempt_at timestamptz,
   paid_at timestamptz,
   stripe_payment_intent text,
+  checkout_session text,
   reminder_sent_at timestamptz,
   -- When the emails about a charge that did not go through went out: the
   -- first one, and the second one a week after the due date.

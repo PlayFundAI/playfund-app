@@ -4,6 +4,8 @@ import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
+import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL } from "./plan-config.js";
+import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToMarkMissed, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, planContactTimes, contactAllowed, dateMoveCheck } from "./plan.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -89,12 +91,16 @@ function toStripeFormParams(obj, prefix) {
   return params;
 }
 __name(toStripeFormParams, "toStripeFormParams");
-async function stripe(env, method, path, params) {
+// options.idempotencyKey: sent as the Idempotency-Key header, so a request
+// repeated with the same key is carried out once. Left out, no such header
+// is sent.
+async function stripe(env, method, path, params, options) {
   const res = await fetch(`https://api.stripe.com/v1${path}`, {
     method,
     headers: {
       "Authorization": `Bearer ${env.STRIPE_SECRET_KEY}`,
-      "Content-Type": "application/x-www-form-urlencoded"
+      "Content-Type": "application/x-www-form-urlencoded",
+      ...(options && options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {})
     },
     body: params ? new URLSearchParams(toStripeFormParams(params)).toString() : void 0
   });
@@ -370,6 +376,13 @@ function emailKind(subject) {
   const s = String(subject == null ? "" : subject);
   if (!s) return "Unknown";
   if (/^Reset your PlayFund password/i.test(s)) return "Password reset";
+  // The four-payment plan. These come first because they are anchored at
+  // the start, and an athlete's name later in a subject could otherwise
+  // match one of the looser patterns below.
+  if (/^Payment plan set up/i.test(s)) return "Plan confirmed";
+  if (/^Upcoming payment/i.test(s)) return "Plan reminder";
+  if (/^Payment didn.t go through/i.test(s)) return "Plan payment failed";
+  if (/^Payment plan paused/i.test(s)) return "Plan paused";
   if (/^Reminder:/i.test(s)) return "Payment reminder";
   if (/^Receipt:/i.test(s)) return "Receipt";
   if (/is registered with/i.test(s)) return "Registration confirmed";
@@ -751,7 +764,10 @@ async function sendApprovalEmail(env, club, team, athlete) {
   }
 }
 __name(sendApprovalEmail, "sendApprovalEmail");
-async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, newStatus, stripePaymentIntentId, chargedAt) {
+// planNote: for a payment on the four-payment plan, the line that says which
+// payment this was and what comes next, as plain text. Left out, the line
+// is the one for a payment in full or a Klarna payment.
+async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, newStatus, stripePaymentIntentId, chargedAt, planNote) {
   const RESEND_API_KEY = env.RESEND_API_KEY;
   if (!RESEND_API_KEY || !athlete.parent_email) return;
   // A receipt is a required confirmation of a real transaction, not
@@ -765,7 +781,7 @@ async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, 
     timeStyle: "short",
     timeZone: "America/New_York"
   }) + " ET";
-  const statusLine = isKlarna
+  const statusLine = planNote ? escHtml(planNote) : isKlarna
     ? (newStatus === "bnpl_complete" ? "Your Klarna installment plan is now fully paid off." : "This payment is part of your Klarna installment plan. Klarna will continue billing your remaining installments directly.")
     : "This covers the full season dues. Nothing else is due.";
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
@@ -1383,6 +1399,1195 @@ async function runWeeklyMetrics(env, days) {
 }
 __name(runWeeklyMetrics, "runWeeklyMetrics");
 
+// ---------------------------------------------------------------------------
+// The four-payment plan run by PlayFund for a club.
+//
+// A parent pays the dues in four payments, two weeks apart. The first is
+// taken in checkout when the parent agrees to the plan terms, and saves the
+// card. The daily sweep charges the rest, sends a reminder before each one,
+// tries a failed charge again, and pauses the plan when a payment is still
+// unpaid after the grace period. Every plan email carries a signed link the
+// parent can use to pay a payment themselves or change the card.
+//
+// The plan is off for a club until staff switch it on
+// (clubs.playfund_plan_enabled), and the tables it uses arrive with
+// migrations/2026-12-12-playfund-plan.sql. Every read of that column or
+// those tables treats a failure as "the plan is off".
+//
+// The numbers live in plan-config.js and the arithmetic in plan.js.
+//
+// Refunds when a child leaves partway through a plan are not handled here.
+// That is not decided, and staff handle it by hand.
+// ---------------------------------------------------------------------------
+
+// An id on its way into a database query or a link.
+const PLAN_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+
+// A write that reports the rows it changed, so the caller can tell whether
+// a conditional update matched. Null when the write failed, an empty list
+// when it matched nothing.
+async function supabaseReturning(env, method, path, body) {
+  try {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+      method,
+      headers: {
+        "apikey": env.SUPABASE_SERVICE_KEY,
+        "Authorization": `Bearer ${env.SUPABASE_SERVICE_KEY}`,
+        "Content-Type": "application/json",
+        "Prefer": "return=representation"
+      },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data) ? data : null;
+  } catch (e) {
+    return null;
+  }
+}
+__name(supabaseReturning, "supabaseReturning");
+// Whether staff have switched the plan on for a club. Read on its own so
+// that a failure here, such as the column not being there yet, leaves the
+// rest of the club's record readable and the plan off.
+async function clubPlanEnabled(env, clubId) {
+  try {
+    const res = await supabase(env, "GET", `/clubs?select=playfund_plan_enabled&id=eq.${clubId}`);
+    return res.ok && Array.isArray(res.data) && res.data[0]?.playfund_plan_enabled === true;
+  } catch (e) {
+    return false;
+  }
+}
+__name(clubPlanEnabled, "clubPlanEnabled");
+// What a page needs to offer the plan, or null when the club has it off.
+async function clubPlanOffer(env, clubId) {
+  if (!(await clubPlanEnabled(env, clubId))) return null;
+  return {
+    enabled: true,
+    max_amount_cents: PLAN_MAX_AMOUNT_CENTS,
+    payments: PLAN_PAYMENTS,
+    spacing_days: PLAN_SPACING_DAYS,
+    terms_version: PLAN_TERMS_VERSION
+  };
+}
+__name(clubPlanOffer, "clubPlanOffer");
+// The club's rate on a plan payment: its own agreed rate, the same one it
+// pays on installments.
+function planFeeBps(club) {
+  return club && club.fee_bps != null ? club.fee_bps : Math.round(KLARNA_PERCENT * 1e4);
+}
+__name(planFeeBps, "planFeeBps");
+function planMoney(cents) {
+  return "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+__name(planMoney, "planMoney");
+// "2026-12-25" as "Dec 25, 2026".
+function planDate(iso) {
+  const d = new Date(iso + "T12:00:00Z");
+  if (isNaN(d)) return String(iso);
+  return `${METRIC_MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+__name(planDate, "planDate");
+function processorId(value) {
+  if (typeof value === "string") return value;
+  return value && typeof value.id === "string" ? value.id : null;
+}
+__name(processorId, "processorId");
+// A plan as a parent's page may see it. No processor references.
+function planForPage(plan, installments) {
+  return {
+    status: plan.status,
+    total_cents: plan.total_cents,
+    terms_version: plan.terms_version,
+    installments: installments.map((i) => ({
+      number: i.number,
+      amount_cents: i.amount_cents,
+      due_date: i.due_date,
+      status: i.status
+    }))
+  };
+}
+__name(planForPage, "planForPage");
+// A plan and its four payments, or null when either cannot be read.
+async function loadPlan(env, planId) {
+  if (!PLAN_ID_RE.test(String(planId))) return null;
+  try {
+    const planRes = await supabase(env, "GET", `/payment_plans?id=eq.${planId}&select=*`);
+    if (!planRes.ok || !Array.isArray(planRes.data) || !planRes.data[0]) return null;
+    const instRes = await supabase(env, "GET", `/plan_installments?plan_id=eq.${planId}&select=*&order=number.asc`);
+    if (!instRes.ok || !Array.isArray(instRes.data)) return null;
+    return { plan: planRes.data[0], installments: instRes.data };
+  } catch (e) {
+    return null;
+  }
+}
+__name(loadPlan, "loadPlan");
+// The same, with the athlete and the club the plan belongs to.
+async function loadPlanContext(env, planId) {
+  const loaded = await loadPlan(env, planId);
+  if (!loaded) return null;
+  const [athleteRes, clubRes] = await Promise.all([
+    supabase(env, "GET", `/athletes?id=eq.${loaded.plan.athlete_id}&select=id,name,team_id,club_id,parent_email`),
+    supabase(env, "GET", `/clubs?id=eq.${loaded.plan.club_id}&select=id,name,code,stripe_account_id,fee_bps`)
+  ]);
+  const athlete = athleteRes.data?.[0];
+  const club = clubRes.data?.[0];
+  if (!athlete || !club) return null;
+  return { ...loaded, athlete, club };
+}
+__name(loadPlanContext, "loadPlanContext");
+
+// --- Signed links ------------------------------------------------------------
+//
+// A parent has no account, so a plan email carries links signed with
+// UNSUBSCRIBE_SECRET. What is signed starts with "plan:", so a signature
+// made for unsubscribing can never open a plan link, or the other way round.
+// `what` is the payment's number for a pay link and "card" for the link that
+// changes the card.
+async function signPlanLink(env, planId, what) {
+  if (!env.UNSUBSCRIBE_SECRET) return null;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(env.UNSUBSCRIBE_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`plan:${planId}:${what}`));
+  return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+__name(signPlanLink, "signPlanLink");
+// Compares two strings in the same time whether or not they match.
+function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+__name(sameText, "sameText");
+async function planLinkValid(env, planId, what, sig) {
+  if (!PLAN_ID_RE.test(String(planId)) || typeof sig !== "string" || !sig) return false;
+  const expected = await signPlanLink(env, planId, what);
+  return !!expected && sameText(expected, sig);
+}
+__name(planLinkValid, "planLinkValid");
+async function planPayLink(env, plan, number) {
+  const workerUrl = env.WORKER_URL || "https://playfund-worker.playfund.workers.dev";
+  const sig = await signPlanLink(env, plan.id, String(number));
+  return sig ? `${workerUrl}/plan/pay?p=${encodeURIComponent(plan.id)}&i=${number}&sig=${sig}` : null;
+}
+__name(planPayLink, "planPayLink");
+async function planCardLink(env, plan) {
+  const workerUrl = env.WORKER_URL || "https://playfund-worker.playfund.workers.dev";
+  const sig = await signPlanLink(env, plan.id, "card");
+  return sig ? `${workerUrl}/plan/card?p=${encodeURIComponent(plan.id)}&sig=${sig}` : null;
+}
+__name(planCardLink, "planCardLink");
+function planPage(title, message, status = 200) {
+  return new Response(
+    `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escHtml(title)}</title></head><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;max-width:480px;margin:80px auto;padding:0 24px;color:#004643;text-align:center;"><h2>${escHtml(title)}</h2><p style="color:#6B7280;">${escHtml(message)}</p></body></html>`,
+    { status, headers: { "Content-Type": "text/html" } }
+  );
+}
+__name(planPage, "planPage");
+function planAppUrl(env, club, athlete, outcome) {
+  const APP_URL = env.APP_URL || "https://www.playfundai.com/app/";
+  return `${APP_URL}?code=${encodeURIComponent(club.code || "")}&athlete=${encodeURIComponent(athlete.id)}&plan=${outcome}`;
+}
+__name(planAppUrl, "planAppUrl");
+// What rides along on a plan payment at the processor. The webhook reads
+// plan_id and installment back to record the payment against the plan.
+function planPaymentMetadata(plan, athleteId, number, extra) {
+  return {
+    athlete_id: athleteId,
+    payment_choice: "plan",
+    plan_id: plan.id,
+    installment: number,
+    ...extra
+  };
+}
+__name(planPaymentMetadata, "planPaymentMetadata");
+// The club's account as the destination, and PlayFund's fee, for one plan
+// payment. Empty once the club has already been sent its share of this
+// payment as a shortfall: the payment then stays with PlayFund, so the club
+// is not paid twice.
+function planDestination(club, installment) {
+  if (installment.shortfall_sent_cents > 0) return {};
+  const fee = installmentFeeCents(installment.amount_cents, planFeeBps(club));
+  return {
+    application_fee_amount: fee,
+    transfer_data: { destination: club.stripe_account_id }
+  };
+}
+__name(planDestination, "planDestination");
+// Saves a card as the one a plan charges.
+async function savePlanCard(env, planId, customer, paymentMethod) {
+  const pm = processorId(paymentMethod);
+  if (!PLAN_ID_RE.test(String(planId)) || !pm) return false;
+  const update = { stripe_payment_method: pm };
+  const cus = processorId(customer);
+  if (cus) update.stripe_customer = cus;
+  const res = await supabase(env, "PATCH", `/payment_plans?id=eq.${planId}&status=in.(active,paused)`, update);
+  return res.ok;
+}
+__name(savePlanCard, "savePlanCard");
+// GET /plan/pay, /plan/card and /plan/card/done: the links in plan emails.
+async function handlePlanLink(env, url, path) {
+  const planId = url.searchParams.get("p") || "";
+  const sig = url.searchParams.get("sig") || "";
+  const invalid = () => planPage("Link not valid", "This link is missing or not valid. Contact admin@playfundai.com if you need help.", 403);
+  const trouble = () => planPage("Something went wrong", "We couldn't open this just now. Nothing has been charged. Please try again in a moment, or contact admin@playfundai.com.", 502);
+
+  if (path === "/plan/pay") {
+    const number = parseInt(url.searchParams.get("i") || "", 10);
+    if (!(number >= 1 && number <= PLAN_PAYMENTS)) return invalid();
+    if (!(await planLinkValid(env, planId, String(number), sig))) return invalid();
+    const ctx = await loadPlanContext(env, planId);
+    if (!ctx) return invalid();
+    const { plan, installments, athlete, club } = ctx;
+    const inst = installments.find((i) => i.number === number);
+    if (!inst) return invalid();
+    if (inst.status === "paid") return planPage("Already paid", "This payment has already been made. Thank you.");
+    if (plan.status !== "active" && plan.status !== "paused") {
+      return planPage("Nothing to pay", "This payment plan is not open. Contact admin@playfundai.com if you think that's wrong.");
+    }
+    if (!env.PAY_IN_FULL_PMC_ID || !club.stripe_account_id) return trouble();
+    const destination = planDestination(club, inst);
+    const metadata = planPaymentMetadata(plan, athlete.id, number, { plan_source: "link" });
+    const sessionParams = {
+      mode: "payment",
+      line_items: [{
+        price_data: {
+          currency: "usd",
+          product_data: { name: `${athlete.name}, season dues, payment ${number} of ${PLAN_PAYMENTS}` },
+          unit_amount: inst.amount_cents
+        },
+        quantity: 1
+      }],
+      payment_intent_data: {
+        // Paying here also saves the card for the payments still to come.
+        setup_future_usage: "off_session",
+        ...destination,
+        metadata: {
+          ...metadata,
+          ...(destination.application_fee_amount != null ? { application_fee_cents: destination.application_fee_amount } : {}),
+          cashback_offer: CASHBACK_OFFER_VERSION
+        }
+      },
+      metadata,
+      // Card only, the same configuration as paying in full by card.
+      payment_method_configuration: env.PAY_IN_FULL_PMC_ID,
+      excluded_payment_method_types: [STRIPE_METHOD_FOR_CHOICE.bank],
+      success_url: planAppUrl(env, club, athlete, "paid"),
+      cancel_url: planAppUrl(env, club, athlete, "cancelled"),
+      ...(plan.stripe_customer ? { customer: plan.stripe_customer } : { customer_creation: "always" })
+    };
+    const sessionRes = await stripe(env, "POST", "/checkout/sessions", sessionParams);
+    if (!sessionRes.ok || !sessionRes.data?.url) {
+      const se = sessionRes.data && sessionRes.data.error || {};
+      console.error(`Plan pay link failed: plan=${plan.id} installment=${number} http=${sessionRes.status} stripe_type=${se.type} stripe_code=${se.code} param=${se.param} msg=${se.message}`);
+      return trouble();
+    }
+    return new Response(null, { status: 303, headers: { "Location": sessionRes.data.url } });
+  }
+
+  if (!(await planLinkValid(env, planId, "card", sig))) return invalid();
+  const ctx = await loadPlanContext(env, planId);
+  if (!ctx) return invalid();
+  const { plan, athlete, club } = ctx;
+  if (plan.status !== "active" && plan.status !== "paused") {
+    return planPage("Nothing to change", "This payment plan is not open. Contact admin@playfundai.com if you think that's wrong.");
+  }
+
+  if (path === "/plan/card") {
+    if (!env.PAY_IN_FULL_PMC_ID || !plan.stripe_customer) return trouble();
+    const workerUrl = env.WORKER_URL || "https://playfund-worker.playfund.workers.dev";
+    const metadata = { athlete_id: athlete.id, payment_choice: "plan", plan_id: plan.id };
+    const sessionRes = await stripe(env, "POST", "/checkout/sessions", {
+      mode: "setup",
+      currency: "usd",
+      customer: plan.stripe_customer,
+      payment_method_configuration: env.PAY_IN_FULL_PMC_ID,
+      excluded_payment_method_types: [STRIPE_METHOD_FOR_CHOICE.bank],
+      setup_intent_data: { metadata },
+      metadata,
+      success_url: `${workerUrl}/plan/card/done?p=${encodeURIComponent(plan.id)}&sig=${sig}&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: planAppUrl(env, club, athlete, "cancelled")
+    });
+    if (!sessionRes.ok || !sessionRes.data?.url) {
+      const se = sessionRes.data && sessionRes.data.error || {};
+      console.error(`Plan card link failed: plan=${plan.id} http=${sessionRes.status} stripe_type=${se.type} stripe_code=${se.code} param=${se.param} msg=${se.message}`);
+      return trouble();
+    }
+    return new Response(null, { status: 303, headers: { "Location": sessionRes.data.url } });
+  }
+
+  // /plan/card/done: the parent is back from saving a new card.
+  const sessionId = url.searchParams.get("session_id") || "";
+  if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) return invalid();
+  const sessionRes = await stripe(env, "GET", `/checkout/sessions/${sessionId}?expand[]=setup_intent`);
+  const session = sessionRes.ok ? sessionRes.data : null;
+  if (!session || session.mode !== "setup" || session.metadata?.plan_id !== plan.id) return invalid();
+  const setupIntent = session.setup_intent && typeof session.setup_intent === "object" ? session.setup_intent : null;
+  if (session.status !== "complete" || !setupIntent || setupIntent.status !== "succeeded") {
+    return planPage("Card not saved", "The new card was not saved, so nothing has changed. You can try again from the link in your email.");
+  }
+  const saved = await savePlanCard(env, plan.id, session.customer, setupIntent.payment_method);
+  if (!saved) return trouble();
+  return new Response(null, { status: 303, headers: { "Location": planAppUrl(env, club, athlete, "card_saved") } });
+}
+__name(handlePlanLink, "handlePlanLink");
+
+// --- Emails ------------------------------------------------------------------
+//
+// Four emails: the plan is set up, a payment is coming, a payment did not go
+// through, the plan is paused. Every stored value passes through escHtml.
+// They are notices about a charge, so only a hard bounce or a complaint
+// holds them back, the same as a receipt.
+function planEmailHtml(club, label, heading, bodyHtml) {
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;margin:0;padding:0;background:#F4F7F6;}
+  </style></head><body style="margin:0;padding:0;background:#F4F7F6;">
+  <table cellpadding="0" cellspacing="0" width="100%" style="background:#F4F7F6;"><tr><td align="center" style="padding:32px 16px;">
+  <table cellpadding="0" cellspacing="0" width="520" style="background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);">
+    <tr><td style="background:#004643;padding:18px 28px;">
+      <span style="font-size:20px;font-weight:800;color:#fff;">Play</span><span style="font-size:20px;font-weight:800;color:#5BA888;">Fund</span>
+      <span style="float:right;font-size:12px;color:rgba(255,255,255,0.6);">${escHtml(club.name)}</span>
+    </td></tr>
+    <tr><td style="padding:28px;">
+      <p style="margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;">${escHtml(label)}</p>
+      <h2 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#004643;">${escHtml(heading)}</h2>
+      ${bodyHtml}
+      <p style="margin:20px 0 0;font-size:12px;color:#9CA3AF;text-align:center;">
+        Questions? Reply to this email, contact ${escHtml(club.name)} directly, or reach <a href="mailto:admin@playfundai.com" style="color:#5BA888;text-decoration:none;">admin@playfundai.com</a>.
+      </p>
+    </td></tr>
+  </table>
+  </td></tr></table>
+  </body></html>`;
+}
+__name(planEmailHtml, "planEmailHtml");
+function planEmailParagraph(text) {
+  return `<p style="margin:0 0 16px;font-size:15px;color:#6B7280;line-height:1.6;">${escHtml(text)}</p>`;
+}
+__name(planEmailParagraph, "planEmailParagraph");
+// The buttons under a plan email: pay a payment now, change the card. A
+// link that could not be signed is left out.
+function planEmailButtons(payUrl, payLabel, cardUrl) {
+  const cells = [];
+  if (payUrl) cells.push(`<a href="${escHtml(payUrl)}" style="display:inline-block;background:#004643;color:#fff;text-decoration:none;font-size:14px;font-weight:700;padding:12px 22px;border-radius:10px;margin:0 4px 8px;">${escHtml(payLabel)}</a>`);
+  if (cardUrl) cells.push(`<a href="${escHtml(cardUrl)}" style="display:inline-block;background:#F4F7F6;color:#004643;text-decoration:none;font-size:14px;font-weight:700;padding:12px 22px;border-radius:10px;margin:0 4px 8px;">Change card</a>`);
+  return cells.length ? `<p style="margin:4px 0 0;text-align:center;">${cells.join("")}</p>` : "";
+}
+__name(planEmailButtons, "planEmailButtons");
+async function sendPlanEmail(env, ctx, subject, html) {
+  const to = ctx.plan.parent_email || ctx.athlete.parent_email;
+  if (!env.RESEND_API_KEY || !to) return { ok: false, skipped: true };
+  if (await isHardSuppressed(env, to)) return { ok: false, skipped: true };
+  try {
+    return await resendSend(env, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${env.RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: `${fromName(ctx.club.name)} via PlayFund <admin@playfundai.com>`,
+        to: [to],
+        subject,
+        html
+      })
+    });
+  } catch (e) {
+    console.error(`Plan email failed for plan ${ctx.plan.id}: ${e && e.message}`);
+    return { ok: false };
+  }
+}
+__name(sendPlanEmail, "sendPlanEmail");
+// The plan is set up: sent once, when the first payment succeeds.
+async function sendPlanConfirmedEmail(env, ctx) {
+  const { plan, installments, athlete, club } = ctx;
+  const next = installments.find((i) => i.status !== "paid");
+  const rows = installments.map((i) => `<tr>
+            <td style="font-size:13px;color:#6B7280;padding:6px 0;">Payment ${i.number} of ${PLAN_PAYMENTS}, ${escHtml(planDate(i.due_date))}</td>
+            <td align="right" style="font-size:13px;font-weight:700;color:#004643;padding:6px 0;">${escHtml(planMoney(i.amount_cents))}${i.status === "paid" ? " paid" : ""}</td>
+          </tr>`).join("");
+  const body = `${planEmailParagraph(`Thank you. Your first payment is in, and ${club.name} has ${athlete.name}'s registration. The other three payments will be charged automatically to the card you used, on the dates below. We'll email you two days before each one.`)}
+      <table cellpadding="0" cellspacing="0" width="100%" style="background:#F4F7F6;border-radius:10px;margin-bottom:16px;">
+        <tr><td style="padding:10px 16px;">
+          <table cellpadding="0" cellspacing="0" width="100%">${rows}</table>
+        </td></tr>
+      </table>
+      ${planEmailParagraph(`These payments are owed to ${club.name}. PlayFund collects them on the club's behalf.`)}
+      ${planEmailParagraph("Want to pay the next one early, or use a different card? You can do either here.")}
+      ${planEmailButtons(next ? await planPayLink(env, plan, next.number) : null, "Pay the next payment now", await planCardLink(env, plan))}`;
+  return sendPlanEmail(env, ctx, `Payment plan set up for ${athlete.name}`,
+    planEmailHtml(club, "Payment plan", `${athlete.name}'s payment plan is set up.`, body));
+}
+__name(sendPlanConfirmedEmail, "sendPlanConfirmedEmail");
+// The card a plan charges, as "Visa card ending in 4242", read from the
+// processor when the reminder is written and never stored.
+async function planCardLabel(env, plan) {
+  const BRANDS = { visa: "Visa", mastercard: "Mastercard", amex: "American Express", discover: "Discover", diners: "Diners Club", jcb: "JCB", unionpay: "UnionPay" };
+  try {
+    if (!plan.stripe_payment_method) return null;
+    const res = await stripe(env, "GET", `/payment_methods/${encodeURIComponent(plan.stripe_payment_method)}`);
+    const card = res.ok ? res.data?.card : null;
+    if (!card || !/^\d{4}$/.test(String(card.last4))) return null;
+    const brand = BRANDS[card.brand];
+    return `${brand ? brand + " card" : "card"} ending in ${card.last4}`;
+  } catch (e) {
+    return null;
+  }
+}
+__name(planCardLabel, "planCardLabel");
+// A payment is coming: sent two days before each automatic charge.
+async function sendPlanReminderEmail(env, ctx, inst) {
+  const { plan, athlete, club } = ctx;
+  const card = await planCardLabel(env, plan);
+  const date = planDate(inst.due_date);
+  const body = `${planEmailParagraph(`This is payment ${inst.number} of ${PLAN_PAYMENTS} on ${athlete.name}'s payment plan with ${club.name}. It will be charged automatically to ${card ? "your " + card : "the card we have for you"}. There is nothing you need to do.`)}
+      ${planEmailParagraph("Want to pay sooner, or use a different card? You can do either here.")}
+      ${planEmailButtons(await planPayLink(env, plan, inst.number), "Pay now", await planCardLink(env, plan))}`;
+  return sendPlanEmail(env, ctx, `Upcoming payment for ${athlete.name} on ${date}`,
+    planEmailHtml(club, "Payment reminder", `${planMoney(inst.amount_cents)} will be charged on ${date}.`, body));
+}
+__name(sendPlanReminderEmail, "sendPlanReminderEmail");
+// A payment did not go through. `again` is the second email, a week after
+// the due date.
+async function sendPlanFailedEmail(env, ctx, inst, again) {
+  const { plan, athlete, club } = ctx;
+  const which = `Payment ${inst.number} of ${PLAN_PAYMENTS} on ${athlete.name}'s payment plan with ${club.name} was due on ${planDate(inst.due_date)}`;
+  const body = `${planEmailParagraph(again
+    ? `${which} and still hasn't gone through.`
+    : `${which} and didn't go through. This is often a card that has expired or been replaced, and it's easy to fix.`)}
+      ${planEmailParagraph("You can pay it now with any card, and that card will be used for the payments still to come. We'll also try the card we have again over the coming days.")}
+      ${planEmailParagraph(`If it is still unpaid after ${planDate(lastGraceDay(inst))}, the plan will be paused until it's paid.`)}
+      ${planEmailButtons(await planPayLink(env, plan, inst.number), "Pay now", await planCardLink(env, plan))}`;
+  return sendPlanEmail(env, ctx, `Payment didn't go through for ${athlete.name}`,
+    planEmailHtml(club, "Payment needed", `We couldn't take the payment of ${planMoney(inst.amount_cents)}.`, body));
+}
+__name(sendPlanFailedEmail, "sendPlanFailedEmail");
+// The plan is paused: sent once, when a payment is missed.
+async function sendPlanPausedEmail(env, ctx, inst) {
+  const { plan, athlete, club } = ctx;
+  const body = `${planEmailParagraph(`Payment ${inst.number} of ${PLAN_PAYMENTS}, ${planMoney(inst.amount_cents)}, was due on ${planDate(inst.due_date)} and hasn't been paid, so we've paused the plan and stopped the automatic charges.`)}
+      ${planEmailParagraph(`You can pay it whenever you're ready with the button below, and the plan will pick up where it left off. ${club.name} can see that the plan is paused. If something has changed for your family, reply to this email or talk to ${club.name}.`)}
+      ${planEmailButtons(await planPayLink(env, plan, inst.number), "Pay now", null)}`;
+  return sendPlanEmail(env, ctx, `Payment plan paused for ${athlete.name}`,
+    planEmailHtml(club, "Plan paused", `${athlete.name}'s payment plan is paused.`, body));
+}
+__name(sendPlanPausedEmail, "sendPlanPausedEmail");
+// Sends one plan email at most once. The row is stamped first, with an
+// update that only matches while the stamp is empty, so two runs at the same
+// moment cannot both send. A send that fails takes the stamp off again.
+// `row` is the plan or the installment as held in memory, and is stamped too.
+async function sendPlanNoticeOnce(env, table, row, field, send) {
+  if (row[field]) return false;
+  const at = new Date().toISOString();
+  const claimed = await supabaseReturning(env, "PATCH", `/${table}?id=eq.${row.id}&${field}=is.null`, { [field]: at });
+  if (!claimed || !claimed.length) return false;
+  row[field] = at;
+  const sent = await send();
+  if (sent && sent.ok) return true;
+  // An address that bounced or complained keeps the stamp: there is nobody
+  // to send to, and trying again every day would change nothing.
+  if (sent && sent.skipped) return false;
+  await supabase(env, "PATCH", `/${table}?id=eq.${row.id}`, { [field]: null });
+  row[field] = null;
+  return false;
+}
+__name(sendPlanNoticeOnce, "sendPlanNoticeOnce");
+// Tells the parent a payment did not go through, if the contact rules allow
+// it now. When they do not, the daily sweep sends it once they do.
+async function notifyPlanPaymentFailed(env, ctx, inst, again) {
+  const field = again ? "retry_email_sent_at" : "failed_email_sent_at";
+  if (inst[field]) return false;
+  if (!contactAllowed(planContactTimes(ctx.plan, ctx.installments), new Date())) return false;
+  return sendPlanNoticeOnce(env, "plan_installments", inst, field, () => sendPlanFailedEmail(env, ctx, inst, again));
+}
+__name(notifyPlanPaymentFailed, "notifyPlanPaymentFailed");
+
+// --- Starting a plan -----------------------------------------------------------
+//
+// POST /athlete/:id/plan. Creates the plan as pending, with its four
+// payments, and a checkout for the first one. The plan becomes active when
+// that payment succeeds (see the webhook).
+async function startPlan(request, env, athleteId) {
+  const refuse = (error, reason, status = 409) => json({ error, reason }, status);
+  const UNAVAILABLE = "The payment plan isn't available for this club. You can still pay in full, or ask your club about other options.";
+  const NOT_READY = "This club isn't set up to take payments yet. PlayFund is finalizing their account. Nothing has been charged. Please check back shortly or contact your club.";
+  if (!PLAN_ID_RE.test(athleteId || "")) return err("Athlete ID required");
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return err("Invalid JSON");
+  }
+  // The parent has to have agreed to the terms as they stand today.
+  if (!body || body.agree !== true) {
+    return refuse("Please read and agree to the plan terms first.", "consent_required", 400);
+  }
+  if (body.terms_version !== PLAN_TERMS_VERSION) {
+    return refuse("The plan terms have changed. Please reload the page and read them again.", "terms_changed");
+  }
+  const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,team_id,club_id,approval_status,payment_status,parent_email`);
+  const athlete = athleteRes.data?.[0];
+  if (!athlete) return err("Athlete not found", 404);
+  if (athlete.approval_status === "pending") {
+    return refuse("This athlete is still waiting on the club to confirm they're on the roster before you can pay.", "athlete_pending", 403);
+  }
+  const teamRes = await supabase(env, "GET", `/teams?id=eq.${athlete.team_id}&select=id,name,dues_cents`);
+  const team = teamRes.data?.[0];
+  if (!team) return err("Team not found", 404);
+  const clubRes = await supabase(env, "GET", `/clubs?id=eq.${athlete.club_id}&select=id,name,code,stripe_account_id,fee_bps,fee_agreed_at`);
+  const club = clubRes.data?.[0];
+  if (!club) return err("Club not found", 404);
+  // Off unless staff have switched it on for this club.
+  if (!(await clubPlanEnabled(env, club.id))) return refuse(UNAVAILABLE, "plan_unavailable");
+  if (!club.stripe_account_id || !club.fee_agreed_at) return refuse(NOT_READY, "club_not_ready");
+  // The same floor as installments, checked where the money moves.
+  const feeBps = planFeeBps(club);
+  const minFeeBps = parseInt(env.MIN_FEE_BPS, 10);
+  if (Number.isInteger(minFeeBps) && feeBps < minFeeBps) {
+    console.error(`Blocked plan: club ${club.code} has fee_bps ${feeBps}, below floor ${minFeeBps}`);
+    return refuse(NOT_READY, "club_not_ready");
+  }
+  if (!env.PAY_IN_FULL_PMC_ID) {
+    return err("Card payment is not configured for this environment (PAY_IN_FULL_PMC_ID unset).", 500);
+  }
+  const duesCents = team.dues_cents;
+  if (!duesCents) return err("Team has no dues configured", 400);
+  if (!planAmountAllowed(duesCents)) {
+    return refuse("The payment plan isn't available for this amount. You can still pay in full, or ask your club about other options.", "plan_amount");
+  }
+  if (["paid_full", "bnpl_active", "bnpl_complete"].includes(athlete.payment_status)) {
+    return refuse("This registration is already paid, or is being paid in installments.", "already_paid");
+  }
+  // The plan's emails go to the parent, so there has to be an address: the
+  // one on the athlete's record, or one sent with this request when the
+  // record has none.
+  let parentEmail = typeof athlete.parent_email === "string" ? athlete.parent_email.trim() : "";
+  if (!parentEmail && typeof body.parent_email === "string") {
+    const typed = body.parent_email.trim();
+    if (typed.length <= 254 && /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(typed)) parentEmail = typed;
+  }
+  if (!parentEmail) return refuse("We need a parent's email address to set up the plan.", "email_required", 400);
+
+  // Every plan that is running, anywhere, and what is still unpaid on them.
+  let running;
+  let unpaid = [];
+  try {
+    const runningRes = await supabase(env, "GET", "/payment_plans?status=in.(active,paused)&select=id,status,athlete_id,parent_email");
+    if (!runningRes.ok || !Array.isArray(runningRes.data)) throw new Error(`plans ${runningRes.status}`);
+    running = runningRes.data;
+    if (running.length) {
+      const unpaidRes = await supabase(env, "GET", `/plan_installments?plan_id=in.(${running.map((p) => p.id).join(",")})&status=neq.paid&select=plan_id,amount_cents,status`);
+      if (!unpaidRes.ok || !Array.isArray(unpaidRes.data)) throw new Error(`installments ${unpaidRes.status}`);
+      unpaid = unpaidRes.data;
+    }
+  } catch (e) {
+    console.error(`Plan refused, the plan tables could not be read: ${e && e.message}`);
+    return refuse(UNAVAILABLE, "plan_unavailable");
+  }
+  if (running.some((p) => p.athlete_id === athlete.id)) {
+    return refuse("There is already a payment plan for this athlete.", "plan_exists");
+  }
+  if (familyBlocked(parentEmail, running)) {
+    return refuse("Your family has a payment plan that is paused. Once its missed payment is made, you can start a new plan. You can still pay in full.", "family_plan_paused");
+  }
+  if (!planFitsUnderCeiling(duesCents, totalOutstandingCents(running, unpaid))) {
+    return refuse("The payment plan isn't available right now. You can still pay in full, or ask your club about other options.", "plan_capacity");
+  }
+
+  // A plan this parent already started today and did not finish paying for
+  // is used again. Any other unfinished one is closed.
+  const now = new Date();
+  const today = todayInUS(now);
+  let plan = null;
+  let installments = null;
+  const pendingRes = await supabase(env, "GET", `/payment_plans?athlete_id=eq.${athlete.id}&status=eq.pending&select=*`);
+  for (const p of Array.isArray(pendingRes.data) ? pendingRes.data : []) {
+    const same = !plan && p.total_cents === duesCents && p.terms_version === PLAN_TERMS_VERSION &&
+      String(p.parent_email || "").trim().toLowerCase() === parentEmail.toLowerCase() &&
+      p.created_at && todayInUS(new Date(p.created_at)) === today;
+    if (same) {
+      const instRes = await supabase(env, "GET", `/plan_installments?plan_id=eq.${p.id}&select=*&order=number.asc`);
+      if (instRes.ok && Array.isArray(instRes.data) && instRes.data.length === PLAN_PAYMENTS) {
+        plan = p;
+        installments = instRes.data;
+        continue;
+      }
+    }
+    await supabase(env, "PATCH", `/payment_plans?id=eq.${p.id}&status=eq.pending`, { status: "cancelled" });
+  }
+  const failed = () => err("We couldn't set up the plan just now. Nothing has been charged. Please try again in a moment.", 502);
+  if (!plan) {
+    const created = await supabase(env, "POST", "/payment_plans", {
+      athlete_id: athlete.id,
+      club_id: club.id,
+      parent_email: parentEmail,
+      total_cents: duesCents,
+      status: "pending",
+      terms_version: PLAN_TERMS_VERSION,
+      consented_at: now.toISOString()
+    });
+    plan = created.ok && Array.isArray(created.data) ? created.data[0] : null;
+    if (!plan || !plan.id) {
+      console.error(`Plan could not be stored: athlete=${athlete.id} http=${created.status}`);
+      return failed();
+    }
+    const stored = await supabase(env, "POST", "/plan_installments", planSchedule(duesCents, today).map((i) => ({
+      plan_id: plan.id,
+      number: i.number,
+      amount_cents: i.amount_cents,
+      due_date: i.due_date,
+      status: "due"
+    })));
+    installments = stored.ok && Array.isArray(stored.data) ? stored.data.slice().sort((a, b) => a.number - b.number) : null;
+    if (!installments || installments.length !== PLAN_PAYMENTS) {
+      console.error(`Plan payments could not be stored: plan=${plan.id} http=${stored.status}`);
+      await supabase(env, "PATCH", `/payment_plans?id=eq.${plan.id}`, { status: "cancelled" });
+      return failed();
+    }
+  }
+
+  // The first payment: the same card checkout as paying in full, for the
+  // first payment's amount, saving the card for the three that follow.
+  const first = installments[0];
+  const later = installments.slice(1);
+  const firstFee = installmentFeeCents(first.amount_cents, feeBps);
+  const laterDates = later.map((i) => planDate(i.due_date));
+  const metadata = planPaymentMetadata(plan, athlete.id, first.number);
+  const APP_URL = env.APP_URL || "https://www.playfundai.com/app/";
+  const sessionParams = {
+    mode: "payment",
+    ui_mode: "embedded_page",
+    line_items: [{
+      price_data: {
+        currency: "usd",
+        product_data: { name: `${athlete.name}, ${team.name} season dues, payment 1 of ${PLAN_PAYMENTS}` },
+        unit_amount: first.amount_cents
+      },
+      quantity: 1
+    }],
+    customer_creation: "always",
+    payment_intent_data: {
+      setup_future_usage: "off_session",
+      application_fee_amount: firstFee,
+      transfer_data: { destination: club.stripe_account_id },
+      metadata: {
+        ...metadata,
+        application_fee_cents: firstFee,
+        cashback_offer: CASHBACK_OFFER_VERSION
+      }
+    },
+    metadata,
+    payment_method_configuration: env.PAY_IN_FULL_PMC_ID,
+    excluded_payment_method_types: [STRIPE_METHOD_FOR_CHOICE.bank],
+    custom_text: {
+      submit: {
+        message: `This is payment 1 of ${PLAN_PAYMENTS}. The other three payments of ${planMoney(later[0].amount_cents)} each will be charged to this card automatically on ${laterDates.slice(0, -1).join(", ")} and ${laterDates[laterDates.length - 1]}.`
+      }
+    },
+    return_url: `${APP_URL}?checkout=return&athlete=${athlete.id}&session_id={CHECKOUT_SESSION_ID}`
+  };
+  const sessionRes = await stripe(env, "POST", "/checkout/sessions", sessionParams);
+  if (!sessionRes.ok) {
+    const se = sessionRes.data && sessionRes.data.error || {};
+    console.error(
+      `Plan checkout session failed: athlete=${athlete.id} club=${club.code} plan=${plan.id} ` +
+      `amount_cents=${first.amount_cents} fee_cents=${firstFee} http=${sessionRes.status} ` +
+      `stripe_type=${se.type} stripe_code=${se.code} param=${se.param} msg=${se.message}`
+    );
+    return err("We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.", 502);
+  }
+  return json({ client_secret: sessionRes.data.client_secret, plan: planForPage(plan, installments) });
+}
+__name(startPlan, "startPlan");
+
+// --- Payments arriving ---------------------------------------------------------
+
+// The number of the plan payment a processor payment is for, or null when
+// it is not a plan payment.
+function planInstallmentNumber(metadata) {
+  if (!metadata || !metadata.plan_id || !PLAN_ID_RE.test(String(metadata.plan_id))) return null;
+  const number = parseInt(metadata.installment, 10);
+  return number >= 1 && number <= PLAN_PAYMENTS ? number : null;
+}
+__name(planInstallmentNumber, "planInstallmentNumber");
+// Records a succeeded payment against its plan: marks the payment paid,
+// keeps the card for the payments still to come, and moves the plan on. The
+// first payment makes the plan active, the last one completes it, and
+// paying a missed payment takes a paused plan up again.
+//
+// Returns what the caller needs to finish the job, or null when the plan
+// cannot be found.
+async function recordPlanPayment(env, pi, metadata) {
+  const number = planInstallmentNumber(metadata);
+  if (!number) return null;
+  const loaded = await loadPlan(env, metadata.plan_id);
+  if (!loaded) return null;
+  const { plan, installments } = loaded;
+  const inst = installments.find((i) => i.number === number);
+  if (!inst) return null;
+  if (inst.status === "paid") {
+    // The sweep marks a payment paid as soon as its charge goes through, so
+    // the same payment arriving here is expected. A different one means it
+    // was paid twice, for instance by the link and by the automatic charge
+    // on the same day. That payment is on record. A person refunds it.
+    if (inst.stripe_payment_intent && inst.stripe_payment_intent !== pi.id) {
+      console.error(`Plan ${plan.id} payment ${number} was paid a second time (${pi.id}). It needs a refund by a person.`);
+    }
+  } else {
+    const marked = await supabase(env, "PATCH", `/plan_installments?id=eq.${inst.id}&status=neq.paid`, {
+      status: "paid",
+      paid_at: new Date().toISOString(),
+      stripe_payment_intent: pi.id
+    });
+    if (!marked.ok) console.error(`Plan ${plan.id} payment ${number} could not be marked paid (${pi.id}): http=${marked.status}`);
+    inst.status = "paid";
+  }
+  const update = {};
+  const customer = processorId(pi.customer);
+  const paymentMethod = processorId(pi.payment_method);
+  if (customer && paymentMethod) {
+    update.stripe_customer = customer;
+    update.stripe_payment_method = paymentMethod;
+  }
+  const before = plan.status;
+  const after = planStatusAfterPayment(plan, installments);
+  if (after !== before) update.status = after;
+  if (Object.keys(update).length) {
+    const saved = await supabase(env, "PATCH", `/payment_plans?id=eq.${plan.id}`, update);
+    if (!saved.ok) console.error(`Plan ${plan.id} could not be updated after payment ${number}: http=${saved.status}`);
+    Object.assign(plan, update);
+  }
+  const next = installments.find((i) => i.status !== "paid");
+  const note = after === "complete"
+    ? `This was the last of your ${PLAN_PAYMENTS} payments. Nothing else is due.`
+    : `This is payment ${number} of ${PLAN_PAYMENTS} on your payment plan.${next ? ` The next payment, ${planMoney(next.amount_cents)}, is due on ${planDate(next.due_date)}.` : ""}`;
+  return {
+    plan,
+    installments,
+    athleteStatus: after === "complete" ? "paid_full" : after === "paused" ? "plan_paused" : "plan_active",
+    note,
+    started: number === 1 && (before === "pending" || before === "cancelled")
+  };
+}
+__name(recordPlanPayment, "recordPlanPayment");
+// Records an automatic charge that did not go through, and tells the
+// parent. Only for a charge the sweep made: a card declined while the
+// parent is paying in checkout is shown to them there.
+async function recordPlanChargeFailed(env, pi, metadata) {
+  const number = planInstallmentNumber(metadata);
+  if (!number || !metadata.plan_attempt) return;
+  const ctx = await loadPlanContext(env, metadata.plan_id);
+  if (!ctx) return;
+  const inst = ctx.installments.find((i) => i.number === number);
+  if (!inst || inst.status === "paid" || inst.status === "missed") return;
+  await supabase(env, "PATCH", `/plan_installments?id=eq.${inst.id}&status=in.(due,failed_retrying)`, {
+    status: "failed_retrying",
+    stripe_payment_intent: pi.id
+  });
+  inst.status = "failed_retrying";
+  if (ctx.plan.status === "active") await notifyPlanPaymentFailed(env, ctx, inst, false);
+}
+__name(recordPlanChargeFailed, "recordPlanChargeFailed");
+
+// --- The daily sweep -----------------------------------------------------------
+
+// Charges one payment to the card on the plan. The caller has already
+// counted the attempt on the installment, and the attempt's number is part
+// of the idempotency key, so the same attempt is never charged twice.
+async function chargePlanInstallment(env, ctx, inst, attempt) {
+  const { plan, athlete, club } = ctx;
+  let failure = null;
+  let paymentIntent = null;
+  if (!plan.stripe_customer || !plan.stripe_payment_method || !club || !club.stripe_account_id) {
+    failure = "no card or no club account on record";
+  } else {
+    const destination = planDestination(club, inst);
+    const res = await stripe(env, "POST", "/payment_intents", {
+      amount: inst.amount_cents,
+      currency: "usd",
+      customer: plan.stripe_customer,
+      payment_method: plan.stripe_payment_method,
+      off_session: true,
+      confirm: true,
+      automatic_payment_methods: { enabled: true, allow_redirects: "never" },
+      ...destination,
+      metadata: {
+        ...planPaymentMetadata(plan, athlete.id, inst.number, { plan_attempt: attempt }),
+        ...(destination.application_fee_amount != null ? { application_fee_cents: destination.application_fee_amount } : {}),
+        cashback_offer: CASHBACK_OFFER_VERSION
+      }
+    }, { idempotencyKey: `plan-${plan.id}-${inst.number}-${attempt}` });
+    if (res.ok && res.data?.status === "succeeded") {
+      // Marked paid at once, so the plan does not depend on the webhook to
+      // know this payment was made. The webhook still records the payment
+      // itself, moves the plan on and sends the receipt.
+      await supabase(env, "PATCH", `/plan_installments?id=eq.${inst.id}&status=neq.paid`, {
+        status: "paid",
+        paid_at: new Date().toISOString(),
+        stripe_payment_intent: processorId(res.data)
+      });
+      inst.status = "paid";
+      return { ok: true };
+    }
+    if (res.ok && res.data?.status === "processing") {
+      // Not settled yet. The webhook says how it ended.
+      return { ok: true };
+    }
+    const se = res.data && res.data.error || {};
+    paymentIntent = processorId(se.payment_intent) || (res.ok ? processorId(res.data) : null);
+    failure = res.ok ? `status ${res.data?.status}` : `http=${res.status} stripe_type=${se.type} stripe_code=${se.code} decline_code=${se.decline_code}`;
+  }
+  console.error(`Plan charge did not go through: plan=${plan.id} installment=${inst.number} attempt=${attempt} ${failure}`);
+  await supabase(env, "PATCH", `/plan_installments?id=eq.${inst.id}&status=in.(due,failed_retrying)`, {
+    status: "failed_retrying",
+    ...(paymentIntent ? { stripe_payment_intent: paymentIntent } : {})
+  });
+  inst.status = "failed_retrying";
+  return { ok: false };
+}
+__name(chargePlanInstallment, "chargePlanInstallment");
+// The daily run over every plan that is active or paused. In order, for
+// each plan: mark payments past the grace period as missed and pause the
+// plan, say so to the parent, send reminders, charge what is due, try
+// failed charges again, and write to the parent about a charge that did not
+// go through.
+//
+// Safe to run twice. Each step first stamps the row it is about to act on,
+// with an update that matches only if nobody has acted yet.
+//
+// options.dry: work out what would be done and do none of it.
+async function runPlanSweep(env, options = {}) {
+  const dry = options.dry === true;
+  const now = new Date();
+  const today = todayInUS(now);
+  const result = { ok: true, dry, today, plans: 0, actions: [], errors: [] };
+  let plans = [];
+  let installments = [];
+  const athletes = {};
+  const clubs = {};
+  try {
+    const plansRes = await supabase(env, "GET", "/payment_plans?status=in.(active,paused)&select=*");
+    if (!plansRes.ok || !Array.isArray(plansRes.data)) {
+      return { ok: false, dry, today, skipped: "The plan tables could not be read. Nothing was done." };
+    }
+    plans = plansRes.data;
+    result.plans = plans.length;
+    if (!plans.length) return result;
+    const instRes = await supabase(env, "GET", `/plan_installments?plan_id=in.(${plans.map((p) => p.id).join(",")})&select=*&order=number.asc`);
+    if (!instRes.ok || !Array.isArray(instRes.data)) {
+      return { ok: false, dry, today, skipped: "The plan payments could not be read. Nothing was done." };
+    }
+    installments = instRes.data;
+    const athleteIds = [...new Set(plans.map((p) => p.athlete_id))];
+    const clubIds = [...new Set(plans.map((p) => p.club_id))];
+    const [athRes, clubRes] = await Promise.all([
+      supabase(env, "GET", `/athletes?id=in.(${athleteIds.join(",")})&select=id,name,team_id,club_id,parent_email`),
+      supabase(env, "GET", `/clubs?id=in.(${clubIds.join(",")})&select=id,name,code,stripe_account_id,fee_bps`)
+    ]);
+    for (const a of Array.isArray(athRes.data) ? athRes.data : []) athletes[a.id] = a;
+    for (const c of Array.isArray(clubRes.data) ? clubRes.data : []) clubs[c.id] = c;
+  } catch (e) {
+    console.error(`Plan sweep: could not read the plans: ${e && e.message}`);
+    return { ok: false, dry, today, skipped: "The plans could not be read. Nothing was done." };
+  }
+
+  for (const plan of plans) {
+    const ctx = { plan, installments, athlete: athletes[plan.athlete_id], club: clubs[plan.club_id] };
+    const act = (type, inst, extra) => result.actions.push({
+      type, plan_id: plan.id, installment: inst ? inst.number : null, amount_cents: inst ? inst.amount_cents : null, ...extra
+    });
+    if (!ctx.athlete || !ctx.club) {
+      result.errors.push({ plan_id: plan.id, error: "The plan's athlete or club could not be read." });
+      continue;
+    }
+    try {
+      // 1. Past the grace period: missed, and the plan pauses.
+      const missed = installmentsToMarkMissed(plan, installments, today);
+      for (const inst of missed) {
+        act("mark_missed", inst);
+        if (!dry) {
+          const changed = await supabaseReturning(env, "PATCH", `/plan_installments?id=eq.${inst.id}&status=in.(due,failed_retrying)`, { status: "missed" });
+          if (!changed) result.errors.push({ plan_id: plan.id, installment: inst.number, error: "Could not be marked missed." });
+        }
+        inst.status = "missed";
+      }
+      if (plan.status === "active" && installments.some((i) => i.plan_id === plan.id && i.status === "missed")) {
+        act("pause_plan", null);
+        if (!dry) {
+          await supabase(env, "PATCH", `/payment_plans?id=eq.${plan.id}&status=eq.active`, { status: "paused" });
+          await supabase(env, "PATCH", `/athletes?id=eq.${plan.athlete_id}`, { payment_status: "plan_paused" });
+        }
+        plan.status = "paused";
+      }
+      // 2. Tell the parent the plan is paused, once, when the rules allow.
+      if (plan.status === "paused" && !plan.paused_email_sent_at) {
+        const firstMissed = installments.find((i) => i.plan_id === plan.id && i.status === "missed");
+        if (firstMissed) {
+          if (!contactAllowed(planContactTimes(plan, installments), now)) {
+            act("email_held", firstMissed, { email: "paused" });
+          } else {
+            act("email_paused", firstMissed);
+            if (!dry) await sendPlanNoticeOnce(env, "payment_plans", plan, "paused_email_sent_at", () => sendPlanPausedEmail(env, ctx, firstMissed));
+          }
+        }
+      }
+      // A paused plan is not reminded, charged or retried.
+      if (plan.status !== "active") continue;
+      // 3. Reminders, two days before a charge.
+      for (const inst of installmentsToRemind(plan, installments, today)) {
+        if (!contactAllowed(planContactTimes(plan, installments), now)) {
+          act("email_held", inst, { email: "reminder" });
+          continue;
+        }
+        act("email_reminder", inst);
+        if (!dry) await sendPlanNoticeOnce(env, "plan_installments", inst, "reminder_sent_at", () => sendPlanReminderEmail(env, ctx, inst));
+      }
+      // 4. Charges due today, then failed charges due another try.
+      const charges = [
+        ...installmentsToCharge(plan, installments, today).map((inst) => ["charge", inst]),
+        ...installmentsToRetry(plan, installments, today).map((inst) => ["retry", inst])
+      ];
+      for (const [type, inst] of charges) {
+        const tried = inst.attempts || 0;
+        act(type, inst, { attempt: tried + 1 });
+        if (dry) continue;
+        // Count the attempt first. The update matches only while the count
+        // is what this run read, so a second run finds nothing to claim.
+        const claimed = await supabaseReturning(
+          env,
+          "PATCH",
+          `/plan_installments?id=eq.${inst.id}&attempts=eq.${tried}&status=in.(due,failed_retrying)`,
+          { attempts: tried + 1, last_attempt_at: now.toISOString() }
+        );
+        if (!claimed || !claimed.length) continue;
+        inst.attempts = tried + 1;
+        inst.last_attempt_at = now.toISOString();
+        await chargePlanInstallment(env, ctx, inst, tried + 1);
+      }
+      // 5. Write to the parent about a charge that did not go through: once
+      // as soon as the rules allow, and once more a week after the due date.
+      for (const inst of installments) {
+        if (inst.plan_id !== plan.id || inst.status !== "failed_retrying") continue;
+        const again = !!inst.failed_email_sent_at;
+        if (again && !secondNoticeDue(inst, today)) continue;
+        if (!contactAllowed(planContactTimes(plan, installments), now)) {
+          act("email_held", inst, { email: again ? "failed_again" : "failed" });
+          continue;
+        }
+        act(again ? "email_failed_again" : "email_failed", inst);
+        if (!dry) await notifyPlanPaymentFailed(env, ctx, inst, again);
+      }
+    } catch (e) {
+      console.error(`Plan sweep: plan ${plan.id} stopped: ${e && e.message}`);
+      result.errors.push({ plan_id: plan.id, error: String(e && e.message || e) });
+    }
+  }
+  console.log(`Plan sweep${dry ? " (dry run)" : ""}: ${result.plans} plans, ${result.actions.length} actions, ${result.errors.length} errors`);
+  return result;
+}
+__name(runPlanSweep, "runPlanSweep");
+
+// --- Staff ---------------------------------------------------------------------
+
+// Plans as staff see them, with their payments and what is unpaid on each.
+// Null when the plan tables cannot be read. clubId narrows it to one club.
+async function staffPlanList(env, clubId) {
+  try {
+    const plansRes = await supabase(env, "GET", `/payment_plans?select=*${clubId ? `&club_id=eq.${clubId}` : ""}&order=created_at.desc`);
+    if (!plansRes.ok || !Array.isArray(plansRes.data)) return null;
+    const plans = plansRes.data;
+    let installments = [];
+    const athleteNames = {};
+    const clubNames = {};
+    if (plans.length) {
+      const instRes = await supabase(env, "GET", `/plan_installments?plan_id=in.(${plans.map((p) => p.id).join(",")})&select=*&order=number.asc`);
+      if (!instRes.ok || !Array.isArray(instRes.data)) return null;
+      installments = instRes.data;
+      const [athRes, clubRes] = await Promise.all([
+        supabase(env, "GET", `/athletes?id=in.(${[...new Set(plans.map((p) => p.athlete_id))].join(",")})&select=id,name`),
+        supabase(env, "GET", `/clubs?id=in.(${[...new Set(plans.map((p) => p.club_id))].join(",")})&select=id,name`)
+      ]);
+      for (const a of Array.isArray(athRes.data) ? athRes.data : []) athleteNames[a.id] = a.name;
+      for (const c of Array.isArray(clubRes.data) ? clubRes.data : []) clubNames[c.id] = c.name;
+    }
+    return {
+      installments,
+      plans: plans.map((p) => ({
+        id: p.id,
+        status: p.status,
+        athlete_id: p.athlete_id,
+        athlete_name: athleteNames[p.athlete_id] || null,
+        club_id: p.club_id,
+        club_name: clubNames[p.club_id] || null,
+        parent_email: p.parent_email,
+        total_cents: p.total_cents,
+        outstanding_cents: planOutstandingCents(p, installments),
+        terms_version: p.terms_version,
+        consented_at: p.consented_at,
+        created_at: p.created_at,
+        date_moved_at: p.date_moved_at || null,
+        card_on_file: !!p.stripe_payment_method,
+        installments: installments.filter((i) => i.plan_id === p.id).map((i) => ({
+          id: i.id,
+          number: i.number,
+          amount_cents: i.amount_cents,
+          due_date: i.due_date,
+          status: i.status,
+          attempts: i.attempts,
+          last_attempt_at: i.last_attempt_at || null,
+          paid_at: i.paid_at || null,
+          reminder_sent_at: i.reminder_sent_at || null,
+          processor_payment: i.stripe_payment_intent || null,
+          shortfall_sent_cents: i.shortfall_sent_cents || 0,
+          shortfall_transfer_id: i.shortfall_transfer_id || null
+        }))
+      }))
+    };
+  } catch (e) {
+    console.error(`Plans could not be listed: ${e && e.message}`);
+    return null;
+  }
+}
+__name(staffPlanList, "staffPlanList");
+// What a club is owed for missed payments, with the athlete each one is
+// for. Null when the club or the plan tables cannot be read.
+async function clubShortfallState(env, clubId) {
+  const clubRes = await supabase(env, "GET", `/clubs?select=id,stripe_account_id,fee_bps&id=eq.${clubId}`);
+  const club = clubRes.data?.[0];
+  if (!club) return null;
+  const list = await staffPlanList(env, clubId);
+  if (!list) return null;
+  const athleteByPlan = {};
+  for (const p of list.plans) athleteByPlan[p.id] = p.athlete_name;
+  const shortfall = clubShortfall(list.installments, planFeeBps(club));
+  shortfall.installments = shortfall.installments.map((i) => ({ ...i, athlete_name: athleteByPlan[i.plan_id] || null }));
+  return { club, shortfall };
+}
+__name(clubShortfallState, "clubShortfallState");
+const PLAN_TABLES_UNREADABLE = "The plans could not be read. The plan's migration may not have been applied yet.";
+// The staff routes for the plan. Returns a reply, or null when the request
+// is not one of them. PlayFund staff only.
+async function handlePlanStaffRoute(request, env, url, method, path) {
+  const parts = path.split("/");
+  const isAll = method === "GET" && path === "/admin/plans";
+  const isSweep = method === "POST" && path === "/admin/run-plan-sweep";
+  const isMove = method === "POST" && parts.length === 5 && parts[1] === "admin" && parts[2] === "plans" && parts[4] === "move-date";
+  const isClub = parts.length >= 5 && parts[1] === "admin" && parts[2] === "clubs";
+  const isClubPlans = method === "GET" && isClub && parts.length === 5 && parts[4] === "plans";
+  const isShortfall = method === "GET" && isClub && parts.length === 5 && parts[4] === "shortfall";
+  const isShortfallSent = method === "POST" && isClub && parts.length === 6 && parts[4] === "shortfall" && parts[5] === "sent";
+  if (!isAll && !isSweep && !isMove && !isClubPlans && !isShortfall && !isShortfallSent) return null;
+  const refused = await requirePlayfundAdmin(request, env);
+  if (refused) return refused;
+
+  // Run the daily sweep now. ?dry=1 reports what it would do and does none
+  // of it.
+  if (isSweep) {
+    return json(await runPlanSweep(env, { dry: url.searchParams.get("dry") === "1" }));
+  }
+  // Every plan, with what is unpaid across all of them and the ceiling.
+  if (isAll) {
+    const list = await staffPlanList(env, null);
+    if (!list) return err(PLAN_TABLES_UNREADABLE, 503);
+    return json({
+      plans: list.plans,
+      total_outstanding_cents: list.plans.reduce((sum, p) => sum + p.outstanding_cents, 0),
+      ceiling_cents: PLAN_TOTAL_OUTSTANDING_CEILING_CENTS
+    });
+  }
+  const id = parts[3];
+  if (!PLAN_ID_RE.test(id || "")) return err(isMove ? "Plan ID required" : "Club ID required");
+  // One club's plans.
+  if (isClubPlans) {
+    const list = await staffPlanList(env, id);
+    if (!list) return err(PLAN_TABLES_UNREADABLE, 503);
+    return json({
+      plans: list.plans,
+      outstanding_cents: list.plans.reduce((sum, p) => sum + p.outstanding_cents, 0)
+    });
+  }
+  // What the club is owed for missed payments, what has been sent, and the
+  // cap. Nothing here moves money.
+  if (isShortfall) {
+    const state = await clubShortfallState(env, id);
+    if (!state) return err(PLAN_TABLES_UNREADABLE, 503);
+    return json(state.shortfall);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return err("Invalid JSON");
+  }
+  // Move one payment's date later. One move per plan. The amounts stay as
+  // they are.
+  if (isMove) {
+    const loaded = await loadPlan(env, id);
+    if (!loaded) return err("Plan not found", 404);
+    const inst = loaded.installments.find((i) => i.id === body.installment_id);
+    const check = dateMoveCheck(loaded.plan, inst, body.due_date);
+    if (check.error) return err(check.error, 409);
+    // Take the plan's one move first, so two requests cannot both use it.
+    const at = new Date().toISOString();
+    const taken = await supabaseReturning(env, "PATCH", `/payment_plans?id=eq.${id}&date_moved_at=is.null&status=eq.active`, { date_moved_at: at });
+    if (!taken || !taken.length) return err("This plan has already had its one date move.", 409);
+    // A reminder already sent was for the old date, so it goes out again.
+    const moved = await supabaseReturning(env, "PATCH", `/plan_installments?id=eq.${inst.id}&status=eq.due&attempts=eq.0`, { due_date: body.due_date, reminder_sent_at: null });
+    if (!moved || !moved.length) {
+      await supabase(env, "PATCH", `/payment_plans?id=eq.${id}`, { date_moved_at: null });
+      return err("That payment could not be moved. Nothing was changed.", 409);
+    }
+    return json({ moved: true, installment_id: inst.id, number: inst.number, due_date: body.due_date, amount_cents: inst.amount_cents });
+  }
+  // Record that a club was sent its share of a missed payment. A person
+  // sends the money at the processor, then gives its reference here. This
+  // checks the reference is what it claims to be, records it against the
+  // payment and labels it at the processor. It moves no money.
+  const reference = typeof body.reference === "string" ? body.reference.trim() : "";
+  if (!/^[A-Za-z0-9_]{6,80}$/.test(reference)) return err("Paste the reference the processor gave for what you sent.");
+  if (!reference.startsWith("tr_")) return err("A club's shortfall is a transfer. Its reference starts with tr_.");
+  if (!Number.isInteger(body.amount_cents) || body.amount_cents <= 0) return err("amount_cents must be a positive whole number of cents.");
+  const state = await clubShortfallState(env, id);
+  if (!state) return err(PLAN_TABLES_UNREADABLE, 503);
+  const account = state.club.stripe_account_id;
+  if (!account) return err("This club has no account at the processor.", 404);
+  const row = state.shortfall.installments.find((i) => i.installment_id === body.installment_id);
+  if (!row) return err("That is not a missed payment of this club's. If the parent has paid it since, the transfer needs reversing at the processor.", 404);
+  if (row.sent_cents > 0) return err("That payment's shortfall is already marked as sent.", 409);
+  if (body.amount_cents > row.left_cents || body.amount_cents > state.shortfall.left_cents) {
+    return err("That is more than the club is owed for this payment, or more than is left under the club's cap. Nothing was marked.");
+  }
+  const found = await stripe(env, "GET", `/transfers/${encodeURIComponent(reference)}`);
+  if (!found.ok) return err("The processor has no transfer with that reference.", 404);
+  const transfer = found.data;
+  const destination = typeof transfer.destination === "string" ? transfer.destination : transfer.destination?.id;
+  if (destination !== account) return err("That transfer went to a different club.");
+  if (transfer.source_transaction) return err("That transfer is a family's payment reaching the club, not a shortfall.");
+  if (transfer.reversed) return err("That transfer was reversed.");
+  if (transfer.metadata && (transfer.metadata[PLAN_SHORTFALL_LABEL] || transfer.metadata[CASHBACK_LABEL])) {
+    return err("That transfer is already marked as sent.", 409);
+  }
+  if (transfer.amount !== body.amount_cents) return err("That transfer is for a different amount from the one given. Nothing was marked.");
+  const marked = await supabaseReturning(
+    env,
+    "PATCH",
+    `/plan_installments?id=eq.${row.installment_id}&status=eq.missed&shortfall_sent_cents=eq.0`,
+    { shortfall_sent_cents: body.amount_cents, shortfall_transfer_id: reference }
+  );
+  if (!marked || !marked.length) return err("That payment could not be marked. Nothing was changed.", 409);
+  const saved = await stripe(env, "POST", `/transfers/${encodeURIComponent(reference)}`, {
+    metadata: { [PLAN_SHORTFALL_LABEL]: row.installment_id, [`${PLAN_SHORTFALL_LABEL}_marked`]: todayInUS() }
+  });
+  if (!saved.ok) {
+    await supabase(env, "PATCH", `/plan_installments?id=eq.${row.installment_id}`, { shortfall_sent_cents: 0, shortfall_transfer_id: null });
+    return err("The processor did not accept the label. Nothing was marked.", 502);
+  }
+  return json({ marked: true, installment_id: row.installment_id, amount_cents: body.amount_cents });
+}
+__name(handlePlanStaffRoute, "handlePlanStaffRoute");
+
 var index_default = {
   async scheduled(event, env, ctx) {
     // Two triggers share this handler, so it dispatches on the expression that
@@ -1394,6 +2599,9 @@ var index_default = {
       return;
     }
     ctx.waitUntil(runScheduledReminders(env));
+    // The four-payment plan's daily run: reminders, charges, retries and
+    // pauses. It does nothing until a plan exists.
+    ctx.waitUntil(runPlanSweep(env).catch((e) => console.error(`Plan sweep failed: ${e && e.message}`)));
   },
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -1404,6 +2612,16 @@ var index_default = {
     }
     if (method === "GET" && path === "/config") {
       return json({ stripePublishableKey: env.STRIPE_PUBLISHABLE_KEY || null });
+    }
+    // The links in plan emails: pay one payment, or change the card.
+    if (method === "GET" && (path === "/plan/pay" || path === "/plan/card" || path === "/plan/card/done")) {
+      return handlePlanLink(env, url, path);
+    }
+    // Staff routes for the four-payment plan.
+    if (path === "/admin/plans" || path === "/admin/run-plan-sweep" || path.startsWith("/admin/plans/") ||
+        (path.startsWith("/admin/clubs/") && (path.endsWith("/plans") || path.endsWith("/shortfall") || path.endsWith("/shortfall/sent")))) {
+      const planReply = await handlePlanStaffRoute(request, env, url, method, path);
+      if (planReply) return planReply;
     }
     if (method === "GET" && path === "/unsubscribe") {
       const email = url.searchParams.get("email") || "";
@@ -1896,6 +3114,12 @@ var index_default = {
         }
         updateData.projected_dues_cents = body.projected_dues_cents;
       }
+      // The four-payment plan, on or off for this club. Staff turn it on
+      // once the club has agreed to the plan terms.
+      if (body.playfund_plan_enabled !== void 0) {
+        if (typeof body.playfund_plan_enabled !== "boolean") return err("playfund_plan_enabled must be a boolean");
+        updateData.playfund_plan_enabled = body.playfund_plan_enabled;
+      }
       if (body.reminders_enabled !== void 0) {
         if (typeof body.reminders_enabled !== "boolean") return err("reminders_enabled must be a boolean");
         updateData.reminders_enabled = body.reminders_enabled;
@@ -1935,6 +3159,17 @@ var index_default = {
       );
       if (!clubsRes.ok) return err("Failed to fetch clubs", 500);
       const clubs = clubsRes.data || [];
+      // Which clubs have the four-payment plan switched on. Read on its own:
+      // until the plan's migration is applied the column is not there, and
+      // every club then reads as off.
+      const planOn = new Set();
+      try {
+        const planRes = await supabase(env, "GET", "/clubs?select=id,playfund_plan_enabled");
+        if (planRes.ok && Array.isArray(planRes.data)) {
+          for (const c of planRes.data) if (c.playfund_plan_enabled === true) planOn.add(c.id);
+        }
+      } catch (e) {
+      }
       // Fetch teams/athletes/payments for ALL clubs in three batched queries total,
       // rather than three queries per club — the per-club version hits Cloudflare's
       // per-invocation subrequest cap (50 on the free plan) once there are more than
@@ -2011,6 +3246,7 @@ var index_default = {
         return {
           ...clubFields,
           stripe_connected: !!stripe_account_id,
+          playfund_plan_enabled: planOn.has(club.id),
           needs_fee,
           needs_stripe,
           pending_approvals,
@@ -2312,6 +3548,9 @@ var index_default = {
       // is inside the window where it may not reach the club in time.
       const today = todayInUS();
       const teams = (teamsRes.data || []).map((t) => withTiming(t, today));
+      // The four-payment plan, only when staff have switched it on for this
+      // club. Left out of the reply altogether when it is off.
+      const planOffer = await clubPlanOffer(env, club.id);
 
       // Roster data (names, ages, payment status) is only returned to a caller
       // authenticated as this specific club's admin/team admin, or a PlayFund
@@ -2351,6 +3590,7 @@ var index_default = {
             // PlayFund Cash for families: the percentage and the cap per
             // family, or null when the offer is off.
             family_cashback: familyCashbackOffer(),
+            ...(planOffer ? { playfund_plan: planOffer } : {}),
             teams: teams.map((team) => ({ ...team, dues: team.dues_cents / 100 }))
           }
         });
@@ -2408,6 +3648,7 @@ var index_default = {
           // share, the cap, and the amount once a projection is set. Null
           // when the offer is off.
           founding_bonus: foundingBonus,
+          ...(planOffer ? { playfund_plan: planOffer } : {}),
           teams: teamsWithAthletes
         },
         stats: { total_athletes: totalAthletes, funded_athletes: fundedAthletes, fronted_cents, collected_cents }
@@ -3084,6 +4325,11 @@ var index_default = {
       }
       return json({ success: true });
     }
+    // Start the four-payment plan for an athlete. Off unless staff have
+    // switched it on for the club.
+    if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/plan") && path.split("/").length === 4) {
+      return startPlan(request, env, path.split("/")[2]);
+    }
     if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/checkout")) {
       const athleteId = path.split("/")[2];
       if (!athleteId) return err("Athlete ID required");
@@ -3328,6 +4574,21 @@ var index_default = {
           familyPaidElsewhere = familyPaidElsewhereCents(self, others, othersPaid.data || []);
         }
       }
+      // The athlete's four-payment plan, when one is running: its status
+      // and its payments. Nothing of the processor's leaves here.
+      let planView = null;
+      if (athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused") {
+        try {
+          const planRes = await supabase(env, "GET", `/payment_plans?athlete_id=eq.${athleteId}&status=in.(active,paused)&select=id,status,total_cents,terms_version&order=created_at.desc&limit=1`);
+          const planRow = planRes.ok && Array.isArray(planRes.data) ? planRes.data[0] : null;
+          if (planRow) {
+            const instRes = await supabase(env, "GET", `/plan_installments?plan_id=eq.${planRow.id}&select=number,amount_cents,due_date,status&order=number.asc`);
+            if (instRes.ok && Array.isArray(instRes.data)) planView = planForPage(planRow, instRes.data);
+          }
+        } catch (e) {
+          planView = null;
+        }
+      }
       return json({
         athlete: {
           ...athlete,
@@ -3335,7 +4596,8 @@ var index_default = {
           dues: (team.dues_cents || 0) / 100,
           family_paid_elsewhere_cents: familyPaidElsewhere
         },
-        payments
+        payments,
+        ...(planView ? { plan: planView } : {})
       });
     }
     if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/approve")) {
@@ -3437,10 +4699,21 @@ var index_default = {
         console.log("Stripe event missing athlete_id metadata:", eventId);
         return json({ received: true });
       }
+      // A parent saved a new card for a plan through the link in an email.
+      if (eventType === "setup_intent.succeeded") {
+        const si = event.data.object;
+        if (metadata.plan_id && si.payment_method) await savePlanCard(env, metadata.plan_id, si.customer, si.payment_method);
+        return json({ received: true });
+      }
+      // A payment on the four-payment plan carries the plan and the number
+      // of the payment it is for.
+      const planNumber = planInstallmentNumber(metadata);
       if (eventType === "payment_intent.succeeded") {
         const pi = event.data.object;
         const amountCents = pi.amount_received;
-        const paymentMethod = pi.payment_method_types?.[0] || "card";
+        // A plan payment is always a card. The processor lists every method
+        // an automatic charge could have used, so the first is not reliable.
+        const paymentMethod = planNumber ? "card" : pi.payment_method_types?.[0] || "card";
         const existing = await supabase(
           env,
           "GET",
@@ -3456,8 +4729,18 @@ var index_default = {
           amount_cents: amountCents,
           status: "succeeded",
           payment_method: paymentMethod,
+          ...(planNumber ? { installment_number: planNumber } : {}),
           notes: `Stripe event ${eventId}`
         });
+        let planPaid = null;
+        if (planNumber) {
+          try {
+            planPaid = await recordPlanPayment(env, pi, metadata);
+          } catch (e) {
+            console.error(`Plan payment could not be recorded: plan=${metadata.plan_id} payment=${planNumber} ${e && e.message}`);
+          }
+          if (!planPaid) console.error(`Payment ${pi.id} names plan ${metadata.plan_id}, which could not be read. It is on record as a payment only.`);
+        }
         const athleteRes = await supabase(
           env,
           "GET",
@@ -3487,11 +4770,20 @@ var index_default = {
           `/payments?athlete_id=eq.${athleteId}&status=eq.succeeded&select=amount_cents`
         );
         const totalPaid = (totalPaidRes.data || []).reduce((sum, p) => sum + p.amount_cents, 0);
+        // A plan payment follows the plan: active, paused, or paid in full
+        // after the last one. Klarna is the only installment provider, so
+        // only a Klarna payment is ever "bnpl_complete". A card or bank
+        // payment that covers less than the dues, outside a plan, is still
+        // recorded as "bnpl_active" as it always was, except that it no
+        // longer overwrites the status of an athlete who is on a plan.
+        const onPlan = athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused";
         let newStatus = "bnpl_active";
-        if (paymentMethod === "klarna") {
+        if (planPaid) {
+          newStatus = planPaid.athleteStatus;
+        } else if (paymentMethod === "klarna") {
           newStatus = totalPaid >= duesCents ? "bnpl_complete" : "bnpl_active";
         } else {
-          newStatus = totalPaid >= duesCents ? "paid_full" : "bnpl_active";
+          newStatus = totalPaid >= duesCents ? "paid_full" : onPlan ? athlete.payment_status : "bnpl_active";
         }
         await supabase(
           env,
@@ -3501,18 +4793,40 @@ var index_default = {
         );
         const clubRes = await supabase(env, "GET", `/clubs?id=eq.${athlete.club_id}&select=id,name`);
         const club = clubRes.data?.[0];
-        if (club) await sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, newStatus, pi.id, new Date(pi.created * 1e3));
+        if (club) await sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, newStatus, pi.id, new Date(pi.created * 1e3), planPaid ? planPaid.note : void 0);
+        // The first payment of a plan: the parent also gets the schedule.
+        if (club && planPaid && planPaid.started) {
+          await sendPlanConfirmedEmail(env, { plan: planPaid.plan, installments: planPaid.installments, athlete: { ...athlete, id: athleteId }, club });
+        }
       } else if (eventType === "payment_intent.payment_failed") {
         const pi = event.data.object;
+        // The processor can deliver an event more than once. Each is
+        // recorded once.
+        const seen = await supabase(
+          env,
+          "GET",
+          `/payments?stripe_event_id=eq.${eventId}&select=id`
+        );
+        if (seen.data?.length) {
+          return json({ received: true, duplicate: true });
+        }
         await supabase(env, "POST", "/payments", {
           athlete_id: athleteId,
           stripe_payment_intent: pi.id,
           stripe_event_id: eventId,
           amount_cents: pi.amount || 0,
           status: "failed",
-          payment_method: pi.payment_method_types?.[0] || "card",
+          payment_method: planNumber ? "card" : pi.payment_method_types?.[0] || "card",
+          ...(planNumber ? { installment_number: planNumber } : {}),
           notes: pi.last_payment_error?.message || "Payment failed"
         });
+        if (planNumber) {
+          try {
+            await recordPlanChargeFailed(env, pi, metadata);
+          } catch (e) {
+            console.error(`Failed plan charge could not be recorded: plan=${metadata.plan_id} payment=${planNumber} ${e && e.message}`);
+          }
+        }
       }
       return json({ received: true });
     }

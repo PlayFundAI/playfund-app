@@ -274,6 +274,60 @@
   .terms b { color: var(--ink-soft); }
   .p-back { display:inline-block; margin-top:26px; font-size:14px; font-weight:600; color:var(--ink-soft); text-decoration:none; }
   .p-back:hover { color: var(--ink); }
+  /* The family scene fills the top of the cash back banner, edge to edge. */
+  .p-cash { overflow: hidden; }
+  .p-cash .cb-family { width: calc(100% + 40px); max-width: none; margin: -16px -20px 18px; }
+
+  /* ── Color Blocks ─────────────────────────────────────────────────────────
+     Flat drawings of kids playing, on blocks of ink, green and amber. They
+     are built by tools/color-blocks/build.mjs: change a pose there and run
+     it, do not edit the svg by hand. Colors come from this page's own
+     variables. The few with no variable (skin, hair, the pale green) are
+     named here once. Shared by the home page and the parents page; keep the
+     two copies of this block identical. */
+  .cb{display:block;width:100%;height:auto;
+      --cb-mint:#CFE5DA;--cb-shade:#00302E;--cb-wood:#F1DDC0;
+      --cb-sk1:#6E4526;--cb-sk2:#DDA774;--cb-sk3:#A9703F;--cb-sk4:#8A5A3A;--cb-sk5:#F3CFAE;
+      --cb-h1:#4A2E1B;--cb-h2:#8A4B24;--cb-h3:#B5622E;--cb-h4:#1D1D1B}
+  .cb .l{fill:none;stroke-linecap:round;stroke-linejoin:round}
+  .cb .f-ink{fill:var(--ink)}        .cb .s-ink{stroke:var(--ink)}
+  .cb .f-green{fill:var(--green)}    .cb .s-green{stroke:var(--green)}
+  .cb .f-gdk{fill:var(--green-dk)}   .cb .s-gdk{stroke:var(--green-dk)}
+  .cb .f-amber{fill:var(--amber)}    .cb .s-amber{stroke:var(--amber)}
+  .cb .f-paper{fill:var(--paper)}    .cb .s-paper{stroke:var(--paper)}
+  .cb .f-mint{fill:var(--cb-mint)}   .cb .s-mint{stroke:var(--cb-mint)}
+  .cb .f-shade{fill:var(--cb-shade)} .cb .s-wood{stroke:var(--cb-wood)}
+  .cb .f-sk1{fill:var(--cb-sk1)} .cb .s-sk1{stroke:var(--cb-sk1)}
+  .cb .f-sk2{fill:var(--cb-sk2)} .cb .s-sk2{stroke:var(--cb-sk2)}
+  .cb .f-sk3{fill:var(--cb-sk3)} .cb .s-sk3{stroke:var(--cb-sk3)}
+  .cb .f-sk4{fill:var(--cb-sk4)} .cb .s-sk4{stroke:var(--cb-sk4)}
+  .cb .f-sk5{fill:var(--cb-sk5)} .cb .s-sk5{stroke:var(--cb-sk5)}
+  .cb .f-h1{fill:var(--cb-h1)} .cb .s-h1{stroke:var(--cb-h1)}
+  .cb .f-h2{fill:var(--cb-h2)} .cb .s-h2{stroke:var(--cb-h2)}
+  .cb .f-h3{fill:var(--cb-h3)} .cb .s-h3{stroke:var(--cb-h3)}
+  .cb .f-h4{fill:var(--cb-h4)} .cb .s-h4{stroke:var(--cb-h4)}
+  /* The hero scene sits under the two cards, so the cards and their buttons
+     stay where they were. It is 960 wide with four kids. Where the cards
+     stack, the frame shows only x 148 to 622 of it: three kids, whole and
+     large, instead of four shrunk to fit. */
+  .cb-band{max-width:960px;margin:18px auto 0;border-radius:13px;overflow:hidden;background:var(--ink)}
+  @media (max-width:820px){
+    .cb-band{max-width:460px;margin-top:14px;aspect-ratio:474/330}
+    .cb-hero{width:calc(100% * 960 / 474);margin-left:calc(-100% * 148 / 474)}
+    .cb .cb-wide{display:none}
+  }
+  .cb-spot{width:220px;margin:0 auto 20px}
+  /* A ball that hangs in the air and confetti that drifts. Nothing moves for
+     someone who has asked for less motion. */
+  @media (prefers-reduced-motion:no-preference){
+    .cb .cb-bob{animation:cb-bob 1.9s ease-in-out infinite alternate}
+    .cb .cb-float{animation:cb-bob 2.8s ease-in-out infinite alternate}
+    .cb .cb-drift{animation:cb-drift 4.6s ease-in-out infinite alternate}
+    .cb .cb-drift2{animation:cb-drift 5.8s ease-in-out infinite alternate-reverse}
+  }
+  @keyframes cb-bob{to{transform:translateY(-5px)}}
+  @keyframes cb-drift{from{transform:translateY(-3px)}to{transform:translateY(4px)}}
+  /* ── end Color Blocks ── */
 </style>
 </head>
 <body>
@@ -301,6 +355,7 @@
   <div class="wrap">
 
     <div class="p-cash">
+      <svg class="cb cb-family" viewBox="0 0 560 266" role="img" aria-label="A parent high-fives one child while a sibling holds a soccer ball"><rect class="f-ink" width="560" height="266"/><rect class="f-green" x="50" y="24" width="150" height="216" rx="14"/><circle class="f-amber" cx="300" cy="140" r="86"/><path class="f-mint" d="M376,240 A88,88 0 0 1 552,240 Z"/><rect class="f-gdk" y="240" width="560" height="26"/><rect class="f-paper" y="240" width="560" height="4.4"/><g class="f-mint" opacity="0.6"><circle cx="456" cy="26" r="2.5"/><circle cx="456" cy="40" r="2.5"/><circle cx="456" cy="54" r="2.5"/><circle cx="470" cy="26" r="2.5"/><circle cx="470" cy="40" r="2.5"/><circle cx="470" cy="54" r="2.5"/><circle cx="484" cy="26" r="2.5"/><circle cx="484" cy="40" r="2.5"/><circle cx="484" cy="54" r="2.5"/><circle cx="498" cy="26" r="2.5"/><circle cx="498" cy="40" r="2.5"/><circle cx="498" cy="54" r="2.5"/><circle cx="512" cy="26" r="2.5"/><circle cx="512" cy="40" r="2.5"/><circle cx="512" cy="54" r="2.5"/></g><g class="f-mint" opacity="0.6"><circle cx="14" cy="150" r="2.5"/><circle cx="14" cy="164" r="2.5"/><circle cx="14" cy="178" r="2.5"/><circle cx="14" cy="192" r="2.5"/><circle cx="28" cy="150" r="2.5"/><circle cx="28" cy="164" r="2.5"/><circle cx="28" cy="178" r="2.5"/><circle cx="28" cy="192" r="2.5"/></g><ellipse class="f-shade" cx="140" cy="254" rx="40" ry="6.8" opacity="0.3"/><g transform="translate(136,240) scale(2.12,2.12) translate(-50,-100)"><path class="l s-paper" d="M46,57 L46,78 L42,95" stroke-width="8.5"/><g transform="translate(42,98) rotate(0)"><path class="f-ink s-ink" stroke-width="1.6" stroke-linejoin="round" d="M-3.4,-4.4 L1.6,-4.4 Q8.6,-3.4 9,0.6 L9,1.4 L-3.4,1.4 Z"/><path class="l s-paper" d="M-3.6,2.3 L9.2,2.3" stroke-width="1.5"/></g><path class="f-ink s-ink" stroke-width="5" stroke-linejoin="round" d="M42,24.9 L59.2,25.9 L55,57.4 L42.2,56.6Z"/><path class="l s-paper" d="M51.2,57 L54,78 L58,95" stroke-width="8.5"/><g transform="translate(58,98) rotate(0)"><path class="f-ink s-ink" stroke-width="1.6" stroke-linejoin="round" d="M-3.4,-4.4 L1.6,-4.4 Q8.6,-3.4 9,0.6 L9,1.4 L-3.4,1.4 Z"/><path class="l s-paper" d="M-3.6,2.3 L9.2,2.3" stroke-width="1.5"/></g><path class="l s-h4" d="M47.8,10.4 L47.4,16.8" stroke-width="9"/><path class="l s-sk2" d="M52.6,11.4 L51.2,21.5" stroke-width="4.4"/><circle class="f-sk2" cx="52.6" cy="11.4" r="7.6"/><path class="f-h4" d="M45.2,14.1 A7.8,7.8 0 0 1 58.7,6.4 Q53.3,9.1 50.3,14.6 Z"/><path class="l s-sk2" d="M50.6,26 L35.6,41 L44.6,52.6" stroke-width="5.6"/><path class="l s-ink" d="M50.6,26 L41.3,35.3" stroke-width="7.8"/><g transform="translate(44.6,52.6) rotate(52.2)"><ellipse class="f-sk2" cx="1.6" cy="0" rx="4.7" ry="3.7"/><circle class="f-sk2" cx="0.6" cy="-3.7" r="1.8"/></g><path class="l s-sk2" d="M50.6,26 L65.6,33.6 L81,27.6" stroke-width="5.6"/><path class="l s-ink" d="M50.6,26 L59.9,30.7" stroke-width="7.8"/></g><ellipse class="f-shade" cx="266" cy="254" rx="32" ry="5.4" opacity="0.34"/><g transform="translate(262,240) scale(-1.76,1.76) translate(-50,-100)"><path class="l s-sk1" d="M51,27.2 L39.6,38 L33.6,49" stroke-width="6.4"/><path class="l s-paper" d="M51,27.2 L45.3,32.6" stroke-width="9"/><g transform="translate(33.6,49) rotate(118.6)"><ellipse class="f-sk1" cx="1.6" cy="0" rx="5.2" ry="4.2"/><circle class="f-sk1" cx="0.6" cy="-4.2" r="2.1"/></g><path class="l s-sk1" d="M46,56 L43.6,77 L37.8,94.1" stroke-width="7.4"/><path class="l s-paper" d="M40,87.6 L37.8,94.1" stroke-width="7.8"/><path class="l s-ink" d="M46,56 L44.8,66.9" stroke-width="11.2"/><g transform="translate(37,97) rotate(16)"><path class="f-paper s-paper" stroke-width="1.6" stroke-linejoin="round" d="M-3.4,-4.4 L1.6,-4.4 Q8.6,-3.4 9,0.6 L9,1.4 L-3.4,1.4 Z"/><path class="l s-ink" d="M-3.6,2.3 L9.2,2.3" stroke-width="1.5"/></g><path class="f-paper s-paper" stroke-width="5" stroke-linejoin="round" d="M41,25.8 L61,27.4 L56,56.6 L41.2,55.4Z"/><path class="l s-amber" d="M41.4,36.5 L58.9,37.9" stroke-width="4.2"/><path class="l s-sk1" d="M51.2,56 L55.6,77 L59,95" stroke-width="7.4"/><path class="l s-paper" d="M57.7,88.2 L59,95" stroke-width="7.8"/><path class="l s-ink" d="M51.2,56 L53.5,66.9" stroke-width="11.2"/><g transform="translate(59,98) rotate(0)"><path class="f-paper s-paper" stroke-width="1.6" stroke-linejoin="round" d="M-3.4,-4.4 L1.6,-4.4 Q8.6,-3.4 9,0.6 L9,1.4 L-3.4,1.4 Z"/><path class="l s-ink" d="M-3.6,2.3 L9.2,2.3" stroke-width="1.5"/></g><circle class="f-h4" cx="44.1" cy="7.1" r="5.6"/><circle class="f-h4" cx="54.6" cy="2" r="5.2"/><path class="l s-sk1" d="M53.6,12.6 L51.7,22.7" stroke-width="5"/><circle class="f-sk1" cx="53.6" cy="12.6" r="9.4"/><path class="f-h4" d="M44.5,15.9 A9.7,9.7 0 0 1 61.1,6.4 Q54.5,9.8 50.8,16.5 Z"/><path class="l s-sk1" d="M51,27.2 L64,23.6 L74.6,11.6" stroke-width="6.4"/><path class="l s-paper" d="M51,27.2 L57.5,25.4" stroke-width="9"/></g><rect class="f-sk2" x="203.6" y="58" width="8.4" height="28" rx="4.2"/><circle class="f-sk2" cx="204" cy="80" r="4.4"/><rect class="f-sk1" x="212" y="61" width="7.6" height="24" rx="3.8"/><circle class="f-sk1" cx="219.4" cy="80" r="3.8"/><g class="l s-paper" stroke-width="3.4"><path d="M212,48 L212,36"/><path d="M226,52 L234,43"/><path d="M198,52 L190,43"/></g><ellipse class="f-shade" cx="464" cy="254" rx="32" ry="5.4" opacity="0.22"/><g transform="translate(464,240) scale(1.72,1.72) translate(-50,-100)"><path class="l s-sk5" d="M47.4,56 L45.6,77 L43,95" stroke-width="7.4"/><path class="l s-paper" d="M44,88.2 L43,95" stroke-width="7.8"/><path class="l s-ink" d="M47.4,56 L46.5,66.9" stroke-width="11.2"/><g transform="translate(43,98) rotate(0)"><path class="f-ink s-ink" stroke-width="1.6" stroke-linejoin="round" d="M-3.4,-4.4 L1.6,-4.4 Q8.6,-3.4 9,0.6 L9,1.4 L-3.4,1.4 Z"/><path class="l s-paper" d="M-3.6,2.3 L9.2,2.3" stroke-width="1.5"/></g><path class="l s-sk5" d="M52.6,56 L54.6,77 L57.6,95" stroke-width="7.4"/><path class="l s-paper" d="M56.5,88.2 L57.6,95" stroke-width="7.8"/><path class="l s-ink" d="M52.6,56 L53.6,66.9" stroke-width="11.2"/><g transform="translate(57.6,98) rotate(0)"><path class="f-ink s-ink" stroke-width="1.6" stroke-linejoin="round" d="M-3.4,-4.4 L1.6,-4.4 Q8.6,-3.4 9,0.6 L9,1.4 L-3.4,1.4 Z"/><path class="l s-paper" d="M-3.6,2.3 L9.2,2.3" stroke-width="1.5"/></g><path class="f-amber s-amber" stroke-width="5" stroke-linejoin="round" d="M40,26.4 L60,26.4 L57.4,56 L42.6,56Z"/><path class="l s-h3" d="M45,9.4 L35,12.4 L30,19.4" stroke-width="4.8"/><path class="l s-sk5" d="M49,12.4 L49.7,22.5" stroke-width="5"/><circle class="f-sk5" cx="49" cy="12.4" r="9.4"/><path class="f-h3" d="M39.9,15.7 A9.7,9.7 0 0 1 56.5,6.2 Q49.9,9.6 46.2,16.3 Z"/><g><circle class="f-paper" cx="50" cy="44" r="10.4"/><path class="f-ink" d="M50,39.6 L54.2,42.7 L52.6,47.5 L47.4,47.5 L45.8,42.7Z"/><path class="l s-ink" d="M50,39.6 L50,34.4" stroke-width="1.4"/><path class="l s-ink" d="M54.2,42.7 L59.1,41" stroke-width="1.4"/><path class="l s-ink" d="M52.6,47.5 L55.6,51.8" stroke-width="1.4"/><path class="l s-ink" d="M47.4,47.5 L44.4,51.8" stroke-width="1.4"/><path class="l s-ink" d="M45.8,42.7 L40.9,41" stroke-width="1.4"/></g><path class="l s-sk5" d="M41.6,28 L34.6,40.6 L41,48" stroke-width="6.4"/><path class="l s-amber" d="M41.6,28 L38.1,34.3" stroke-width="9"/><g transform="translate(41,48) rotate(49.1)"><ellipse class="f-sk5" cx="1.6" cy="0" rx="5.2" ry="4.2"/><circle class="f-sk5" cx="0.6" cy="-4.2" r="2.1"/></g><path class="l s-sk5" d="M58.4,28 L65.4,40.6 L59,48" stroke-width="6.4"/><path class="l s-amber" d="M58.4,28 L61.9,34.3" stroke-width="9"/><g transform="translate(59,48) rotate(130.9)"><ellipse class="f-sk5" cx="1.6" cy="0" rx="5.2" ry="4.2"/><circle class="f-sk5" cx="0.6" cy="-4.2" r="2.1"/></g></g><path class="f-amber" transform="translate(30,56) rotate(-14)" d="M0,-8.8 L7.9,6.2 L-7.9,6.2 Z"/><rect class="f-mint" transform="translate(318,26) rotate(-24)" x="-10" y="-2.3" width="20" height="4.6" rx="2.3"/><rect class="f-paper" transform="translate(396,96) rotate(22)" x="-4.5" y="-4.5" width="9" height="9" rx="1.5"/><circle class="f-amber" cx="538" cy="104" r="6"/><path class="f-gdk" transform="translate(16,96) rotate(0)" d="M0,0 L18,0 A18,18 0 0 1 0,18 Z"/><path class="f-green" transform="translate(400,40) rotate(26)" d="M0,-7.2 L6.5,5 L-6.5,5 Z"/></svg>
       <h2>Make every season more rewarding.</h2>
       <b>Plus 1% back for families at founding clubs.</b> Once your club is on PlayFund, you get PlayFund Cash:
       1% back on your registration, up to $10 per family, however you pay.

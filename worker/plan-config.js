@@ -1,0 +1,81 @@
+// The four-payment plan run by PlayFund for a club.
+//
+// These are the only numbers to change when the plan changes. The arithmetic
+// lives in plan.js, and the routes and the daily sweep in index.js read both.
+//
+// The plan is off for every club until staff switch it on for that club
+// (clubs.playfund_plan_enabled).
+//
+// Amounts are in cents. Days are calendar days in US Eastern time.
+import { KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
+
+// A plan is always this many payments, counting the first, which is taken
+// when the parent registers.
+export const PLAN_PAYMENTS = 4;
+
+// Days between one payment and the next.
+export const PLAN_SPACING_DAYS = 14;
+
+// The plan is not offered for dues above this amount.
+export const PLAN_MAX_AMOUNT_CENTS = KLARNA_MAX_AMOUNT_CENTS;
+
+// The smallest single payment the processor will take.
+export const PLAN_MIN_PAYMENT_CENTS = 50;
+
+// A reminder goes out this many days before each automatic charge.
+export const PLAN_REMINDER_LEAD_DAYS = 2;
+
+// When an automatic charge does not go through, it is tried again this many
+// days after the due date.
+export const PLAN_RETRY_DAYS = [3, 7, 10, 14];
+
+// A second email about a payment that did not go through is sent on this day
+// after the due date, and on no other.
+export const PLAN_SECOND_NOTICE_DAY = 7;
+
+// A payment still unpaid this many days after its due date is missed, and
+// the plan is paused.
+export const PLAN_GRACE_DAYS = 14;
+
+// The most that can be unpaid across every plan at every club. A new plan is
+// refused if its later payments would take the total over this.
+export const PLAN_TOTAL_OUTSTANDING_CEILING_CENTS = 500000;
+
+// The most PlayFund sends one club to make up for missed payments.
+export const PLAN_SHORTFALL_CAP_PER_CLUB_CENTS = 250000;
+
+// A checkout page for a plan payment stays open this long, the shortest the
+// processor allows plus a minute to spare. A plan whose first checkout was
+// opened within PLAN_PENDING_HOLD_MINUTES still counts toward the ceiling
+// above, because that checkout can still be paid.
+export const PLAN_CHECKOUT_SECONDS = 31 * 60;
+
+// When a payment that was being retried is paid, a later payment due within
+// this many days (or already past) is moved on, so two payments never land
+// together.
+export const PLAN_REDATE_WITHIN_DAYS = 3;
+
+// A payment whose charge could not be made, or whose outcome could not be
+// checked, on this many daily runs in a row is listed for staff.
+export const PLAN_STUCK_RUNS = 3;
+export const PLAN_PENDING_HOLD_MINUTES = 35;
+
+// Emails about a plan are sent only between these hours, US Eastern time
+// (from 8 a.m. up to 9 p.m.), and at most PLAN_MAX_CONTACTS of them to one
+// family in any PLAN_CONTACT_PERIOD_DAYS days. Receipts are not counted.
+export const PLAN_CONTACT_START_HOUR = 8;
+export const PLAN_CONTACT_END_HOUR = 21;
+export const PLAN_MAX_CONTACTS = 2;
+export const PLAN_CONTACT_PERIOD_DAYS = 7;
+
+// Staff can move one unpaid payment's date later, once per plan, by up to
+// this many days. The amounts never change.
+export const PLAN_DATE_MOVE_MAX_DAYS = 14;
+
+// Which wording of the plan terms a parent agreed to. It is stored on the
+// plan. Change the published terms and this together.
+export const PLAN_TERMS_VERSION = "2026-12-12";
+
+// The label put on a transfer at the processor once a person has sent it to
+// a club to make up for a missed payment.
+export const PLAN_SHORTFALL_LABEL = "playfund_plan_shortfall";

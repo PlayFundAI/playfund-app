@@ -1182,6 +1182,90 @@ test("plan view: active, paused, complete and cancelled", async () => {
   assert.equal(running.byId("planViewTitle").textContent, "Sam's payment plan");
 });
 
+test("a signed-in parent reaches the plan from their dashboard, under the same conditions", async () => {
+  const dashboard = async ({ offer = PLAN_OFFER, statuses = ["unpaid"], dues = 650 } = {}) => {
+    const fields = { id: "club_1", name: "Riverside FC", code: "TESTCLB", teams: [team({ id: "team_1", name: "U12", dues_cents: dues * 100, athletes: undefined })] };
+    if (offer) fields.playfund_plan = offer;
+    const requests = [];
+    const p = openPage({ answers: [
+      [/^\/parent\/athletes$/, ({ init }) => { requests.push(init.headers.Authorization); return { data: { athletes: statuses.map((payment_status, k) => ({
+        id: `ath_${k + 1}`, name: k ? typed("second_child") : "Sam", payment_status, payment_method: null, team_id: "team_1", club_id: "club_1", parent_email: "pat@home.invalid",
+        team: { id: "team_1", name: "U12", dues_cents: dues * 100 }, club: { id: "club_1", name: "Riverside FC", code: "TESTCLB" }
+      })) } }; }],
+      [/^\/club\/TESTCLB$/, { data: { club: club(fields) } }],
+      [/^\/athlete\/ath_1\/plan-links$/, { data: { pay_url: "https://playfund-worker.playfund.workers.dev/plan/pay?p=plan_1&i=2&sig=placeholder", pay_number: 2, card_url: "https://playfund-worker.playfund.workers.dev/plan/card?p=plan_1&sig=placeholder" } }],
+      [/^\/athlete\/ath_1\/plan$/, { data: { client_secret: "cs_placeholder" } }],
+      [/^\/athlete\/ath_\d$/, { data: { athlete: { has_parent_email: true, payment_status: statuses[0] }, payments: [], plan: /^plan_(active|paused)$/.test(statuses[0]) ? { status: statuses[0].slice(5), installments: installments(["paid", statuses[0] === "plan_paused" ? "missed" : "due", "due", "due"]) } : undefined } }]
+    ] });
+    const session = { access_token: "parent-session", user: { role: "parent", display_name: "Pat Parent" } };
+    p.app.sessionStorage.setItem(p.app.PARENT_SESSION_KEY, JSON.stringify(session));
+    p.app.planNow = () => PLAN_DAY;
+    p.byId("declinePlanOption").style.display = "none";
+    await p.app.loadParentDashboard(session);
+    await p.settle();
+    assert.deepEqual(requests, ["Bearer parent-session"]);
+    return p;
+  };
+
+  // Unpaid, club has the plan on: listed, and the plan is first when installments are not approved.
+  const p = await dashboard({ statuses: ["unpaid", "paid_full"] });
+  const listed = p.byId("athleteList").children.map((c) => c.innerHTML).join("\n");
+  assert.ok(listed.includes("Sam") && listed.includes("ZQXsecond_child"), "the account's athletes are listed");
+  assert.equal(p.app.state.athletes[0].paymentStatus, null);
+  assert.equal(p.app.state.athletes[0].clubId, "club_1");
+  assert.equal(p.app.state.athletes[1].paymentStatus, "full");
+  showsAsTyped(p.shown(), typed("second_child"), "a child's name");
+  p.app.openAthleteDetail("ath_1");
+  await p.settle();
+  p.app.showDeclineScreen();
+  assert.equal(p.byId("declinePlanOption").style.display, "", "the plan is offered to a signed-in parent");
+  assert.equal(p.byId("declinePlanToday").textContent, "$162.50 today");
+  p.app.openPlanTerms();
+  await p.settle();
+  assert.equal(p.byId("planTermsOwed").textContent, "These payments are owed to Riverside FC. PlayFund collects them for the club.");
+  const made = fakeCheckout(p);
+  p.byId("planAgreeBox").checked = true;
+  await p.app.submitPlanTerms();
+  assert.deepEqual(made, ["cs_placeholder"], "and they can agree and pay the first payment");
+  p.shown();
+
+  // The same conditions as the registration link: not when the club has it
+  // off, not over the limit.
+  for (const [what, options] of [["the club has the plan off", { offer: null }], ["the dues are over the limit", { dues: PLAN_MAX_AMOUNT_CENTS / 100 + 1 }]]) {
+    const off = await dashboard(options);
+    off.app.openAthleteDetail("ath_1");
+    await off.settle();
+    off.app.showDeclineScreen();
+    assert.equal(off.byId("declinePlanOption").style.display, "none", `no plan when ${what}`);
+    off.shown();
+  }
+  // Not for an athlete who is paid, and a plan that is running opens as the
+  // plan, with the links, because this parent is signed in.
+  const paid = await dashboard({ statuses: ["paid_full"] });
+  paid.app.openAthleteDetail("ath_1");
+  await paid.settle();
+  paid.shown();
+  assert.equal(paid.byId("planViewTitle").textContent, "", "a paid athlete is not shown a plan");
+  assert.notEqual(paid.app.state.athletes[0].paymentStatus, null, "nor the payment choices");
+  for (const status of ["plan_active", "plan_paused"]) {
+    const on = await dashboard({ statuses: [status] });
+    assert.equal(on.app.state.athletes[0].paymentStatus, "plan");
+    on.app.openAthleteDetail("ath_1");
+    await on.settle();
+    on.shown();
+    assert.equal(on.byId("planViewTitle").textContent, "Sam's payment plan");
+    assert.equal(on.byId("planViewSub").textContent, "Riverside FC · U12");
+    assert.equal(on.byId("planViewActions").style.display, "", "Pay now and Change card are shown");
+    assert.equal(on.byId("planViewLinkNote").style.display, "none");
+  }
+  const cancelled = await dashboard({ statuses: ["plan_cancelled"] });
+  assert.equal(cancelled.app.state.athletes[0].paymentStatus, null);
+  assert.equal(cancelled.app.athletePlanState(cancelled.app.state.athletes[0]), "cancelled");
+
+  // A parent who is not signed in is told where Pay now and Change card are.
+  assert.ok(page.includes('id="planViewLinkNote" style="display:none; font-size:13px; color:var(--ink-soft); line-height:1.5; margin:16px 0 0;">Pay now and Change card are in the emails we send you about this plan. Open the latest one and use the link in it.</p>'));
+});
+
 // Club screens: a roster with one athlete in each plan state.
 const planFigures = (status, paid) => ({ status, payments: 4, paid_count: paid, paid_cents: paid * 12500, club_share_paid_cents: paid * planClubShareCents(12500, 800) });
 const planRoster = () => [

@@ -160,8 +160,11 @@ create unique index if not exists payment_plans_one_pending_per_athlete
 -- the grace period count from that day. attempt_customer is the processor's
 -- reference to the parent that charge was made against, kept so the charge
 -- can be looked up.
--- stuck_runs counts the daily runs in a row on which the charge could not
+-- stuck_runs counts the runs in a row on which the charge could not
 -- be made or its outcome could not be checked. Staff are told at three.
+-- reminder_claimed_at is when a run took the reminder in hand, and
+-- reminder_sent_at is when the email service accepted it. A payment is
+-- charged only after the second.
 -- attempt_state says how the latest one ended: 'open' while its outcome is
 -- not on record, 'declined' when the card was declined, 'error' when the
 -- charge could not be made for another reason (last_error says what). Null
@@ -191,6 +194,7 @@ create table if not exists plan_installments (
   stripe_payment_intent text,
   checkout_session text,
   reminder_sent_at timestamptz,
+  reminder_claimed_at timestamptz,
   -- When the emails about a charge that did not go through went out: the
   -- first one, and the second one a week after the due date.
   failed_email_sent_at timestamptz,
@@ -220,6 +224,7 @@ alter table plan_installments add column if not exists paid_at timestamptz;
 alter table plan_installments add column if not exists stripe_payment_intent text;
 alter table plan_installments add column if not exists checkout_session text;
 alter table plan_installments add column if not exists reminder_sent_at timestamptz;
+alter table plan_installments add column if not exists reminder_claimed_at timestamptz;
 alter table plan_installments add column if not exists failed_email_sent_at timestamptz;
 alter table plan_installments add column if not exists retry_email_sent_at timestamptz;
 alter table plan_installments add column if not exists shortfall_sent_cents integer not null default 0 check (shortfall_sent_cents >= 0);

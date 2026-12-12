@@ -174,13 +174,15 @@ function untried(installment) {
 }
 
 // Whether a payment waits on an earlier one of the same plan: one whose card
-// was declined and is being retried, or one that was missed. While it
-// waits it is not reminded, charged or marked missed, so a plan has one
-// payment in trouble at a time.
+// was declined and is being retried, one that was missed, or one whose
+// charge has no outcome on record or could not be made. While it waits it
+// is not reminded, charged or marked missed, so a plan has one payment in
+// trouble at a time.
 export function heldBack(installment, installments) {
   return (installments || []).some((i) =>
     i && i.plan_id === installment.plan_id && i.number < installment.number &&
-    (i.status === "failed_retrying" || i.status === "missed")
+    (i.status === "failed_retrying" || i.status === "missed" ||
+      (i.status === "due" && (i.attempt_state === "open" || i.attempt_state === "error")))
   );
 }
 
@@ -211,12 +213,23 @@ export function installmentsToCharge(plan, installments, today) {
 // their due date, or past it, and not reminded yet. A reminder that could
 // not go on its day goes on the next day it can, and the charge waits for
 // it.
+//
+// A reminder is first claimed (reminder_claimed_at) and counts as sent
+// (reminder_sent_at) only once the email service has taken it. One claimed
+// today and not sent is left alone until tomorrow: another run has it in
+// hand, or there was nobody to send it to.
 export function installmentsToRemind(plan, installments, today) {
   if (!plan || plan.status !== "active") return [];
   return ofPlan(plan, installments).filter((i) =>
     automatic(i) && untried(i) && !heldBack(i, installments) && !i.reminder_sent_at &&
+    !claimedToday(i, today) &&
     addDays(i.due_date, -PLAN_REMINDER_LEAD_DAYS) <= today
   );
+}
+
+function claimedToday(installment, today) {
+  const at = installment.reminder_claimed_at ? new Date(installment.reminder_claimed_at) : null;
+  return !!at && !isNaN(at) && todayInUS(at) >= today;
 }
 
 function lastAttemptDay(installment) {
@@ -320,6 +333,31 @@ export function secondNoticeDue(installment, today) {
   if (!installment.failed_email_sent_at || installment.retry_email_sent_at) return false;
   if (today < addDays(countFromDay(installment), PLAN_SECOND_NOTICE_DAY)) return false;
   return todayInUS(new Date(installment.failed_email_sent_at)) < today;
+}
+
+// How soon a run should get to a plan, when one run cannot get to them all:
+//   1  a charge to make today: one that is due, a retry, or one to repeat
+//   2  a payment to mark missed, a plan to pause or to tell the parent is
+//      paused, or a plan to stop because the registration was paid another
+//      way (paidAnotherWay)
+//   3  a reminder, or an email about a declined charge
+//   0  nothing to do today
+// What the run then does for a plan is decided by the run. This only
+// orders the plans, and a plan with nothing to do costs the run nothing.
+export function planRunPriority(plan, installments, today, paidAnotherWay) {
+  if (!plan || (plan.status !== "active" && plan.status !== "paused")) return 0;
+  if (paidAnotherWay) return 2;
+  if (installmentsToCharge(plan, installments, today).length ||
+      installmentsToRetry(plan, installments, today).length ||
+      installmentsToReplay(plan, installments, today).length) return 1;
+  const own = ofPlan(plan, installments);
+  const missed = own.some((i) => i.status === "missed");
+  if (installmentsToMarkMissed(plan, installments, today).length) return 2;
+  if (missed && (plan.status === "active" || !plan.paused_email_sent_at)) return 2;
+  if (plan.status !== "active") return 0;
+  if (installmentsToRemind(plan, installments, today).length) return 3;
+  if (own.some((i) => i.status === "failed_retrying" && (!i.failed_email_sent_at || secondNoticeDue(i, today)))) return 3;
+  return 0;
 }
 
 // What a plan's status is once a payment has been recorded on it. Pass the

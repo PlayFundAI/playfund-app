@@ -14,7 +14,7 @@ import {
   installmentsToReplay, installmentsToMarkMissed, redatedInstallments,
   pendingHoldCents, secondNoticeDue, planStatusAfterPayment,
   clubShortfall, familyBlocked, inContactWindow, planContactTimes,
-  familyContactTimes, contactAllowed, dateMoveCheck
+  familyContactTimes, contactAllowed, dateMoveCheck, planRunPriority
 } from "./plan.js";
 import {
   PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_RETRY_DAYS, PLAN_REMINDER_LEAD_DAYS,
@@ -574,4 +574,46 @@ test("staff can move one untried payment later, once, by up to 14 days and not p
   assert.ok(dateMoveCheck(plan(), { ...i, status: "failed_retrying", attempts: 1 }, "2026-04-05").error);
   assert.ok(dateMoveCheck(plan(), { ...i, status: "missed" }, "2026-04-05").error);
   assert.ok(dateMoveCheck(plan(), { ...i, plan_id: "plan_2" }, "2026-04-05").error);
+});
+
+test("a payment whose charge is not settled holds back the ones after it", () => {
+  for (const state of ["open", "error"]) {
+    const earlier = inst(2, { due_date: "2026-03-01", attempts: 1, attempt_state: state, last_attempt_at: noonEastern("2026-03-01"), reminder_sent_at: noonEastern("2026-02-27") });
+    const next = inst(3, { due_date: "2026-03-15", reminder_sent_at: noonEastern("2026-03-13") });
+    assert.equal(heldBack(next, [earlier, next]), true, state);
+    assert.deepEqual(installmentsToCharge(plan(), [earlier, next], "2026-03-15"), [], state);
+    assert.deepEqual(installmentsToRemind(plan(), [earlier, { ...next, reminder_sent_at: null }], "2026-03-13"), [], state);
+    // The unsettled one itself is still made again.
+    assert.deepEqual(installmentsToReplay(plan(), [earlier, next], "2026-03-15").map((i) => i.number), [2], state);
+  }
+  // One not yet tried holds nothing back.
+  assert.equal(heldBack(inst(3), [inst(2), inst(3)]), false);
+});
+
+test("a reminder claimed today and not sent is left until tomorrow", () => {
+  const claimed = inst(2, { due_date: "2026-03-15", reminder_claimed_at: noonEastern("2026-03-13") });
+  assert.deepEqual(installmentsToRemind(plan(), [claimed], "2026-03-13"), []);
+  assert.deepEqual(installmentsToRemind(plan(), [claimed], "2026-03-14").map((i) => i.number), [2]);
+  // Claimed is not sent: it is never charged on a claim alone.
+  assert.deepEqual(installmentsToCharge(plan(), [claimed], "2026-03-20"), []);
+});
+
+test("the order plans are taken in: charges, then missed payments and pauses, then emails", () => {
+  const today = "2026-03-15";
+  const reminded = { reminder_sent_at: noonEastern("2026-03-13") };
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: today, ...reminded })], today, false), 1);
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-01"), failed_email_sent_at: noonEastern("2026-03-01"), retry_email_sent_at: noonEastern("2026-03-08") })], "2026-03-04", false), 1);
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-03-14", attempts: 1, attempt_state: "open", last_attempt_at: noonEastern("2026-03-14") })], today, false), 1);
+  // Past the grace period: to be marked missed.
+  const late = inst(2, { due_date: "2026-02-20", status: "failed_retrying", attempts: 5, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-06"), failed_email_sent_at: noonEastern("2026-02-20"), retry_email_sent_at: noonEastern("2026-02-27") });
+  assert.equal(planRunPriority(plan(), [late], today, false), 2);
+  assert.equal(planRunPriority(plan(), [inst(2, { status: "missed" })], today, false), 2, "to be paused");
+  assert.equal(planRunPriority(plan({ status: "paused" }), [inst(2, { status: "missed" })], today, false), 2, "paused, parent not yet told");
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-04-01" })], today, true), 2, "paid another way");
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-03-17" })], today, false), 3);
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-03-14", status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-14") })], today, false), 3, "told about the decline");
+  // Nothing to do.
+  assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-04-01" })], today, false), 0);
+  assert.equal(planRunPriority(plan({ status: "paused", paused_email_sent_at: noonEastern("2026-03-10") }), [inst(2, { status: "missed" })], today, false), 0);
+  assert.equal(planRunPriority(plan({ status: "complete" }), [inst(2, { due_date: today, ...reminded })], today, false), 0);
 });

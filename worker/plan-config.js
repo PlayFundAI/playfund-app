@@ -60,6 +60,20 @@ export const PLAN_REDATE_WITHIN_DAYS = 3;
 export const PLAN_STUCK_RUNS = 3;
 export const PLAN_PENDING_HOLD_MINUTES = 35;
 
+// The platform limits how many outgoing requests one run of the Worker may
+// make. The plan's run counts its own (database, processor, email) and
+// stops starting new plans before the limit, leaving the rest for the next
+// run that day. The default fits the platform's smallest limit; the
+// PLAN_RUN_REQUEST_BUDGET setting raises it where the limit is higher.
+export const PLAN_RUN_REQUEST_BUDGET_DEFAULT = 45;
+// Kept free before a plan is started: the most one plan is expected to need.
+export const PLAN_RUN_PLAN_RESERVE = 15;
+// Kept free for reading which families were emailed lately, until that has
+// been read.
+export const PLAN_RUN_HISTORY_RESERVE = 3;
+// Kept free to the end, for the email to staff about the run.
+export const PLAN_RUN_ALERT_RESERVE = 2;
+
 // Emails about a plan are sent only between these hours, US Eastern time
 // (from 8 a.m. up to 9 p.m.), and at most PLAN_MAX_CONTACTS of them to one
 // family in any PLAN_CONTACT_PERIOD_DAYS days. Receipts are not counted.

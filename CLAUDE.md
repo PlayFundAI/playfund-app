@@ -4,11 +4,12 @@ Read this before making changes. It captures decisions already made so they don'
 
 ## What this is
 
-A payments platform for youth sports clubs. Clubs get registration money upfront; parents can pay in full or in installments. Currently pre-pilot.
+A payments platform for youth sports clubs. Clubs get registration money upfront; parents can pay in full or in installments. Where a club has it turned on, a family the installment provider does not approve can pay in four payments on a plan we run for the club. Currently pre-pilot.
 
 ## Locked decisions for the pilot
 
-- **Klarna carries the credit risk.** We do not underwrite, do not front our own capital, and do not cover defaults in the pilot. Klarna approves, funds, and carries non-payment.
+- **Klarna carries the credit risk on its own installments.** Klarna approves, funds, and carries non-payment on them. We do not underwrite or fund them, and we do not cover a default on them.
+- **The 4-payment plan is the club's plan, and we run it.** Decided 2026-12-11. It is for a family Klarna does not approve, at a club that has it on. It is off for every club until staff turn it on for that club. Always 4 payments, counting the first at registration. No fee of any kind to the parent, ever, and the same price as paying in full. The parent owes the club and we collect for the club. We do no credit scoring and no approval step, and copy never says "no credit check". Charges are automatic, with a reminder before every one, and the parent can always pay by the link instead. When a payment stays missed, we pay the club its share of it, up to the limit per club in `worker/plan-config.js`. We never take over the family's debt. Copy never mentions collections, credit reporting or legal action, and never claims anything about credit. The numbers live in `worker/plan-config.js`, and the app, its FAQ, the Terms of Service and the plan emails repeat them: change all of them together, along with the terms version when the published plan terms change. What we pay a club for a missed payment is sent by a person at the payment processor, like cash back. Code works out what is owed and never moves money.
 - **Club-adopting go-to-market.** Clubs onboard, we run registration and payments for them.
 - **Any ticket size accepted** ($250–$2,000+). Segment learning is a pilot output, not a precondition.
 - **The parent is always the named borrower. Never the child.** No financing agreement is ever in a minor's name.
@@ -50,7 +51,7 @@ Other reference files in the same folder document the flows and pilot structure.
 - **Multi-step checkout with a progress bar**, not one page. Best practice flips on ticket size, and ours are high.
 - **Show the payment split at the price** ("$X/month" under the total), not buried behind a payment-method selector.
 - **Multiple children register in one flow on one combined plan.** No caps, no minimums, nothing disappears when a second kid is added. 66% of surveyed parents have 2+ kids playing.
-- **A Klarna decline is a fork, not a dead end.** Always offer alternatives: split with another payer, smaller deposit, or the club's own plan.
+- **A Klarna decline is a fork, not a dead end.** Always offer alternatives: the 4-payment plan where the club has it on, split with another payer, smaller deposit, or the club's own plan.
 - **Automated reminders before every charge.** Servicing is how default rate is controlled; it is not a nice-to-have.
 - **Club onboarding must be completable in one sitting, and resumable.** Save state at every step; most volunteer treasurers won't have their EIN handy and will need to come back.
 - **Show value before asking for friction.** The payout number appears before we ask for bank details.
@@ -59,8 +60,8 @@ Other reference files in the same folder document the flows and pilot structure.
 
 Don't invent answers to these in code. Flag them instead:
 
-- How parents return without an account (magic link is the likely answer, not yet decided)
-- Refund ownership and clawback mechanics when a kid quits mid-season
+- How parents return without an account. Settled for families on a 4-payment plan only: a signed link in every plan email. Still open for everyone else (magic link is the likely answer, not yet decided)
+- Refund ownership and clawback mechanics when a kid quits mid-season, including a child who leaves part-way through a 4-payment plan
 - Whether the club or PlayFund contacts declined families
 - How scholarship/$0 athletes are handled
 

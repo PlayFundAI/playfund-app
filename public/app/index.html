@@ -1884,7 +1884,7 @@
       <button class="btn btn-primary" id="planPayNowBtn" onclick="openPlanLink('pay')">Pay now</button>
       <button class="btn btn-secondary" id="planChangeCardBtn" onclick="openPlanLink('card')">Change card</button>
     </div>
-    <p id="planViewLinkNote" style="display:none; font-size:13px; color:var(--ink-soft); line-height:1.5; margin:16px 0 0;">To pay or change your card, use the link in your reminder email.</p>
+    <p id="planViewLinkNote" style="display:none; font-size:13px; color:var(--ink-soft); line-height:1.5; margin:16px 0 0;">Pay now and Change card are in the emails we send you about this plan. Open the latest one and use the link in it.</p>
 
     <button class="btn btn-secondary" onclick="openPaymentHistory()" style="margin-top:16px;">View payment history</button>
     <button onclick="showScreen('faq')" style="background:none; border:none; margin-top:14px; font-size:12.5px; color:var(--ink-soft); cursor:pointer; font-family:'Inter',sans-serif; text-decoration:underline;">How does PlayFund work?</button>
@@ -2291,12 +2291,10 @@
     </div>
 
     <!-- The 4-payment plan across every club. Staff only. -->
-    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
-      <div>
-        <div class="admin-fin-label" style="margin-bottom:4px;">4-payment plans</div>
-        <p id="adminPlanTotalLine" style="font-size:12.5px; color:var(--ink); margin:0; line-height:1.5;"></p>
-      </div>
-      <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px; flex-shrink:0;" onclick="dryRunPlanSweep()">Dry run today's plan run</button>
+    <div class="admin-recovery-bar">
+      <div class="admin-fin-label" style="margin-bottom:4px;">4-payment plans</div>
+      <p id="adminPlanTotalLine" style="font-size:12.5px; color:var(--ink); margin:0 0 10px; line-height:1.5;"></p>
+      <button class="btn btn-secondary" style="padding:8px 12px; font-size:12.5px;" onclick="dryRunPlanSweep()">Dry run today's plan run</button>
     </div>
     <div class="admin-recovery-bar" id="adminPlanDryRun" style="display:none;"></div>
 
@@ -2387,9 +2385,9 @@
         <p style="font-size:11px; color:var(--ink-soft); margin:0 0 2px;">Plans already running continue when it is turned off.</p>
         <p id="adminDetailPlanMsg" style="font-size:11px; min-height:14px; margin:0;"></p>
       </div>
-      <div style="display:flex; align-items:center; gap:8px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
         <span id="adminDetailPlanState" style="font-size:14px; font-weight:700; color:var(--ink);">Off</span>
-        <button class="btn btn-secondary" id="adminDetailPlanBtn" style="padding:6px 12px; font-size:12px;" onclick="saveClubPlanSwitch()">Turn on</button>
+        <button class="btn btn-secondary" id="adminDetailPlanBtn" style="padding:6px 12px; font-size:12px; white-space:nowrap;" onclick="saveClubPlanSwitch()">Turn on</button>
       </div>
     </div>
 
@@ -5507,6 +5505,26 @@ var usStates = ["Virginia"];
   // after the tab closed) — refresh it from the server's real payment_status
   // whenever the parent's athlete list loads. Requires clubCache to already be
   // hydrated (buildAthleteHistory needs the athlete's team/dues).
+  // Sets an athlete's local payment state from the Worker's payment_status.
+  // An athlete on a 4-payment plan is 'plan', with the plan's state beside
+  // it. A cancelled plan leaves the athlete unpaid. Returns whether anything
+  // changed.
+  function applyServerPaymentStatus(a, status){
+    var planState = status === 'plan_active' ? 'active'
+                  : status === 'plan_paused' ? 'paused'
+                  : status === 'plan_cancelled' ? 'cancelled' : null;
+    var method = (status === 'bnpl_active' || status === 'bnpl_complete') ? 'bnpl'
+                : (planState === 'active' || planState === 'paused') ? 'plan'
+                : planState === 'cancelled' ? null
+                : (status && status !== 'unpaid') ? 'full' : null;
+    if(method === a.paymentStatus && planState === (a.planState || null)) return false;
+    if(method !== 'plan') a.plan = null;
+    a.paymentStatus = method;
+    a.planState = planState;
+    a.history = method ? buildAthleteHistory(a) : null;
+    return true;
+  }
+
   async function syncPaymentStatuses(athletes){
     var withIds = athletes.filter(function(a){ return a.supabaseId; });
     if(!withIds.length) return;
@@ -5521,22 +5539,7 @@ var usStates = ["Virginia"];
       withIds.forEach(function(a){
         var s = byId[a.supabaseId];
         if(!s) return;
-        // An athlete on a 4-payment plan is 'plan', with the plan's state
-        // beside it. A cancelled plan leaves the athlete unpaid.
-        var planState = s.payment_status === 'plan_active' ? 'active'
-                      : s.payment_status === 'plan_paused' ? 'paused'
-                      : s.payment_status === 'plan_cancelled' ? 'cancelled' : null;
-        var method = (s.payment_status === 'bnpl_active' || s.payment_status === 'bnpl_complete') ? 'bnpl'
-                    : (planState === 'active' || planState === 'paused') ? 'plan'
-                    : planState === 'cancelled' ? null
-                    : (s.payment_status && s.payment_status !== 'unpaid') ? 'full' : null;
-        if(method !== a.paymentStatus || planState !== (a.planState || null)){
-          if(method !== 'plan') a.plan = null;
-          a.paymentStatus = method;
-          a.planState = planState;
-          a.history = method ? buildAthleteHistory(a) : null;
-          changed = true;
-        }
+        if(applyServerPaymentStatus(a, s.payment_status)) changed = true;
         if(s.approval_status && s.approval_status !== a.approvalStatus){
           a.approvalStatus = s.approval_status;
           changed = true;
@@ -5607,21 +5610,32 @@ var usStates = ["Virginia"];
       if(!res.ok){ showScreen('parent-login'); return; }
       var data = await res.json();
       // Convert to local athlete format
+      var serverStatus = {};
       state.athletes = (data.athletes || []).map(function(a){
+        serverStatus[a.id] = a.payment_status || null;
         return {
           id:            a.id,
           supabaseId:    a.id,
           name:          a.name,
-          paymentStatus: a.payment_status || null,
+          paymentStatus: null,
           clubCode:      a.club?.code || null,
+          clubId:        a.club_id || a.club?.id || null,
           teamId:        a.team_id,
           parentEmail:   a.parent_email || null,
-          history:       [],
+          history:       null,
         };
       });
       if(!state.athletes.length){
         showScreen('parent-code'); return;
       }
+      // The club (its teams, dues and whether it offers the 4-payment plan)
+      // comes from the club's own public record, as it does for an athlete
+      // opened from a registration link. Then each athlete's payment state
+      // is read the same way too, so a signed-in parent gets the same
+      // payment choices, the same options when installments are not
+      // approved, and the plan view.
+      await hydrateClubCache(state.athletes);
+      state.athletes.forEach(function(a){ applyServerPaymentStatus(a, serverStatus[a.id]); });
       var displayName = (sessionData.user && (sessionData.user.display_name || sessionData.user.email)) || '';
       setParentEyebrow(displayName);
       renderAthleteList();
@@ -7497,9 +7511,9 @@ var usStates = ["Virginia"];
   // is left under the club's limit.
   function shortfallMarkControl(installmentId, owedCents, label){
     var dollars = typeof owedCents === 'number' ? (owedCents / 100).toFixed(2) : String(owedCents == null ? '' : owedCents);
-    return '<div style="display:flex; gap:6px; margin-top:6px;">' +
+    return '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">' +
       '<input type="text" inputmode="decimal" class="shortfall-amount" aria-label="Amount sent, in dollars" value="' + escapeHtml(dollars) + '" style="width:78px; ' + STAFF_SMALL_INPUT + '">' +
-      '<input type="text" class="shortfall-ref" placeholder="tr_…" style="flex:1; ' + STAFF_SMALL_INPUT + '">' +
+      '<input type="text" class="shortfall-ref" placeholder="tr_…" style="flex:1 1 90px; ' + STAFF_SMALL_INPUT + '">' +
       '<button type="button" data-installment="' + escapeHtml(installmentId || '') + '" onclick="markShortfallSent(this)" style="' + STAFF_SMALL_BTN + '">' + label + '</button>' +
     '</div>' +
     '<div class="shortfall-msg roster-age" style="display:none;"></div>';

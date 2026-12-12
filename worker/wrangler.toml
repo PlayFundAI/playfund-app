@@ -26,10 +26,21 @@ WORKER_URL = "https://playfund-worker.playfund.workers.dev"
 
 # Three schedules, dispatched in the worker's scheduled() handler on event.cron:
 #   0 13 * * *  daily reminder-email sweep      (runScheduledReminders)
-#   0 14 * * *  four-payment plan's daily run   (runPlanSweep). 14:00 UTC is
-#               9 or 10 a.m. US Eastern, an hour after the reminders and
-#               inside the hours plan emails may go, summer and winter.
+#   0 14-18 * * *  four-payment plan's run     (runPlanSweep). On the hour
+#               from 14:00 to 18:00 UTC: 9 a.m. to 1 p.m. US Eastern in
+#               winter, 10 a.m. to 2 p.m. in summer. After the reminders
+#               and inside the hours plan emails may go, all year. Five
+#               runs on one expression, so the number of triggers stays at
+#               three. Each run takes up what the one before left, and a
+#               plan already handled that day is left alone.
 #   0 14 * * 1  Monday metrics digest           (runWeeklyMetrics)
+#
+# The plan's run counts its outgoing requests and stops starting new plans
+# before the platform's limit on requests in one run, leaving the rest for
+# the next run. Its budget is 45 unless PLAN_RUN_REQUEST_BUDGET is set, which
+# fits the smallest limit (50). On a plan with a higher limit it can be
+# raised by setting PLAN_RUN_REQUEST_BUDGET, kept some way under that limit.
+# It is not set here.
 #
 # Overlapping expressions fire the handler once per expression, each with its
 # own event.cron. On Mondays the plan's run and the digest fire in the same
@@ -41,4 +52,4 @@ WORKER_URL = "https://playfund-worker.playfund.workers.dev"
 # worker/index.js as WEEKLY_METRICS_CRON, and the plan's as PLAN_SWEEP_CRON.
 # Each pair has to match, or that run silently never happens.
 [triggers]
-crons = ["0 13 * * *", "0 14 * * *", "0 14 * * 1"]
+crons = ["0 13 * * *", "0 14-18 * * *", "0 14 * * 1"]

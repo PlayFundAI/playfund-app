@@ -1607,6 +1607,55 @@ async function loadPlanContext(env, planId) {
   return { ...loaded, athlete, club };
 }
 __name(loadPlanContext, "loadPlanContext");
+// What a roster needs to know about each athlete's plan, by athlete id:
+// its status, how many of its payments are made, what they add up to, and
+// the club's share of them at the plan's own rate. Only plans that are
+// running or finished are counted. An empty map when the plan tables
+// cannot be read, so a roster still loads.
+async function planRosterFigures(env, clubIds) {
+  const figures = new Map();
+  try {
+    if (!clubIds.length) return figures;
+    const plans = await selectIn(env, "payment_plans", "club_id", clubIds, "id,athlete_id,club_id,status,fee_bps,created_at", "&status=in.(active,paused,complete)");
+    if (!plans || !plans.length) return figures;
+    const clubs = await selectIn(env, "clubs", "id", plans.map((p) => p.club_id), "id,fee_bps");
+    const paid = await selectIn(env, "plan_installments", "plan_id", plans.map((p) => p.id), "plan_id,amount_cents", "&status=eq.paid");
+    if (!clubs || !paid) return figures;
+    // The newest plan of each athlete.
+    plans.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
+    for (const plan of plans) {
+      if (figures.has(plan.athlete_id)) continue;
+      const rate = planRate(plan, clubs.find((c) => c.id === plan.club_id));
+      const own = paid.filter((i) => i.plan_id === plan.id);
+      figures.set(plan.athlete_id, {
+        status: plan.status,
+        payments: PLAN_PAYMENTS,
+        paid_count: own.length,
+        paid_cents: own.reduce((sum, i) => sum + i.amount_cents, 0),
+        club_share_paid_cents: own.reduce((sum, i) => sum + i.amount_cents - installmentFeeCents(i.amount_cents, rate), 0)
+      });
+    }
+  } catch (e) {
+    figures.clear();
+  }
+  return figures;
+}
+__name(planRosterFigures, "planRosterFigures");
+// Whether an athlete counts as funded on a club's screens, and the club's
+// share for them. An athlete on a running plan is funded, and so is one
+// whose plan is finished, but the club's share is only of the plan
+// payments actually made. A paused plan is not funded.
+const FUNDED_PAYMENT_STATUSES = ["paid_full", "bnpl_active", "bnpl_complete", "plan_active"];
+function athleteClubShareCents(athlete, duesCents, club, figures) {
+  const plan = figures.get(athlete.id);
+  if (athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused") {
+    return plan ? plan.club_share_paid_cents : 0;
+  }
+  if (!FUNDED_PAYMENT_STATUSES.includes(athlete.payment_status)) return 0;
+  if (plan && plan.status === "complete" && athlete.payment_status === "paid_full") return plan.club_share_paid_cents;
+  return clubPayoutCents(duesCents, club);
+}
+__name(athleteClubShareCents, "athleteClubShareCents");
 // Tells staff about something on a plan that a person has to put right.
 // Neither the email nor the log line names anyone: callers pass ids,
 // amounts and counts only.
@@ -4166,7 +4215,11 @@ var index_default = {
       allPayments.forEach((p) => {
         collectedByAthlete.set(p.athlete_id, (collectedByAthlete.get(p.athlete_id) || 0) + (p.amount_cents || 0));
       });
-      const FUNDED_STATUSES = ["paid_full", "bnpl_active", "bnpl_complete"];
+      const FUNDED_STATUSES = FUNDED_PAYMENT_STATUSES;
+      // Plans are read only when some club has the plan on or some athlete
+      // is on one, so nothing more is asked for until the plan is in use.
+      const planInUse = planOn.size > 0 || allAthletes.some((a) => String(a.payment_status || "").startsWith("plan_"));
+      const planFigures = planInUse ? await planRosterFigures(env, clubIds) : new Map();
       const enriched = clubs.map((club) => {
         const teams = teamsByClub.get(club.id) || [];
         const athletes = teams.flatMap((t) => athletesByTeam.get(t.id) || []);
@@ -4174,10 +4227,8 @@ var index_default = {
         let fronted_cents = 0;
         let collected_cents = 0;
         athletes.forEach((a) => {
-          if (FUNDED_STATUSES.includes(a.payment_status)) {
-            const team = teams.find((t) => t.id === a.team_id);
-            if (team) fronted_cents += clubPayoutCents(team.dues_cents, club);
-          }
+          const team = teams.find((t) => t.id === a.team_id);
+          if (team) fronted_cents += athleteClubShareCents(a, team.dues_cents, club, planFigures);
           collected_cents += collectedByAthlete.get(a.id) || 0;
         });
         const teamsWithCounts = teams.map((t) => ({
@@ -4554,6 +4605,12 @@ var index_default = {
         );
         athletes = athletesRes.data || [];
       }
+      // Each athlete with a four-payment plan carries how far along it is,
+      // so a roster can say "2 of 4 paid" and count only what was paid.
+      // Read only when the club has the plan on or an athlete is on one.
+      const planInUse = !!planOffer || athletes.some((a) => String(a.payment_status || "").startsWith("plan_"));
+      const planFigures = planInUse ? await planRosterFigures(env, [club.id]) : new Map();
+      athletes = athletes.map((a) => (planFigures.has(a.id) ? { ...a, plan: planFigures.get(a.id) } : a));
       const teamsWithAthletes = teams.map((team) => ({
         ...team,
         dues: team.dues_cents / 100,
@@ -4561,14 +4618,12 @@ var index_default = {
       }));
       const totalAthletes = athletes.length;
       const fundedAthletes = athletes.filter(
-        (a) => ["paid_full", "bnpl_active", "bnpl_complete"].includes(a.payment_status)
+        (a) => FUNDED_PAYMENT_STATUSES.includes(a.payment_status)
       ).length;
       let fronted_cents = 0;
       athletes.forEach((a) => {
-        if (["paid_full", "bnpl_active", "bnpl_complete"].includes(a.payment_status)) {
-          const team = teams.find((t) => t.id === a.team_id);
-          if (team) fronted_cents += clubPayoutCents(team.dues_cents, club);
-        }
+        const team = teams.find((t) => t.id === a.team_id);
+        if (team) fronted_cents += athleteClubShareCents(a, team.dues_cents, club, planFigures);
       });
       let collected_cents = 0;
       let succeededPayments = [];
@@ -5273,6 +5328,40 @@ var index_default = {
       }
       return json({ success: true });
     }
+    // The signed links for an athlete's plan: pay the next unpaid payment,
+    // or change the card. Only for the parent signed in to the account the
+    // athlete is saved on. Knowing an athlete's id is not enough, because
+    // the card saved through these links is the one later payments charge.
+    if (method === "GET" && path.startsWith("/athlete/") && path.endsWith("/plan-links") && path.split("/").length === 4) {
+      const athleteId = path.split("/")[2];
+      if (!PLAN_ID_RE.test(athleteId || "")) return err("Athlete ID required");
+      const token = (request.headers.get("Authorization") || "").replace("Bearer ", "").trim();
+      if (!token) return err("Authorization required", 401);
+      const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+        headers: { "apikey": env.SUPABASE_ANON_KEY, "Authorization": `Bearer ${token}` }
+      });
+      if (!userRes.ok) return err("Invalid token", 401);
+      const userData = await userRes.json();
+      const ownRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,parent_user_id`);
+      const own = ownRes.data?.[0];
+      if (!own) return err("Athlete not found", 404);
+      if (!userData.id || own.parent_user_id !== userData.id) return err("Forbidden", 403);
+      let loaded = null;
+      try {
+        const planRes = await supabase(env, "GET", `/payment_plans?athlete_id=eq.${athleteId}&status=in.(active,paused)&select=id&order=created_at.desc&limit=1`);
+        const planRow = planRes.ok && Array.isArray(planRes.data) ? planRes.data[0] : null;
+        loaded = planRow ? await loadPlan(env, planRow.id) : null;
+      } catch (e) {
+        loaded = null;
+      }
+      if (!loaded) return err("There is no payment plan open for this athlete.", 404);
+      const next = loaded.installments.slice().sort(byNumber).find((i) => i.status !== "paid");
+      return json({
+        pay_url: next ? await planPayLink(env, loaded.plan, next.number) : null,
+        pay_number: next ? next.number : null,
+        card_url: await planCardLink(env, loaded.plan)
+      });
+    }
     // Start the four-payment plan for an athlete. Off unless staff have
     // switched it on for the club.
     if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/plan") && path.split("/").length === 4) {
@@ -5493,10 +5582,13 @@ var index_default = {
       const athleteRes = await supabase(
         env,
         "GET",
-        `/athletes?id=eq.${athleteId}&select=id,name,payment_status,payment_method,approval_status,enrolled_at,team_id,club_id`
+        `/athletes?id=eq.${athleteId}&select=id,name,payment_status,payment_method,approval_status,enrolled_at,team_id,club_id,parent_email`
       );
       if (!athleteRes.data?.length) return err("Athlete not found", 404);
-      const athlete = athleteRes.data[0];
+      // The parent's address stays here. The page is told only whether
+      // there is one, so it knows whether to ask for it.
+      const { parent_email: parentEmailOnRecord, ...athlete } = athleteRes.data[0];
+      const hasParentEmail = typeof parentEmailOnRecord === "string" && parentEmailOnRecord.trim() !== "";
       const paymentsRes = await supabase(
         env,
         "GET",
@@ -5530,12 +5622,14 @@ var index_default = {
           familyPaidElsewhere = familyPaidElsewhereCents(self, others, othersPaid.data || []);
         }
       }
-      // The athlete's four-payment plan, when one is running: its status
-      // and its payments. Nothing of the processor's leaves here.
+      // The athlete's four-payment plan, when one is running or has just
+      // finished: its status and its payments. Nothing of the processor's
+      // leaves here.
       let planView = null;
-      if (athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused") {
+      const planRunning = athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused";
+      if (planRunning || athlete.payment_status === "paid_full") {
         try {
-          const planRes = await supabase(env, "GET", `/payment_plans?athlete_id=eq.${athleteId}&status=in.(active,paused)&select=id,status,total_cents,terms_version&order=created_at.desc&limit=1`);
+          const planRes = await supabase(env, "GET", `/payment_plans?athlete_id=eq.${athleteId}&status=in.(${planRunning ? "active,paused" : "complete"})&select=id,status,total_cents,terms_version&order=created_at.desc&limit=1`);
           const planRow = planRes.ok && Array.isArray(planRes.data) ? planRes.data[0] : null;
           if (planRow) {
             const instRes = await supabase(env, "GET", `/plan_installments?plan_id=eq.${planRow.id}&select=number,amount_cents,due_date,status&order=number.asc`);
@@ -5550,6 +5644,7 @@ var index_default = {
           ...athlete,
           team_name: team.name,
           dues: (team.dues_cents || 0) / 100,
+          has_parent_email: hasParentEmail,
           family_paid_elsewhere_cents: familyPaidElsewhere
         },
         payments,

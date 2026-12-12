@@ -725,6 +725,11 @@
     if (method === 'GET' && path === '/admin/clubs') {
       return after(400, { clubs: [Object.assign({}, club, { stats: stats(), plan_count: staffPlans().length })] });
     }
+    // The roster asks when the processor expects to pay the club for each
+    // payment. The demo has no processor, so there are no dates to show.
+    if (method === 'GET' && (m = path.match(/^\/admin\/clubs\/([^/]+)\/payments$/))) {
+      return after(200, { payments: [] });
+    }
     // Staff: the 4-payment plan. Nothing in the demo is charged, sent or saved.
     if (method === 'GET' && path === '/admin/plans') {
       return after(300, { plans: staffPlans(), limit: 100, offset: 0, more: false, total_outstanding_cents: plansOutstanding(), ceiling_cents: 500000 });

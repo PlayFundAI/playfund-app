@@ -2291,12 +2291,10 @@
     </div>
 
     <!-- The 4-payment plan across every club. Staff only. -->
-    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
-      <div>
-        <div class="admin-fin-label" style="margin-bottom:4px;">4-payment plans</div>
-        <p id="adminPlanTotalLine" style="font-size:12.5px; color:var(--ink); margin:0; line-height:1.5;"></p>
-      </div>
-      <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px; flex-shrink:0;" onclick="dryRunPlanSweep()">Dry run today's plan run</button>
+    <div class="admin-recovery-bar">
+      <div class="admin-fin-label" style="margin-bottom:4px;">4-payment plans</div>
+      <p id="adminPlanTotalLine" style="font-size:12.5px; color:var(--ink); margin:0 0 10px; line-height:1.5;"></p>
+      <button class="btn btn-secondary" style="padding:8px 12px; font-size:12.5px;" onclick="dryRunPlanSweep()">Dry run today's plan run</button>
     </div>
     <div class="admin-recovery-bar" id="adminPlanDryRun" style="display:none;"></div>
 
@@ -2387,9 +2385,9 @@
         <p style="font-size:11px; color:var(--ink-soft); margin:0 0 2px;">Plans already running continue when it is turned off.</p>
         <p id="adminDetailPlanMsg" style="font-size:11px; min-height:14px; margin:0;"></p>
       </div>
-      <div style="display:flex; align-items:center; gap:8px;">
+      <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
         <span id="adminDetailPlanState" style="font-size:14px; font-weight:700; color:var(--ink);">Off</span>
-        <button class="btn btn-secondary" id="adminDetailPlanBtn" style="padding:6px 12px; font-size:12px;" onclick="saveClubPlanSwitch()">Turn on</button>
+        <button class="btn btn-secondary" id="adminDetailPlanBtn" style="padding:6px 12px; font-size:12px; white-space:nowrap;" onclick="saveClubPlanSwitch()">Turn on</button>
       </div>
     </div>
 
@@ -7513,9 +7511,9 @@ var usStates = ["Virginia"];
   // is left under the club's limit.
   function shortfallMarkControl(installmentId, owedCents, label){
     var dollars = typeof owedCents === 'number' ? (owedCents / 100).toFixed(2) : String(owedCents == null ? '' : owedCents);
-    return '<div style="display:flex; gap:6px; margin-top:6px;">' +
+    return '<div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:6px;">' +
       '<input type="text" inputmode="decimal" class="shortfall-amount" aria-label="Amount sent, in dollars" value="' + escapeHtml(dollars) + '" style="width:78px; ' + STAFF_SMALL_INPUT + '">' +
-      '<input type="text" class="shortfall-ref" placeholder="tr_…" style="flex:1; ' + STAFF_SMALL_INPUT + '">' +
+      '<input type="text" class="shortfall-ref" placeholder="tr_…" style="flex:1 1 90px; ' + STAFF_SMALL_INPUT + '">' +
       '<button type="button" data-installment="' + escapeHtml(installmentId || '') + '" onclick="markShortfallSent(this)" style="' + STAFF_SMALL_BTN + '">' + label + '</button>' +
     '</div>' +
     '<div class="shortfall-msg roster-age" style="display:none;"></div>';

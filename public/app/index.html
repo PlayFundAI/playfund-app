@@ -1676,6 +1676,10 @@
       This athlete was added directly by a parent rather than through a club-issued link, so the club needs to confirm they're actually on the roster before any payment can be collected. You'll be able to pay once that's done, no action needed from you right now.
     </div>
 
+    <!-- Shown when this athlete had a 4-payment plan that was cancelled
+         with payments already made on it. -->
+    <div id="planCancelledNote" style="display:none; background:var(--paper-dim); border-radius:10px; padding:12px 14px; margin-bottom:16px; font-size:13px; color:var(--ink-soft); line-height:1.5;"></div>
+
     <div id="paymentOptionsWrap">
     <!-- Choices 1 and 2: pay in full, by bank or by card -->
     <div class="payment-section">
@@ -1813,12 +1817,77 @@
       <div class="payment-schedule" id="confirmTermsSchedule"></div>
 
       <div class="confirm-reassurance">
-        <b>We'll remind you 2 days before each payment.</b> You can update your card or move a date from that message.
+        <b>We'll remind you 2 days before each payment.</b><span id="confirmTermsRemindMore"> You can update your card or move a date from that message.</span>
       </div>
       <div class="confirm-reassurance" id="confirmTermsCashback" style="display:none;"></div>
     </div>
     <div class="footer-spacer"></div>
     <button class="btn btn-primary" onclick="offerParentAccount()">Done</button>
+  </div>
+
+  <!-- SCREEN: the 4-payment plan's terms, between the decline screen and
+       checkout. The schedule is filled in by openPlanTerms. -->
+  <div class="screen" id="screen-plan-terms">
+    <div class="eyebrow">Parent</div>
+    <h1 class="title" style="margin-bottom:6px;">Pay in 4 payments</h1>
+    <p class="subtitle" id="planTermsSub" style="margin-bottom:0;"></p>
+
+    <div class="payment-schedule" id="planTermsSchedule"></div>
+
+    <div class="confirm-reassurance" id="planTermsOwed" style="font-size:13px; color:var(--ink-soft); line-height:1.6;"></div>
+    <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
+      <b style="color:var(--ink);">Automatic payments.</b> The first payment is made today. The other three are charged automatically to the card you use today, on the dates above. We'll email you a reminder two days before each one.
+    </div>
+    <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
+      <b style="color:var(--ink);">If a payment does not go through.</b> We email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until it is paid, and your club can see that.
+    </div>
+    <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
+      <b style="color:var(--ink);">No fees or interest.</b> The four payments add up to your season dues and nothing more.
+    </div>
+
+    <div class="field" id="planEmailWrap" style="display:none; margin:16px 0 0;">
+      <label>Your email</label>
+      <input type="email" id="planEmailInput" placeholder="you@email.com" autocomplete="email" oninput="updatePlanAgree()">
+      <p style="font-size:12px; color:var(--ink-soft); margin:6px 0 0;">We send your reminders and receipts here.</p>
+    </div>
+
+    <label style="display:flex; align-items:flex-start; gap:10px; margin:18px 0 0; font-size:13.5px; color:var(--ink); line-height:1.5; cursor:pointer;">
+      <input type="checkbox" id="planAgreeBox" onchange="updatePlanAgree()" style="width:18px; height:18px; margin-top:2px; flex-shrink:0;">
+      <span>I agree to this payment plan and to automatic charges on these dates</span>
+    </label>
+
+    <p id="planTermsError" style="font-size:13px; color:var(--unpaid); min-height:16px; margin:12px 0 0; line-height:1.5;"></p>
+    <div class="btn-quiet-row" id="planTermsWays" style="display:none;">
+      <button type="button" class="btn-quiet" onclick="backToPaymentChoices()">Pay in full instead</button>
+      <button type="button" class="btn-quiet" onclick="showDeclineClubContact()">Ask the club</button>
+    </div>
+
+    <div class="footer-spacer"></div>
+    <button class="btn btn-primary" id="planStartBtn" onclick="submitPlanTerms()" disabled>Pay first payment</button>
+    <button class="btn btn-secondary" onclick="goBack()">Go back</button>
+  </div>
+
+  <!-- SCREEN: a family's 4-payment plan, for a parent who comes back. Filled
+       in by openPlanView from what the Worker says about the plan. -->
+  <div class="screen" id="screen-plan-view">
+    <div class="eyebrow">Parent</div>
+    <h1 class="title" id="planViewTitle" style="font-size:24px; margin-bottom:4px;">Payment plan</h1>
+    <p class="subtitle" id="planViewSub" style="margin-bottom:0;"></p>
+
+    <div id="planViewNotice" style="display:none; background:var(--flag-bg,#FFF7E6); border:1.5px solid var(--flag-border,#E8B800); border-radius:10px; padding:14px 16px; margin-top:16px; font-size:13.5px; color:var(--flag-text,#7A5C00); line-height:1.6;"></div>
+
+    <div class="payment-schedule" id="planViewSchedule"></div>
+
+    <div class="confirm-reassurance" id="planViewNote" style="font-size:13px; color:var(--ink-soft); line-height:1.6;"></div>
+
+    <div id="planViewActions" style="display:none; margin-top:16px;">
+      <button class="btn btn-primary" id="planPayNowBtn" onclick="openPlanLink('pay')">Pay now</button>
+      <button class="btn btn-secondary" id="planChangeCardBtn" onclick="openPlanLink('card')">Change card</button>
+    </div>
+    <p id="planViewLinkNote" style="display:none; font-size:13px; color:var(--ink-soft); line-height:1.5; margin:16px 0 0;">To pay or change your card, use the link in your reminder email.</p>
+
+    <button class="btn btn-secondary" onclick="openPaymentHistory()" style="margin-top:16px;">View payment history</button>
+    <button onclick="showScreen('faq')" style="background:none; border:none; margin-top:14px; font-size:12.5px; color:var(--ink-soft); cursor:pointer; font-family:'Inter',sans-serif; text-decoration:underline;">How does PlayFund work?</button>
   </div>
 
   <!-- SCREEN: embedded Stripe checkout -->
@@ -1855,6 +1924,17 @@
     <div class="eyebrow">Parent</div>
     <h1 class="title" style="margin-bottom:6px;">Another way forward</h1>
     <p class="subtitle" id="declineSub" style="margin-bottom:20px;">The installment plan couldn't be approved, but there are still a few ways to get on the roster.</p>
+
+    <!-- The club's 4-payment plan. Shown first, and only when the club has
+         the plan on and the dues are within its limit. Filled in by
+         showDeclineScreen. -->
+    <div id="declinePlanOption" onclick="openPlanTerms()" style="display:none; background:var(--white); border-radius:var(--r-lg); padding:18px; margin-bottom:8px; cursor:pointer; border:1px solid var(--line);">
+      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
+        <div style="font-size:13px; font-weight:700; color:var(--ink);">Pay in 4 payments</div>
+        <div style="font-family:'Anton',sans-serif; font-size:18px; color:var(--ink);" id="declinePlanToday"></div>
+      </div>
+      <div style="font-size:12.5px; color:var(--ink-soft); line-height:1.5;" id="declinePlanLater"></div>
+    </div>
 
     <!-- Option 1: Pay in full -->
     <div onclick="backToPaymentChoices()" style="background:var(--white); border-radius:var(--r-lg); padding:18px; margin-bottom:8px; cursor:pointer; border:1px solid var(--line);">
@@ -2210,6 +2290,16 @@
       <div class="admin-recovery-label" id="adminTotalRecoveryLabel"><b>0%</b> of advances recovered</div>
     </div>
 
+    <!-- The 4-payment plan across every club. Staff only. -->
+    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+      <div>
+        <div class="admin-fin-label" style="margin-bottom:4px;">4-payment plans</div>
+        <p id="adminPlanTotalLine" style="font-size:12.5px; color:var(--ink); margin:0; line-height:1.5;"></p>
+      </div>
+      <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px; flex-shrink:0;" onclick="dryRunPlanSweep()">Dry run today's plan run</button>
+    </div>
+    <div class="admin-recovery-bar" id="adminPlanDryRun" style="display:none;"></div>
+
     <div class="roster-section-label" id="adminActionLabel" style="display:none;">Needs action</div>
     <div id="adminActionList"></div>
 
@@ -2290,6 +2380,19 @@
       </div>
     </div>
 
+    <!-- The 4-payment plan, on or off for this club. Staff only. -->
+    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+      <div>
+        <div class="admin-fin-label" style="margin-bottom:4px;">4-payment plan</div>
+        <p style="font-size:11px; color:var(--ink-soft); margin:0 0 2px;">Plans already running continue when it is turned off.</p>
+        <p id="adminDetailPlanMsg" style="font-size:11px; min-height:14px; margin:0;"></p>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span id="adminDetailPlanState" style="font-size:14px; font-weight:700; color:var(--ink);">Off</span>
+        <button class="btn btn-secondary" id="adminDetailPlanBtn" style="padding:6px 12px; font-size:12px;" onclick="saveClubPlanSwitch()">Turn on</button>
+      </div>
+    </div>
+
     <div class="roster-section-label">Teams</div>
     <div id="adminTeamList"></div>
 
@@ -2304,6 +2407,15 @@
          screen moves money. -->
     <div class="roster-section-label">Bonus and cash back to send</div>
     <div id="adminClubCashbackList"></div>
+
+    <!-- This club's 4-payment plans, and what the club is owed for missed
+         payments, for the person who sends it. Staff only. Nothing on this
+         screen moves money. -->
+    <div class="roster-section-label">Payment plans</div>
+    <div id="adminClubPlansList"></div>
+
+    <div class="roster-section-label">Shortfall</div>
+    <div id="adminClubShortfallList"></div>
   </div>
 
   <!-- SCREEN: admin team roster (read-only) -->
@@ -2700,6 +2812,22 @@
       <div class="faq-answer">No. You don't need to download an app or create a PlayFund account. Your registration link is unique to your athlete. A receipt and payment schedule are emailed to you automatically after you register.</div>
     </div>
 
+    <div class="faq-item" onclick="toggleFaq(this)">
+      <div class="faq-question">
+        <div class="faq-question-text">What is the 4-payment plan?</div>
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="faq-answer">Some clubs offer a 4-payment plan as another way to spread season dues when the installment option isn't available to you. Your dues are split into four payments. You make the first when you register, and the other three are charged automatically to the same card, two weeks apart. The payments are owed to your club, and PlayFund collects them for the club. The four payments add up to your season dues and nothing more.</div>
+    </div>
+
+    <div class="faq-item" onclick="toggleFaq(this)">
+      <div class="faq-question">
+        <div class="faq-question-text">What if I miss a payment on the 4-payment plan?</div>
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="faq-answer">We email you a reminder two days before each payment. If a payment does not go through, we email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until that payment is made, and your club can see that it is paused. Once you pay it, the plan picks up again. If you know a date will be hard, email admin@playfundai.com before it comes.</div>
+    </div>
+
     <!-- For clubs -->
     <div class="faq-item" onclick="toggleFaq(this)">
       <div class="faq-question">
@@ -2741,6 +2869,22 @@
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
       <div class="faq-answer">Your club's EIN, a bank account to receive your payouts, and your athlete roster with parent emails. The bank connection is handled through Stripe, it takes about 5 minutes and PlayFund never sees your account credentials.</div>
+    </div>
+
+    <div class="faq-item" onclick="toggleFaq(this)">
+      <div class="faq-question">
+        <div class="faq-question-text">What is the 4-payment plan?</div>
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="faq-answer">It is a payment plan for families the installment provider does not approve. The family pays your season dues in four payments: the first at registration, and the other three charged automatically to their card. Your club is paid as each payment is made, at the same rate as installments. PlayFund turns it on for a club once the club has agreed to the plan terms, so ask us if you would like it.</div>
+    </div>
+
+    <div class="faq-item" onclick="toggleFaq(this)">
+      <div class="faq-question">
+        <div class="faq-question-text">What if a family misses a plan payment?</div>
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="faq-answer">We remind the family before each payment. If a payment does not go through, we try the card again and email the family a way to pay. If it is still unpaid after that, the plan is paused and shows on your dashboard under Needs another option. PlayFund then pays your club its share of that payment, up to the limit in your club's agreement. Your club decides whether the athlete keeps playing.</div>
     </div>
 
     <!-- About -->
@@ -3390,7 +3534,14 @@ var usStates = ["Virginia"];
             var team = club.teams && club.teams.find(function(t){ return t.id === existing.teamId; });
             if(team){
               state.parentTeam = team;
+              // Back from a link in a plan email: read the plan's state
+              // first, so the plan is what opens.
+              var planOutcome = params.get('plan');
+              if(planOutcome) await syncPaymentStatuses(state.athletes);
               openAthleteDetail(existing.id);
+              if(planOutcome === 'paid') toast('Thank you. Your payment is being confirmed and will show here shortly.');
+              else if(planOutcome === 'card_saved') toast('Your new card is saved. It will be used for the remaining payments.');
+              else if(planOutcome === 'cancelled') toast('Nothing was changed, and nothing was charged.');
               // If method specified, go straight into real Stripe checkout —
               // same flow as the in-app payment buttons.
               if(method === 'full' || method === 'bnpl'){
@@ -3569,6 +3720,469 @@ var usStates = ["Virginia"];
     document.getElementById('backBtn').style.display = 'flex';
   }
 
+  // ---------- the 4-payment plan ----------
+  // A club's own payment plan, run by PlayFund, offered on the decline screen
+  // when the club has it on. The Worker says whether it is on, the largest
+  // dues it covers, how many payments and how far apart (club.playfund_plan),
+  // and it makes the real schedule when the parent agrees. What is shown
+  // before that is worked out here the same way as worker/plan.js: dues split
+  // into whole cents with any remainder on the first payment, dated from
+  // today in US Eastern time. A test in worker/app-text.test.mjs fails if
+  // the two drift apart.
+  var PLAN_PAYMENTS = 4;            // the copy says "4 payments" throughout
+  var PLAN_MIN_PAYMENT_CENTS = 50;  // mirrors worker/plan-config.js
+  var planNow = function(){ return new Date(); };
+  function planTodayInUS(now){
+    var parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit'
+    }).formatToParts(now || planNow());
+    var get = function(type){ return parts.filter(function(part){ return part.type === type; })[0].value; };
+    return get('year') + '-' + get('month') + '-' + get('day');
+  }
+  function planAddDays(iso, days){
+    return new Date(Date.parse(iso + 'T00:00:00Z') + days * 86400000).toISOString().slice(0, 10);
+  }
+  function planScheduleFor(totalCents, startDate, payments, spacingDays){
+    var each = Math.floor(totalCents / payments);
+    var list = [];
+    for(var i = 0; i < payments; i++){
+      list.push({
+        number: i + 1,
+        amount_cents: each + (i === 0 ? totalCents - each * payments : 0),
+        due_date: planAddDays(startDate, i * spacingDays),
+        status: 'due'
+      });
+    }
+    return list;
+  }
+  // The plan as it would be made today for these dues, or null when the club
+  // does not have it on or the dues are outside what it covers.
+  function planOfferFor(club, duesDollars){
+    var offer = club && club.playfund_plan;
+    if(!offer || offer.enabled !== true) return null;
+    var cents = Math.round(duesDollars * 100);
+    if(!Number.isInteger(cents) || !(cents > 0) || !(cents <= offer.max_amount_cents)) return null;
+    if(offer.payments !== PLAN_PAYMENTS || !(offer.spacing_days > 0)) return null;
+    if(Math.floor(cents / PLAN_PAYMENTS) < PLAN_MIN_PAYMENT_CENTS) return null;
+    return {
+      termsVersion: offer.terms_version,
+      installments: planScheduleFor(cents, planTodayInUS(), PLAN_PAYMENTS, offer.spacing_days)
+    };
+  }
+
+  function planMoneyText(cents){
+    return typeof cents === 'number' ? fmtUSD(cents / 100) : String(cents == null ? '' : cents);
+  }
+  // "2026-03-15" as "Mar 15", or with the year. Anything that is not a date
+  // comes back as it was given.
+  function planDateText(iso, withYear){
+    var d = new Date(String(iso) + 'T12:00:00');
+    if(isNaN(d.getTime())) return String(iso == null ? '' : iso);
+    return d.toLocaleDateString('en-US', withYear ? { month: 'short', day: 'numeric', year: 'numeric' } : { month: 'short', day: 'numeric' });
+  }
+  function planDateValue(iso){
+    var d = new Date(String(iso) + 'T12:00:00');
+    return isNaN(d.getTime()) ? iso : d;
+  }
+  function planListText(items){
+    return items.length > 1 ? items.slice(0, -1).join(', ') + ' and ' + items[items.length - 1] : items.join('');
+  }
+  var PLAN_STATUS_TEXT = { paid: 'Paid', due: 'Upcoming', failed_retrying: "Didn't go through", missed: 'Missed' };
+  function planStatusText(status){
+    return Object.prototype.hasOwnProperty.call(PLAN_STATUS_TEXT, status) ? PLAN_STATUS_TEXT[status] : String(status == null ? '' : status);
+  }
+  // "Then $162.50 on Mar 15, Mar 29 and Apr 12."
+  function planLaterText(later){
+    var same = later.every(function(i){ return i.amount_cents === later[0].amount_cents; });
+    var list = same
+      ? planMoneyText(later[0].amount_cents) + ' on ' + planListText(later.map(function(i){ return planDateText(i.due_date); }))
+      : planListText(later.map(function(i){ return planMoneyText(i.amount_cents) + ' on ' + planDateText(i.due_date); }));
+    return 'Then ' + list + ', charged automatically to your card.';
+  }
+  // A plan's payments as rows for renderScheduleRow.
+  function planScheduleItems(installments){
+    var list = installments || [];
+    return list.map(function(i){
+      return {
+        label: 'Payment ' + i.number + ' of ' + list.length,
+        date: planDateValue(i.due_date),
+        amount: typeof i.amount_cents === 'number' ? i.amount_cents / 100 : i.amount_cents,
+        status: i.status === 'paid' ? 'paid' : 'upcoming',
+        note: planStatusText(i.status),
+        noteBad: i.status === 'failed_retrying' || i.status === 'missed'
+      };
+    });
+  }
+  // The same rows for the payment history screen, which shows a label and
+  // no state, so a payment in trouble says so in its label.
+  function buildPlanHistory(athlete){
+    var plan = athlete && athlete.plan;
+    var list = (plan && plan.installments) || [];
+    return planScheduleItems(list).map(function(item, k){
+      if(item.noteBad) item.label += ' · ' + planStatusText(list[k].status);
+      return item;
+    });
+  }
+  // Which state an athlete's plan is in on this device: 'active', 'paused',
+  // 'cancelled', or null when there is no plan. Athletes loaded from a
+  // parent's account carry the Worker's own status names.
+  function athletePlanState(athlete){
+    if(!athlete) return null;
+    var s = athlete.paymentStatus;
+    if(s === 'plan_active') return 'active';
+    if(s === 'plan_paused') return 'paused';
+    if(s === 'plan_cancelled') return 'cancelled';
+    if(s === 'plan') return athlete.planState === 'paused' ? 'paused' : 'active';
+    if(!s || s === 'unpaid') return athlete.planState === 'cancelled' ? 'cancelled' : null;
+    return null;
+  }
+  // Keeps the Worker's view of a plan on the athlete: its status and its
+  // four payments, and nothing else.
+  function keepPlan(athlete, plan){
+    athlete.plan = {
+      status: plan.status,
+      installments: (plan.installments || []).map(function(i){
+        return { number: i.number, amount_cents: i.amount_cents, due_date: i.due_date, status: i.status };
+      })
+    };
+    athlete.planState = plan.status === 'paused' ? 'paused' : plan.status === 'complete' ? null : 'active';
+    athlete.history = buildPlanHistory(athlete);
+  }
+  function activePlanAthlete(){
+    return state.athletes.find(function(a){ return a.id === state.activeAthleteId; }) || null;
+  }
+
+  // ----- plan terms, between the decline screen and checkout -----
+  // Every reason the Worker gives for not starting a plan, as a kind
+  // sentence. Two of them say only that the plan is not available right now.
+  var PLAN_NOT_NOW = "The 4-payment plan isn't available right now. You can still pay in full, or ask your club about other options.";
+  var PLAN_REFUSALS = {
+    consent_required: 'Please tick the box to agree to the plan before you pay.',
+    terms_changed: 'The plan terms have changed since this page was opened. Please reload the page and read them again.',
+    athlete_pending: 'Your club still needs to confirm this athlete is on the roster. You can pay once that is done.',
+    plan_unavailable: PLAN_NOT_NOW,
+    plan_capacity: PLAN_NOT_NOW,
+    club_not_ready: "This club isn't ready to take payments yet. Nothing has been charged. Please check back shortly, or ask your club.",
+    plan_amount: "The 4-payment plan isn't available for this amount. You can still pay in full, or ask your club about other options.",
+    already_paid: 'This registration is already paid, or is being paid in installments. There is nothing more to pay here.',
+    email_required: 'Please enter your email address so we can send your reminders and receipts.',
+    plan_exists: 'This athlete already has a 4-payment plan. Go back to your athletes to see it.',
+    family_plan_paused: 'Your family has a 4-payment plan that is paused. Once its missed payment is made, you can start a new one. You can still pay in full, or ask your club about other options.'
+  };
+  var PLAN_REFUSAL_OTHER = "We couldn't set up the plan just now. Nothing has been charged. Please try again in a moment. You can also pay in full, or ask your club about other options.";
+  // The refusals where the way forward is another way to pay.
+  var PLAN_REFUSAL_WAYS = { plan_unavailable: true, plan_capacity: true, club_not_ready: true, plan_amount: true, family_plan_paused: true };
+
+  function planEmailTyped(){
+    var el = document.getElementById('planEmailInput');
+    var v = el ? String(el.value || '').trim() : '';
+    return v.length <= 254 && /^[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+$/.test(v) ? v : '';
+  }
+  // The button is live only once the box is ticked and, when we have no
+  // address for this parent, a valid one is typed.
+  function updatePlanAgree(){
+    var box = document.getElementById('planAgreeBox');
+    var btn = document.getElementById('planStartBtn');
+    var ready = !!(box && box.checked) && (!state.planNeedsEmail || !!planEmailTyped()) && !state.planStarting;
+    if(btn) btn.disabled = !ready;
+    return ready;
+  }
+  function planTermsSay(text, ways){
+    var errEl = document.getElementById('planTermsError');
+    var waysEl = document.getElementById('planTermsWays');
+    if(errEl) errEl.textContent = text || '';
+    if(waysEl) waysEl.style.display = ways ? '' : 'none';
+  }
+  function setPlanNeedsEmail(needs){
+    state.planNeedsEmail = !!needs;
+    var wrap = document.getElementById('planEmailWrap');
+    if(wrap) wrap.style.display = needs ? '' : 'none';
+    updatePlanAgree();
+  }
+  function planTermsRefused(reason){
+    var known = Object.prototype.hasOwnProperty.call(PLAN_REFUSALS, reason);
+    planTermsSay(known ? PLAN_REFUSALS[reason] : PLAN_REFUSAL_OTHER, !known || PLAN_REFUSAL_WAYS[reason] === true);
+    if(reason === 'email_required') setPlanNeedsEmail(true);
+    if(reason === 'plan_exists'){
+      var athlete = activePlanAthlete();
+      if(athlete){ athlete.paymentStatus = 'plan'; athlete.planState = 'active'; saveAthletes(state.athletes); }
+    }
+  }
+
+  function openPlanTerms(){
+    var athlete = activePlanAthlete();
+    var ct = athlete ? getAthleteClubTeam(athlete) : null;
+    var offer = ct && ct.club && ct.team ? planOfferFor(ct.club, ct.team.dues) : null;
+    if(!athlete || !offer){ backToPaymentChoices(); return; }
+    state.planOffer = offer;
+    state.planStarting = false;
+    document.getElementById('planTermsSub').textContent = athlete.name + "'s season dues at " + ct.club.name + ', in four payments.';
+    var rows = planScheduleItems(offer.installments);
+    rows[0].note = 'Today';
+    document.getElementById('planTermsSchedule').innerHTML =
+      '<div class="payment-schedule-title">Your four payments</div>' + rows.map(renderScheduleRow).join('');
+    document.getElementById('planTermsOwed').textContent =
+      'These payments are owed to ' + ct.club.name + '. PlayFund collects them for the club.';
+    var box = document.getElementById('planAgreeBox');
+    if(box) box.checked = false;
+    var emailEl = document.getElementById('planEmailInput');
+    if(emailEl) emailEl.value = '';
+    var btn = document.getElementById('planStartBtn');
+    if(btn) btn.textContent = 'Pay first payment';
+    planTermsSay('', false);
+    // Whether to ask for an email is the Worker's to say: it knows whether
+    // one is on record. Until it answers, the field stays out of the way.
+    setPlanNeedsEmail(false);
+    showScreen('plan-terms');
+    refreshPlanNeedsEmail(athlete);
+  }
+  async function refreshPlanNeedsEmail(athlete){
+    if(!athlete || !athlete.supabaseId) return;
+    try {
+      var res = await fetch(WORKER_URL + '/athlete/' + encodeURIComponent(athlete.supabaseId));
+      if(!res.ok) return;
+      var data = await res.json();
+      if(state.activeAthleteId !== athlete.id) return;
+      if(data.athlete && data.athlete.has_parent_email === false) setPlanNeedsEmail(true);
+    } catch(e){}
+  }
+
+  // Starts the plan and opens checkout for the first payment, mounted the
+  // same way as openStripeCheckout.
+  async function submitPlanTerms(){
+    var athlete = activePlanAthlete();
+    var offer = state.planOffer;
+    if(!athlete || !athlete.supabaseId){
+      toast('This athlete isn\'t fully registered yet. Please try re-adding them.', 'bad');
+      return;
+    }
+    if(!offer){ backToPaymentChoices(); return; }
+    var box = document.getElementById('planAgreeBox');
+    if(!box || !box.checked){ planTermsRefused('consent_required'); return; }
+    if(state.planNeedsEmail && !planEmailTyped()){ planTermsRefused('email_required'); return; }
+    if(state.planStarting) return;
+    var btn = document.getElementById('planStartBtn');
+    state.planStarting = true;
+    if(btn){ btn.disabled = true; btn.textContent = 'Setting up…'; }
+    planTermsSay('', false);
+    trackEvent('payment_method_selected', { payment_type: 'plan', payment_choice: 'plan' });
+    var errEl = document.getElementById('embeddedCheckoutError');
+    var containerEl = document.getElementById('embeddedCheckoutContainer');
+    var onCheckout = false;
+    try {
+      var sent = { agree: true, terms_version: offer.termsVersion };
+      if(state.planNeedsEmail) sent.parent_email = planEmailTyped();
+      var res = await fetch(WORKER_URL + '/athlete/' + athlete.supabaseId + '/plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sent)
+      });
+      var data = await res.json();
+      if(!res.ok || !data.client_secret){
+        trackEvent('checkout_error', { payment_type: 'plan', stage: 'create_session', reason: data.reason || null });
+        planTermsRefused(data.reason);
+        return;
+      }
+      if(errEl){ errEl.style.display = 'none'; errEl.textContent = ''; }
+      if(containerEl) containerEl.innerHTML = '';
+      var titleEl = document.getElementById('embeddedCheckoutTitle');
+      if(titleEl) titleEl.textContent = 'Pay first payment';
+      showScreen('embedded-checkout');
+      onCheckout = true;
+      var stripe = await getStripeClient();
+      if(activeEmbeddedCheckout){ try { activeEmbeddedCheckout.destroy(); } catch(e){} activeEmbeddedCheckout = null; }
+      var athleteSupabaseId = athlete.supabaseId;
+      activeEmbeddedCheckout = await stripe.initEmbeddedCheckout({
+        clientSecret: data.client_secret,
+        onComplete: function(){
+          trackEvent('checkout_completed', { payment_type: 'plan', payment_choice: 'plan' });
+          setTimeout(function(){ resolveAthleteAfterCheckout(athleteSupabaseId, { plan: true }); }, 500);
+        }
+      });
+      activeEmbeddedCheckout.mount('#embeddedCheckoutContainer');
+      trackEvent('checkout_mounted', { payment_type: 'plan' });
+    } catch(e){
+      trackEvent('checkout_error', { payment_type: 'plan', stage: onCheckout ? 'mount' : 'create_session' });
+      if(onCheckout){
+        if(errEl){ errEl.textContent = 'Network error. Please try again.'; errEl.style.display = 'block'; }
+      } else {
+        planTermsSay('Network error. Nothing has been charged. Please try again.', false);
+      }
+    } finally {
+      state.planStarting = false;
+      if(btn) btn.textContent = 'Pay first payment';
+      updatePlanAgree();
+    }
+  }
+
+  // The confirmation after the first payment: the plan's own schedule on the
+  // confirm-terms screen.
+  function renderPlanConfirm(athlete, clubName){
+    document.getElementById('confirmTermsTitle').textContent = athlete.name + ' is registered';
+    document.getElementById('confirmTermsSub').textContent =
+      clubName + ' is paid as each payment is made. Here are your four payments.';
+    document.getElementById('confirmTermsSchedule').innerHTML =
+      '<div class="payment-schedule-title">Your payment schedule</div>' +
+      planScheduleItems(athlete.plan && athlete.plan.installments).map(renderScheduleRow).join('');
+    var more = document.getElementById('confirmTermsRemindMore');
+    if(more) more.textContent = ' You can pay early or change your card from that message.';
+  }
+
+  // ----- the plan view, for a parent who comes back -----
+  function openPlanView(athlete){
+    var ct = getAthleteClubTeam(athlete);
+    state.activeAthleteId = athlete.id;
+    state.planViewFor = athlete.id;
+    state.planLinks = null;
+    document.getElementById('planViewTitle').textContent = athlete.name + "'s payment plan";
+    document.getElementById('planViewSub').textContent =
+      ct && ct.club ? ct.club.name + (ct.team ? ' · ' + ct.team.name : '') : '';
+    renderPlanView(athlete);
+    showScreen('plan-view', true);
+    refreshPlanView(athlete);
+  }
+  function renderPlanView(athlete){
+    var plan = athlete.plan;
+    var schedEl  = document.getElementById('planViewSchedule');
+    var noticeEl = document.getElementById('planViewNotice');
+    var noteEl   = document.getElementById('planViewNote');
+    var list = (plan && plan.installments) || [];
+    if(!list.length){
+      schedEl.innerHTML = '<div class="payment-schedule-title">Loading your payments…</div>';
+      noticeEl.style.display = 'none';
+      noteEl.style.display = 'none';
+      renderPlanLinks(null);
+      return;
+    }
+    schedEl.innerHTML = '<div class="payment-schedule-title">Your four payments</div>' +
+      planScheduleItems(list).map(renderScheduleRow).join('');
+    var missed = list.filter(function(i){ return i.status === 'missed'; })[0];
+    var failed = list.filter(function(i){ return i.status === 'failed_retrying'; })[0];
+    var notice = '';
+    if(plan.status === 'paused'){
+      notice = missed
+        ? 'This plan is paused. The payment of ' + planMoneyText(missed.amount_cents) + ' that was due ' + planDateText(missed.due_date) + ' has not been made. Once it is paid, the plan picks up again.'
+        : 'This plan is paused until its missed payment is made.';
+    } else if(failed){
+      notice = 'The payment of ' + planMoneyText(failed.amount_cents) + ' due ' + planDateText(failed.due_date) + " didn't go through. We will try the card again, and you can also pay it yourself.";
+    }
+    noticeEl.textContent = notice;
+    noticeEl.style.display = notice ? '' : 'none';
+    noteEl.textContent = plan.status === 'complete' ? 'All four payments are made. Nothing else is due.'
+      : plan.status === 'paused' ? 'Automatic charges have stopped while the plan is paused. Your club can see that it is paused.'
+      : "We'll remind you 2 days before each payment. Each one is charged automatically to your card.";
+    noteEl.style.display = '';
+    renderPlanLinks(plan);
+  }
+  // Pay now and Change card are shown only to the parent signed in to the
+  // account this athlete is saved on, because that is who the Worker gives
+  // the links to. Everyone else is pointed to the reminder email.
+  function renderPlanLinks(plan){
+    var actions = document.getElementById('planViewActions');
+    var noteEl  = document.getElementById('planViewLinkNote');
+    var payBtn  = document.getElementById('planPayNowBtn');
+    var cardBtn = document.getElementById('planChangeCardBtn');
+    var open = !!plan && plan.status !== 'complete';
+    var links = open ? state.planLinks : null;
+    var canPay = !!links && planLinkOk(links.pay_url);
+    var canCard = !!links && planLinkOk(links.card_url);
+    if(actions) actions.style.display = (canPay || canCard) ? '' : 'none';
+    if(payBtn) payBtn.style.display = canPay ? '' : 'none';
+    if(cardBtn) cardBtn.style.display = canCard ? '' : 'none';
+    if(noteEl) noteEl.style.display = open && !canPay && !canCard ? '' : 'none';
+  }
+  // A plan link is one of the Worker's own plan pages and nothing else.
+  function planLinkOk(url){
+    return typeof url === 'string' && url.indexOf(WORKER_URL + '/plan/') === 0;
+  }
+  function openPlanLink(kind){
+    var links = state.planLinks || {};
+    var url = kind === 'pay' ? links.pay_url : links.card_url;
+    if(planLinkOk(url)) window.location.href = url;
+  }
+  function parentAccessToken(){
+    try {
+      var saved = JSON.parse(sessionStorage.getItem(PARENT_SESSION_KEY) || 'null');
+      return saved && saved.access_token ? saved.access_token : null;
+    } catch(e){ return null; }
+  }
+  async function loadPlanLinks(athlete){
+    var token = parentAccessToken();
+    if(!token || !athlete.supabaseId) return;
+    try {
+      var res = await fetch(WORKER_URL + '/athlete/' + encodeURIComponent(athlete.supabaseId) + '/plan-links', {
+        headers: { 'Authorization': 'Bearer ' + token }
+      });
+      if(!res.ok) return;
+      var data = await res.json();
+      if(state.planViewFor !== athlete.id) return;
+      state.planLinks = { pay_url: data.pay_url || null, card_url: data.card_url || null };
+      renderPlanLinks(athlete.plan);
+    } catch(e){}
+  }
+  // Asks the Worker how the plan stands now. A plan that is over (paid
+  // another way, or cancelled) sends the parent on to the screen for that.
+  async function refreshPlanView(athlete){
+    if(!athlete.supabaseId) return;
+    try {
+      var res = await fetch(WORKER_URL + '/athlete/' + encodeURIComponent(athlete.supabaseId));
+      if(!res.ok) return;
+      var data = await res.json();
+      var status = data.athlete && data.athlete.payment_status;
+      if(data.plan){
+        keepPlan(athlete, data.plan);
+        athlete.paymentStatus = data.plan.status === 'complete' ? 'full' : 'plan';
+        saveAthletes(state.athletes);
+      } else if(status && status !== 'plan_active' && status !== 'plan_paused'){
+        athlete.plan = null;
+        athlete.planState = status === 'plan_cancelled' ? 'cancelled' : null;
+        athlete.paymentStatus = (status === 'bnpl_active' || status === 'bnpl_complete') ? 'bnpl'
+          : (status === 'unpaid' || status === 'plan_cancelled') ? null : 'full';
+        athlete.history = athlete.paymentStatus ? buildAthleteHistory(athlete) : null;
+        saveAthletes(state.athletes);
+        if(state.planViewFor === athlete.id && state.activeAthleteId === athlete.id){
+          state.planViewFor = null;
+          openAthleteDetail(athlete.id);
+        }
+        return;
+      }
+      if(state.planViewFor !== athlete.id) return;
+      renderPlanView(athlete);
+      loadPlanLinks(athlete);
+    } catch(e){}
+  }
+
+  // A plan that was cancelled after payments were made on it. The normal
+  // payment choices stay, with one note above them saying what was paid.
+  // What happens to that money is not decided here.
+  var PLAN_CANCELLED_LEAD = 'The 4-payment plan for this registration has ended.';
+  var PLAN_CANCELLED_TAIL = ' The choices below are for the full season dues. To ask about what was already paid, contact your club or admin@playfundai.com.';
+  function renderPlanCancelledNote(athlete, show){
+    var el = document.getElementById('planCancelledNote');
+    if(!el) return;
+    if(!show){ el.style.display = 'none'; el.textContent = ''; return; }
+    el.textContent = PLAN_CANCELLED_LEAD +
+      (athlete.planPaidCents > 0 ? ' ' + planMoneyText(athlete.planPaidCents) + ' was already paid on it.' : '') +
+      PLAN_CANCELLED_TAIL;
+    el.style.display = '';
+  }
+  async function refreshPlanCancelledNote(athlete){
+    if(!athlete || !athlete.supabaseId) return;
+    try {
+      var res = await fetch(WORKER_URL + '/athlete/' + encodeURIComponent(athlete.supabaseId));
+      if(!res.ok) return;
+      var data = await res.json();
+      var paid = 0;
+      (data.payments || []).forEach(function(pay){
+        if(pay.status === 'succeeded' && pay.installment_number != null && typeof pay.amount_cents === 'number') paid += pay.amount_cents;
+      });
+      if(paid === athlete.planPaidCents) return;
+      athlete.planPaidCents = paid;
+      saveAthletes(state.athletes);
+      if(state.activeAthleteId === athlete.id && athletePlanState(athlete) === 'cancelled') renderPlanCancelledNote(athlete, true);
+    } catch(e){}
+  }
+
   // ---------- decline handling ----------
   // reason 'declined'    — Klarna looked at this parent and said no.
   // reason 'unavailable'  — the installment session could not be created at
@@ -3590,6 +4204,20 @@ var usStates = ["Virginia"];
       : "The installment plan couldn't be approved, but there are still a few ways to get ")
       + athleteName + " on the roster.";
     if(csub) csub.textContent = clubName + " offers their own payment plan. We'll pass your details along so you don't start over.";
+    // The club's 4-payment plan comes first when the club has it on and the
+    // dues are within its limit. Otherwise the screen is as it always was.
+    var planEl = document.getElementById('declinePlanOption');
+    var offer = ct && ct.club && ct.team ? planOfferFor(ct.club, ct.team.dues) : null;
+    state.planOffer = offer;
+    if(planEl){
+      if(offer){
+        document.getElementById('declinePlanToday').textContent = planMoneyText(offer.installments[0].amount_cents) + ' today';
+        document.getElementById('declinePlanLater').textContent = planLaterText(offer.installments.slice(1));
+        planEl.style.display = '';
+      } else {
+        planEl.style.display = 'none';
+      }
+    }
     showScreen('decline');
   }
 
@@ -4028,9 +4656,10 @@ var usStates = ["Virginia"];
     roster.forEach(function(r){
       var status = r.payment_status || 'unpaid';
       var method = r.payment_method || null;
-      var isFunded = status === 'paid_full' || status === 'bnpl_active' || status === 'bnpl_complete';
+      var isFunded = rosterFunded(status);
       if(isFunded) fundedCount++;
-      if(method === 'bnpl_active' || method === 'klarna') collected += advanceAmt;
+      if(athleteOnPlan(r)) collected += athleteShareCents(r, Math.round(dues * 100), club) / 100;
+      else if(method === 'bnpl_active' || method === 'klarna') collected += advanceAmt;
       else if(status === 'paid_full') collected += dues;
     });
     return { roster: roster, dues: dues, advanceAmt: advanceAmt, fundedCount: fundedCount, totalCount: roster.length, collected: collected };
@@ -4053,6 +4682,9 @@ var usStates = ["Virginia"];
     // Aggregate stats across all teams
     var totalAthletes = 0, totalFunded = 0, totalPending = 0, totalDefaulted = 0;
     var totalDuesCents = 0, fundedCents = 0, pendingCents = 0, defaultedCents = 0;
+    // What a paused plan has already paid the club. It is part of the
+    // club's share so far, though the athlete is not funded.
+    var pausedShareCents = 0;
 
     var teamListEl = document.getElementById('teamList');
     teamListEl.innerHTML = '';
@@ -4091,9 +4723,15 @@ var usStates = ["Virginia"];
         var s = a.payment_status || 'unpaid';
         totalAthletes++;
         totalDuesCents += dues * 100;
-        if(s === 'paid_full' || s === 'bnpl_active' || s === 'bnpl_complete'){
+        if(rosterFunded(s)){
           totalFunded++; teamFunded++;
-          fundedCents += clubShareCents(duesCents, a.payment_method);
+          fundedCents += athleteShareCents(a, duesCents);
+        } else if(s === 'plan_paused'){
+          // A paused plan needs another option. What is shown is the dues
+          // still unpaid on it.
+          totalDefaulted++;
+          defaultedCents += Math.max(0, duesCents - (a.plan && a.plan.paid_cents > 0 ? a.plan.paid_cents : 0));
+          pausedShareCents += athleteShareCents(a, duesCents);
         } else if(s === 'defaulted'){
           totalDefaulted++;
           defaultedCents += Math.round(dues * 100);
@@ -4123,7 +4761,7 @@ var usStates = ["Virginia"];
     });
 
     // Payout hero — advance for all funded athletes, net of this club's own rate
-    var payoutDollars = Math.round(fundedCents / 100);
+    var payoutDollars = Math.round((fundedCents + pausedShareCents) / 100);
     document.getElementById('overviewPayoutAmt').textContent = '$' + payoutDollars.toLocaleString();
     setFirstPayoutNote('overviewFirstPayoutNote', totalFunded === 0);
     setClubCashbackNote('overviewCashbackNote', c);
@@ -4371,6 +5009,46 @@ var usStates = ["Virginia"];
     return duesCents - Math.round(Math.round(fee * 1e6) / 1e6);
   }
 
+  // The 4-payment plan on a club's screens. The Worker sends, with each
+  // athlete who has a plan, how many of its payments are made and the club's
+  // share of them (athlete.plan). A plan that is running counts as funded,
+  // but the club's share is only of the payments actually made. A paused
+  // plan is not funded, and a cancelled one is awaiting payment again.
+  var ROSTER_STATUS_LABELS = {
+    paid_full: 'Paid', bnpl_active: 'BNPL Active', bnpl_complete: 'Complete', unpaid: 'Awaiting payment', defaulted: 'Defaulted',
+    plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment'
+  };
+  function rosterFunded(status){
+    return status === 'paid_full' || status === 'bnpl_active' || status === 'bnpl_complete' || status === 'plan_active';
+  }
+  // Whether a roster row is drawn as paid: anything but unpaid, defaulted, a
+  // paused plan or a cancelled one.
+  function rosterPaid(status){
+    return status !== 'unpaid' && status !== 'defaulted' && status !== 'plan_paused' && status !== 'plan_cancelled';
+  }
+  function athleteOnPlan(a){
+    var s = a.payment_status;
+    return s === 'plan_active' || s === 'plan_paused' || (!!a.plan && a.plan.status === 'complete' && s === 'paid_full');
+  }
+  // The club's share for one athlete, in cents. For a plan it is the share
+  // of the payments made so far, as the Worker worked it out at the club's
+  // rate. Otherwise it follows how the family paid.
+  function athleteShareCents(a, duesCents, club){
+    var s = a.payment_status || 'unpaid';
+    if(athleteOnPlan(a)) return a.plan && a.plan.club_share_paid_cents > 0 ? a.plan.club_share_paid_cents : 0;
+    if(!rosterFunded(s)) return 0;
+    return clubShareCents(duesCents, a.payment_method, club);
+  }
+  // "2 of 4 paid", or nothing for an athlete with no plan figures.
+  function planProgressText(a){
+    if(!athleteOnPlan(a) || !a.plan) return '';
+    return a.plan.paid_count + ' of ' + a.plan.payments + ' paid';
+  }
+  function planProgressLine(a){
+    var text = planProgressText(a);
+    return text ? '<div class="roster-age">' + escapeHtml(text) + '</div>' : '';
+  }
+
   // PlayFund Cash: what a family gets back on one registration. The
   // percentage and the cap come from the Worker with the club. With no offer,
   // or no dues, this returns null and nothing is shown.
@@ -4486,13 +5164,13 @@ var usStates = ["Virginia"];
 
     // Funded stats \u2014 computed from real per-athlete status, not placeholders.
     var fundedAthletes = athletes.filter(function(a){
-      var s = a.payment_status || 'unpaid';
-      return s !== 'unpaid' && s !== 'defaulted';
+      return rosterPaid(a.payment_status || 'unpaid');
     });
     var fundedCount = fundedAthletes.length;
     var totalCount = athletes.length;
-    var frontedAmt = Math.round(fundedAthletes.reduce(function(sum, a){
-      return sum + clubShareCents(Math.round(dues * 100), a.payment_method);
+    // Every athlete's share, so what a paused plan has paid is counted too.
+    var frontedAmt = Math.round(athletes.reduce(function(sum, a){
+      return sum + athleteShareCents(a, Math.round(dues * 100));
     }, 0) / 100);
     var pct = totalCount > 0 ? Math.round(fundedCount / totalCount * 100) : 0;
 
@@ -4558,22 +5236,23 @@ var usStates = ["Virginia"];
           '</p>' +
         '</div>';
     } else {
-      var statusLabels   = {paid_full:'Paid',bnpl_active:'BNPL Active',bnpl_complete:'Complete',unpaid:'Awaiting payment',defaulted:'Defaulted'};
-      var statusColorVar = {paid_full:'--paid',bnpl_active:'--paid',bnpl_complete:'--paid',unpaid:'--unpaid',defaulted:'--unpaid'};
-      var statusBgVar    = {paid_full:'--paid-bg',bnpl_active:'--paid-bg',bnpl_complete:'--paid-bg',unpaid:'--unpaid-bg',defaulted:'--unpaid-bg'};
+      var statusLabels   = ROSTER_STATUS_LABELS;
+      var statusColorVar = {paid_full:'--paid',bnpl_active:'--paid',bnpl_complete:'--paid',plan_active:'--paid',unpaid:'--unpaid',defaulted:'--unpaid'};
+      var statusBgVar    = {paid_full:'--paid-bg',bnpl_active:'--paid-bg',bnpl_complete:'--paid-bg',plan_active:'--paid-bg',unpaid:'--unpaid-bg',defaulted:'--unpaid-bg'};
 
       var byName = function(a, b){ return (a.name||'').localeCompare(b.name||''); };
       var needsApproval = athletes.filter(function(a){ return a.approval_status === 'pending'; }).sort(byName);
-      var pending = athletes.filter(function(a){ var s = a.payment_status||'unpaid'; return a.approval_status !== 'pending' && (s==='unpaid' || s==='defaulted'); }).sort(byName);
-      var paid    = athletes.filter(function(a){ var s = a.payment_status||'unpaid'; return a.approval_status !== 'pending' && s!=='unpaid' && s!=='defaulted'; }).sort(byName);
+      var pending = athletes.filter(function(a){ return a.approval_status !== 'pending' && !rosterPaid(a.payment_status||'unpaid'); }).sort(byName);
+      var paid    = athletes.filter(function(a){ return a.approval_status !== 'pending' && rosterPaid(a.payment_status||'unpaid'); }).sort(byName);
 
       var trashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>';
       var checkIcon2 = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
       var buildRow = function(a){
         var status = a.payment_status || 'unpaid';
-        var isPaid = status!=='unpaid' && status!=='defaulted';
-        var methodTag = a.payment_method ? '<div class="pay-method-tag">'+(a.payment_method==='klarna'?'Klarna':(a.payment_method==='ach'||a.payment_method==='us_bank_account')?'Bank':'Card')+'</div>' : '';
+        var isPaid = rosterPaid(status);
+        var methodTag = athleteOnPlan(a) ? '<div class="pay-method-tag">4 payments</div>'
+          : a.payment_method ? '<div class="pay-method-tag">'+(a.payment_method==='klarna'?'Klarna':(a.payment_method==='ach'||a.payment_method==='us_bank_account')?'Bank':'Card')+'</div>' : '';
         var row = document.createElement('div');
         row.className = 'roster-row';
         row.style.setProperty('--status-color','var('+(statusColorVar[status]||'--unpaid')+')');
@@ -4601,6 +5280,7 @@ var usStates = ["Virginia"];
             : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="13"/></svg>')+'</div>'+
           '<div class="roster-name-block">'+
             '<div class="roster-name">'+escapeHtml(a.name||'')+'</div>'+
+            planProgressLine(a)+
             (isPaid ? '<div class="roster-age" data-payout-for="'+escapeHtml(a.id)+'"></div>' : '')+
           '</div>'+
           '<div class="roster-right">'+
@@ -4841,10 +5521,19 @@ var usStates = ["Virginia"];
       withIds.forEach(function(a){
         var s = byId[a.supabaseId];
         if(!s) return;
+        // An athlete on a 4-payment plan is 'plan', with the plan's state
+        // beside it. A cancelled plan leaves the athlete unpaid.
+        var planState = s.payment_status === 'plan_active' ? 'active'
+                      : s.payment_status === 'plan_paused' ? 'paused'
+                      : s.payment_status === 'plan_cancelled' ? 'cancelled' : null;
         var method = (s.payment_status === 'bnpl_active' || s.payment_status === 'bnpl_complete') ? 'bnpl'
+                    : (planState === 'active' || planState === 'paused') ? 'plan'
+                    : planState === 'cancelled' ? null
                     : (s.payment_status && s.payment_status !== 'unpaid') ? 'full' : null;
-        if(method !== a.paymentStatus){
+        if(method !== a.paymentStatus || planState !== (a.planState || null)){
+          if(method !== 'plan') a.plan = null;
           a.paymentStatus = method;
+          a.planState = planState;
           a.history = method ? buildAthleteHistory(a) : null;
           changed = true;
         }
@@ -5102,7 +5791,7 @@ var usStates = ["Virginia"];
     state.athletes.forEach(function(athlete){
       var ct = getAthleteClubTeam(athlete);
       if(!ct.club || !ct.team) return;
-      var funded = athlete.paymentStatus !== null;
+      var funded = athlete.paymentStatus !== null && athletePlanState(athlete) !== 'paused';
       var card = document.createElement('div');
       card.className = 'athlete-card';
       card.innerHTML =
@@ -5256,6 +5945,14 @@ var usStates = ["Virginia"];
     if(!athlete) return;
     state.activeAthleteId = athleteId;
 
+    // On a 4-payment plan: the plan itself, not the payment picker.
+    var planState = athletePlanState(athlete);
+    if(planState === 'active' || planState === 'paused'){
+      openPlanView(athlete);
+      return;
+    }
+    state.planViewFor = null;
+
     // Already paid — show their receipt/confirmation, not the payment picker again.
     if(athlete.paymentStatus === 'full' || athlete.paymentStatus === 'bnpl'){
       recordAthletePayment(athlete.paymentStatus, athlete.termWeeks);
@@ -5313,6 +6010,10 @@ var usStates = ["Virginia"];
     if(pendingBanner) pendingBanner.style.display = isPending ? 'block' : 'none';
     if(paymentWrap) paymentWrap.style.display = isPending ? 'none' : '';
 
+    // A plan that was cancelled with payments made on it: say what was paid.
+    renderPlanCancelledNote(athlete, planState === 'cancelled');
+    if(planState === 'cancelled') refreshPlanCancelledNote(athlete);
+
     // Klarna is not offered above a maximum amount. The number comes from the
     // Worker with the club (one place to change it), and the Worker refuses a
     // Klarna checkout above it regardless, so if it is missing here the
@@ -5325,7 +6026,7 @@ var usStates = ["Virginia"];
     showScreen('athlete-detail');
   }
 
-  function recordAthletePayment(method, weeks, realPayment){
+  function recordAthletePayment(method, weeks, realPayment, plan){
     var athlete = state.athletes.find(function(a){ return a.id === state.activeAthleteId; });
     if(!athlete) return;
     athlete.paymentStatus = method;
@@ -5335,7 +6036,11 @@ var usStates = ["Virginia"];
     // estimate if we truly don't (e.g. a cross-device sync that never fetched
     // the full record). Once real history is set, never let a later call
     // without a fresh record clobber it with a re-guessed one.
-    if(realPayment){
+    if(method === 'plan'){
+      // The plan's own four payments, as the Worker reports them.
+      if(plan) keepPlan(athlete, plan);
+      else if(!athlete.history) athlete.history = buildPlanHistory(athlete);
+    } else if(realPayment){
       athlete.history = buildAthleteHistoryFromRealPayment(athlete, realPayment);
     } else if(!athlete.history){
       athlete.history = buildAthleteHistory(athlete);
@@ -5360,7 +6065,7 @@ var usStates = ["Virginia"];
         lead.textContent = 'PlayFund Cash: ' + earned.amount + ' back on this registration.';
         earnedEl.appendChild(lead);
         earnedEl.appendChild(document.createTextNode(
-          (method === 'full'
+          (method === 'full' || method === 'plan'
             ? ' After the season starts, we send it back to the card or bank account you paid with.'
             : ' After the season starts, it comes off what you owe on your installment plan.') +
           ' Up to ' + earned.cap + ' per family.'));
@@ -5379,6 +6084,8 @@ var usStates = ["Virginia"];
       var nowSched = document.getElementById('confirmNowSchedule');
       nowSched.innerHTML = '<div class="payment-schedule-title">Your payment</div>' +
         fullHistory.map(renderScheduleRow).join('');
+    } else if(method === 'plan'){
+      renderPlanConfirm(athlete, clubName);
     } else {
       // Populate BNPL confirmation. We don't know the exact plan Klarna approved
       // (payment count, cadence, and split can vary by approval and ticket size),
@@ -5391,6 +6098,8 @@ var usStates = ["Virginia"];
       var termSched = document.getElementById('confirmTermsSchedule');
       termSched.innerHTML = '<div class="payment-schedule-title">Your payment schedule</div>' +
         history.map(renderScheduleRow).join('');
+      var remindMore = document.getElementById('confirmTermsRemindMore');
+      if(remindMore) remindMore.textContent = ' You can update your card or move a date from that message.';
     }
   }
 
@@ -5413,7 +6122,9 @@ var usStates = ["Virginia"];
       '</div>' +
       '<div class="payment-schedule-right">' +
         (hasAmount ? '<div class="payment-schedule-amt">' + escapeHtml(fmtUSD(item.amount)) + '</div>' : '') +
-        (isPaid ? '<div class="payment-schedule-status">Paid</div>' : (hasAmount ? '<div class="payment-schedule-label" style="text-align:right;">Klarna, automatic</div>' : '')) +
+        (isPaid ? '<div class="payment-schedule-status">Paid</div>'
+          : item.note != null ? '<div class="payment-schedule-label" style="text-align:right;' + (item.noteBad ? ' color:var(--unpaid);' : '') + '">' + escapeHtml(item.note) + '</div>'
+          : (hasAmount ? '<div class="payment-schedule-label" style="text-align:right;">Klarna, automatic</div>' : '')) +
       '</div>' +
     '</div>';
   }
@@ -5425,6 +6136,8 @@ var usStates = ["Virginia"];
   // vary by ticket size, and PlayFund isn't told the details. See the matching
   // FAQ copy for the same disclosure.
   function buildAthleteHistory(athlete){
+    // A 4-payment plan has its own payments, and none of them is Klarna's.
+    if(athletePlanState(athlete) === 'active' || athletePlanState(athlete) === 'paused') return buildPlanHistory(athlete);
     var ct = getAthleteClubTeam(athlete);
     var dues = ct.team.dues;
     var today = new Date();
@@ -5469,6 +6182,9 @@ var usStates = ["Virginia"];
   function openPaymentMgmt(){
     var athlete = state.athletes.find(function(a){ return a.id === state.activeAthleteId; });
     if(!athlete) return;
+    // This screen is Klarna's. A 4-payment plan is shown on its own screen.
+    var planState = athletePlanState(athlete);
+    if(planState === 'active' || planState === 'paused'){ openPlanView(athlete); return; }
     var ct = getAthleteClubTeam(athlete);
     var dues = ct && ct.team ? (ct.team.dues || 0) : 0;
     var history = athlete.history || buildAthleteHistory(athlete);
@@ -5523,7 +6239,8 @@ var usStates = ["Virginia"];
 
     var statusLabels = {
       paid_full: 'Paid in Full', bnpl_active: 'BNPL Active',
-      bnpl_complete: 'BNPL Complete', unpaid: 'Awaiting payment', defaulted: 'Defaulted'
+      bnpl_complete: 'BNPL Complete', unpaid: 'Awaiting payment', defaulted: 'Defaulted',
+      plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment'
     };
     var methodLabels = {
       card: 'Card', ach: 'ACH', us_bank_account: 'Bank', klarna: 'Klarna / Installment', null: ''
@@ -5544,7 +6261,7 @@ var usStates = ["Virginia"];
         csvEscape(c.name || ''),
         csvEscape(team.name || ''),
         statusLabels[status] || status,
-        methodLabels[method] || method,
+        athleteOnPlan(a) ? csvEscape('4 payments' + (planProgressText(a) ? ' (' + planProgressText(a) + ')' : '')) : (methodLabels[method] || method),
         csvEscape('$' + dues.toLocaleString())
       ].join(',');
     });
@@ -6011,7 +6728,7 @@ var usStates = ["Virginia"];
       if(!liveTeam) return;
       var athletes = liveTeam.athletes || [];
       var funded   = athletes.filter(function(a){
-        return ['paid_full','bnpl_active','bnpl_complete'].includes(a.payment_status);
+        return rosterFunded(a.payment_status);
       }).length;
       document.getElementById('teamAdminAthleteCount').textContent = athletes.length;
       document.getElementById('teamAdminFundedCount').textContent  = funded;
@@ -6021,13 +6738,13 @@ var usStates = ["Virginia"];
         return;
       }
       listEl.innerHTML = '';
-      var statusLabels = { paid_full:'Paid', bnpl_active:'BNPL Active', bnpl_complete:'Complete', unpaid:'Awaiting payment', defaulted:'Defaulted' };
+      var statusLabels = ROSTER_STATUS_LABELS;
       var taTrashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>';
       var taCheckIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
       var byNameTA = function(a, b){ return (a.name||'').localeCompare(b.name||''); };
       var needsApprovalTA = athletes.filter(function(a){ return a.approval_status === 'pending'; }).sort(byNameTA);
-      var pendingTA = athletes.filter(function(a){ var s = a.payment_status||'unpaid'; return a.approval_status !== 'pending' && (s==='unpaid' || s==='defaulted'); }).sort(byNameTA);
-      var paidTA    = athletes.filter(function(a){ var s = a.payment_status||'unpaid'; return a.approval_status !== 'pending' && s!=='unpaid' && s!=='defaulted'; }).sort(byNameTA);
+      var pendingTA = athletes.filter(function(a){ return a.approval_status !== 'pending' && !rosterPaid(a.payment_status||'unpaid'); }).sort(byNameTA);
+      var paidTA    = athletes.filter(function(a){ return a.approval_status !== 'pending' && rosterPaid(a.payment_status||'unpaid'); }).sort(byNameTA);
 
       var addGroupTA = function(label, list){
         if(!list.length) return;
@@ -6053,13 +6770,13 @@ var usStates = ["Virginia"];
           return row;
         }
         var status = a.payment_status || 'unpaid';
-        var isPaid = status !== 'unpaid' && status !== 'defaulted';
+        var isPaid = rosterPaid(status);
         row.style.setProperty('--status-color','var('+(isPaid?'--paid':'--unpaid')+')');
         row.style.setProperty('--status-bg','var('+(isPaid?'--paid-bg':'--unpaid-bg')+')');
         row.innerHTML =
           '<div class="roster-icon">'+(isPaid?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="13"/></svg>')+'</div>'+
-          '<div class="roster-name-block"><div class="roster-name">'+escapeHtml(a.name)+'</div>'+'</div>'+
-          '<div class="roster-right"><div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+(statusLabels[status]||'Awaiting payment')+'</div></div>'+
+          '<div class="roster-name-block"><div class="roster-name">'+escapeHtml(a.name)+'</div>'+planProgressLine(a)+'</div>'+
+          '<div class="roster-right"><div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+(statusLabels[status]||'Awaiting payment')+'</div>'+(athleteOnPlan(a)?'<div class="pay-method-tag">4 payments</div>':'')+'</div>'+
           '<button class="roster-action-btn danger" title="Remove athlete">'+taTrashIcon+'</button>';
         wireRosterRow(row, a, approveAthleteTeamAdmin, deleteAthleteTeamAdmin);
         return row;
@@ -6318,6 +7035,7 @@ var usStates = ["Virginia"];
       // it is historical test data.
       adminAllClubs = clubs;
       renderAdminClubList();
+      loadAdminPlanTotals(clubs);
     } catch(e) {
       ['adminTotalClubs','adminTotalTeams','adminTotalAthletes'].forEach(function(id){
         document.getElementById(id).classList.remove('loading-msg');
@@ -6338,6 +7056,12 @@ var usStates = ["Virginia"];
     var projectedMsg = document.getElementById('adminDetailProjectedMsg');
     if(projectedMsg) projectedMsg.textContent = '';
     loadAdminClubCashback(club.id);
+    // The 4-payment plan: the switch, this club's plans, and what the club
+    // is owed for missed payments.
+    adminDetailClub = club;
+    renderClubPlanSwitch(club);
+    loadAdminClubPlans(club.id);
+    loadAdminClubShortfall(club.id);
     var feeInput = document.getElementById('adminDetailFeeInput');
     // Blank until a rate has actually been agreed. It used to prefill 5% --
     // the column default, not a negotiated price -- so the quickest path to
@@ -6584,6 +7308,356 @@ var usStates = ["Virginia"];
     }
   }
 
+  // ---------- staff: the 4-payment plan ----------
+  // Nothing here moves money. A shortfall is sent by a person at the
+  // processor and marked here, the same way as cash back.
+  var adminDetailClub = null; // the club object shown on the club-detail screen
+  var STAFF_PLAN_STATUS = { pending: 'In checkout', active: 'Active', paused: 'Paused', complete: 'Complete', cancelled: 'Cancelled' };
+  var STAFF_SMALL_BTN = 'font-size:12.5px; font-weight:700; padding:6px 10px; border:1px solid var(--fund-green); border-radius:8px; background:none; color:var(--fund-green); cursor:pointer; font-family:\'Inter\',sans-serif;';
+  var STAFF_SMALL_INPUT = 'min-width:0; font-size:12.5px; padding:6px 8px; border:1px solid var(--line); border-radius:8px; font-family:\'Inter\',sans-serif;';
+  function staffNote(text, color){
+    return '<p style="font-size:12.5px; color:var(' + color + '); line-height:1.5;">' + escapeHtml(text) + '</p>';
+  }
+  // Whether a club has anything about the plan to show: it is switched on,
+  // or a plan was started there at some point.
+  function clubHasPlans(club){
+    return !!club && (club.playfund_plan_enabled === true || club.plan_count > 0);
+  }
+
+  // The switch. Turning it on asks first, because it is only for a club
+  // that has agreed to the plan terms.
+  function renderClubPlanSwitch(club){
+    var on = !!club && club.playfund_plan_enabled === true;
+    var stateEl = document.getElementById('adminDetailPlanState');
+    var btn = document.getElementById('adminDetailPlanBtn');
+    var msg = document.getElementById('adminDetailPlanMsg');
+    if(stateEl) stateEl.textContent = on ? 'On' : 'Off';
+    if(btn){ btn.textContent = on ? 'Turn off' : 'Turn on'; btn.disabled = false; }
+    if(msg) msg.textContent = '';
+  }
+  async function saveClubPlanSwitch(){
+    var club = adminDetailClub;
+    var msg = document.getElementById('adminDetailPlanMsg');
+    var btn = document.getElementById('adminDetailPlanBtn');
+    if(!club || !adminDetailClubId || !msg) return;
+    var turnOn = club.playfund_plan_enabled !== true;
+    if(turnOn){
+      var go = await ask({
+        title: 'Turn on the 4-payment plan for this club?',
+        body: 'Turn it on only once the club has agreed to the plan terms. Families at this club can then choose the plan.',
+        confirmLabel: 'Turn on'
+      });
+      if(!go) return;
+    }
+    var clubId = adminDetailClubId;
+    msg.textContent = 'Saving…'; msg.style.color = 'var(--ink-soft)';
+    if(btn) btn.disabled = true;
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminSession },
+        body: JSON.stringify({ playfund_plan_enabled: turnOn })
+      });
+      var data = await res.json();
+      if(btn) btn.disabled = false;
+      if(!res.ok){ msg.textContent = data.error || 'Failed to save.'; msg.style.color = 'var(--unpaid)'; return; }
+      club.playfund_plan_enabled = turnOn;
+      if(clubId !== adminDetailClubId) return;
+      renderClubPlanSwitch(club);
+      msg.textContent = turnOn ? 'Saved. Families at this club can now choose the plan.' : 'Saved. No new plans can start. Plans already running continue.';
+      msg.style.color = 'var(--paid)';
+      loadAdminClubPlans(clubId);
+      loadAdminClubShortfall(clubId);
+    } catch(e){
+      if(btn) btn.disabled = false;
+      msg.textContent = 'Network error. Nothing was saved.'; msg.style.color = 'var(--unpaid)';
+    }
+  }
+
+  // One club's plans, each with its four payments.
+  function planStaffRow(plan){
+    var open = plan.status === 'pending' || plan.status === 'active' || plan.status === 'paused';
+    var canMove = plan.status === 'active' && !plan.date_moved_at;
+    var lines = (plan.installments || []).map(function(i){
+      var line = '<div class="roster-age">' + escapeHtml(
+        'Payment ' + i.number + ' · ' + planMoneyText(i.amount_cents) + ' · ' + planDateText(i.due_date, true) + ' · ' + planStatusText(i.status) +
+        (i.attempt_state ? ' · last try: ' + i.attempt_state : '') +
+        (i.shortfall_sent_cents > 0 ? ' · shortfall sent' : '')) + '</div>';
+      // A date can be moved on a payment that has not been tried yet.
+      if(canMove && i.status === 'due' && !i.attempt_state){
+        line += '<div class="plan-move" style="display:flex; gap:6px; margin:4px 0 8px;">' +
+          '<input type="date" class="plan-move-date" aria-label="New date" style="flex:1; ' + STAFF_SMALL_INPUT + '">' +
+          '<button type="button" data-plan="' + escapeHtml(plan.id) + '" data-installment="' + escapeHtml(i.id) + '" onclick="movePlanDate(this)" style="' + STAFF_SMALL_BTN + '">Move date</button>' +
+        '</div>';
+      }
+      return line;
+    }).join('');
+    var known = Object.prototype.hasOwnProperty.call(STAFF_PLAN_STATUS, plan.status);
+    return '<div class="roster-row">' +
+      '<div class="roster-name-block">' +
+        '<div class="roster-name">' + escapeHtml(plan.athlete_name || 'Athlete') + '</div>' +
+        '<div class="roster-age">' + escapeHtml((plan.parent_email || 'No parent email') + (plan.date_moved_at ? ' · date move used' : '')) + '</div>' +
+        lines +
+        (open ? '<div style="margin-top:6px;"><button type="button" data-plan="' + escapeHtml(plan.id) + '" onclick="cancelPlanStaff(this)" style="font-size:12.5px; font-weight:700; padding:6px 10px; border:1px solid var(--unpaid); border-radius:8px; background:none; color:var(--unpaid); cursor:pointer; font-family:\'Inter\',sans-serif;">Cancel plan</button></div>' : '') +
+        '<div class="plan-staff-msg roster-age" style="display:none;"></div>' +
+      '</div>' +
+      '<div class="roster-right">' +
+        '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(planMoneyText(plan.outstanding_cents)) + '</div>' +
+        '<div class="status-pill ' + (plan.status === 'active' || plan.status === 'complete' ? 'status-paid' : 'status-unpaid') + '" style="margin-top:3px;">' + escapeHtml(known ? STAFF_PLAN_STATUS[plan.status] : plan.status) + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+  async function loadAdminClubPlans(clubId){
+    var listEl = document.getElementById('adminClubPlansList');
+    if(!listEl) return;
+    if(!clubHasPlans(adminDetailClub)){
+      listEl.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">No payment plans at this club.</p>';
+      return;
+    }
+    listEl.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">Loading…</p>';
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId + '/plans', {
+        headers: { 'Authorization': 'Bearer ' + adminSession }
+      });
+      var data = await res.json();
+      if(clubId !== adminDetailClubId) return;
+      if(!res.ok){ listEl.innerHTML = staffNote(data.error || 'Failed to load payment plans.', '--unpaid'); return; }
+      var plans = data.plans || [];
+      if(!plans.length){
+        listEl.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">No payment plans at this club yet.</p>';
+        return;
+      }
+      listEl.innerHTML = plans.map(planStaffRow).join('') + staffNote(
+        'Unpaid on this club\'s running plans: ' + planMoneyText(data.outstanding_cents) + '.' +
+        (data.more ? ' Only the newest ' + plans.length + ' plans are shown.' : '') +
+        ' The amount beside each plan is what is still unpaid on it. A date can be moved once per plan, to a later day, on a payment that has not been tried. Cancelling a plan stops every further charge. Money already paid is not refunded here.', '--ink-soft');
+    } catch(e){
+      listEl.innerHTML = '<p style="font-size:12.5px; color:var(--unpaid);">Network error loading payment plans.</p>';
+    }
+  }
+  function planStaffSay(btn){
+    var block = btn.closest('.roster-name-block');
+    var msg = block && block.querySelector('.plan-staff-msg');
+    return function(text, bad){
+      if(!msg) return;
+      msg.textContent = text; msg.style.color = bad ? 'var(--unpaid)' : ''; msg.style.display = '';
+    };
+  }
+  // Move one payment's date later. The Worker allows one move per plan.
+  async function movePlanDate(btn){
+    var wrap = btn.closest('.plan-move');
+    var input = wrap && wrap.querySelector('.plan-move-date');
+    var say = planStaffSay(btn);
+    if(!input) return;
+    var date = String(input.value || '').trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)){ say('Pick the new date first.', true); return; }
+    var clubId = adminDetailClubId;
+    btn.disabled = true;
+    try {
+      var res = await fetch(WORKER_URL + '/admin/plans/' + encodeURIComponent(btn.getAttribute('data-plan')) + '/move-date', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminSession },
+        body: JSON.stringify({ installment_id: btn.getAttribute('data-installment'), due_date: date })
+      });
+      var data = await res.json();
+      if(!res.ok){ say(data.error || 'That date could not be moved.', true); btn.disabled = false; return; }
+      if(clubId === adminDetailClubId) loadAdminClubPlans(clubId);
+    } catch(e){
+      say('Network error. Nothing was changed.', true);
+      btn.disabled = false;
+    }
+  }
+  async function cancelPlanStaff(btn){
+    var say = planStaffSay(btn);
+    var go = await ask({
+      title: 'Cancel this plan?',
+      body: 'Nothing more is charged on it, and it cannot be started again. Money already paid is not refunded here. A refund is made by a person at the processor.',
+      confirmLabel: 'Cancel plan',
+      cancelLabel: 'Keep plan',
+      danger: true
+    });
+    if(!go) return;
+    var clubId = adminDetailClubId;
+    btn.disabled = true;
+    try {
+      var res = await fetch(WORKER_URL + '/admin/plans/' + encodeURIComponent(btn.getAttribute('data-plan')) + '/cancel', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + adminSession }
+      });
+      var data = await res.json();
+      if(!res.ok){ say(data.error || 'That plan could not be cancelled.', true); btn.disabled = false; return; }
+      if(clubId === adminDetailClubId){ loadAdminClubPlans(clubId); loadAdminClubShortfall(clubId); }
+    } catch(e){
+      say('Network error. Nothing was changed.', true);
+      btn.disabled = false;
+    }
+  }
+
+  // What the club is owed for missed payments, what has been sent, and what
+  // is left under the club's limit.
+  function shortfallMarkControl(installmentId, owedCents, label){
+    var dollars = typeof owedCents === 'number' ? (owedCents / 100).toFixed(2) : String(owedCents == null ? '' : owedCents);
+    return '<div style="display:flex; gap:6px; margin-top:6px;">' +
+      '<input type="text" inputmode="decimal" class="shortfall-amount" aria-label="Amount sent, in dollars" value="' + escapeHtml(dollars) + '" style="width:78px; ' + STAFF_SMALL_INPUT + '">' +
+      '<input type="text" class="shortfall-ref" placeholder="tr_…" style="flex:1; ' + STAFF_SMALL_INPUT + '">' +
+      '<button type="button" data-installment="' + escapeHtml(installmentId || '') + '" onclick="markShortfallSent(this)" style="' + STAFF_SMALL_BTN + '">' + label + '</button>' +
+    '</div>' +
+    '<div class="shortfall-msg roster-age" style="display:none;"></div>';
+  }
+  function shortfallRow(i, late){
+    var owed = i.owed_cents > 0;
+    var pill = late ? ['status-unpaid', 'To send'] : i.sent_cents > 0 ? ['status-paid', 'Sent'] : owed ? ['status-unpaid', 'To send'] : ['status-unpaid', 'Over the limit'];
+    return '<div class="roster-row">' +
+      '<div class="roster-name-block">' +
+        '<div class="roster-name">' + escapeHtml(i.athlete_name || 'Athlete') + '</div>' +
+        '<div class="roster-age">' + escapeHtml('Payment ' + i.number + ' · ' + planMoneyText(i.amount_cents) + ' · due ' + planDateText(i.due_date, true)) + '</div>' +
+        '<div class="roster-age">' + escapeHtml('Club share ' + planMoneyText(i.club_share_cents) + ' · sent ' + planMoneyText(i.sent_cents) + (late && i.late_sent_cents > 0 ? ' and ' + planMoneyText(i.late_sent_cents) : '')) + '</div>' +
+        (late ? '<div class="roster-age">The parent has since made this payment, and it stayed with PlayFund. The rest of the club\'s share is still owed.</div>' : '') +
+        (owed ? shortfallMarkControl(i.installment_id, i.owed_cents, late ? 'Mark remainder sent' : 'Mark sent')
+          : (!late && !(i.sent_cents > 0) ? '<div class="roster-age">Nothing can be sent for this payment under the club limit.</div>' : '')) +
+      '</div>' +
+      '<div class="roster-right">' +
+        '<div style="font-size:15px; font-weight:700; color:var(--ink);">' + escapeHtml(planMoneyText(owed ? i.owed_cents : 0)) + '</div>' +
+        '<div class="status-pill ' + pill[0] + '" style="margin-top:3px;">' + pill[1] + '</div>' +
+      '</div>' +
+    '</div>';
+  }
+  async function loadAdminClubShortfall(clubId){
+    var listEl = document.getElementById('adminClubShortfallList');
+    if(!listEl) return;
+    if(!clubHasPlans(adminDetailClub)){
+      listEl.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">Nothing is owed to this club for missed payments.</p>';
+      return;
+    }
+    listEl.innerHTML = '<p style="font-size:12.5px; color:var(--ink-soft);">Loading…</p>';
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId + '/shortfall', {
+        headers: { 'Authorization': 'Bearer ' + adminSession }
+      });
+      var data = await res.json();
+      if(clubId !== adminDetailClubId) return;
+      if(!res.ok){ listEl.innerHTML = staffNote(data.error || 'Failed to load the shortfall.', '--unpaid'); return; }
+      var missed = data.installments || [];
+      var late = data.late || [];
+      var underLimit = typeof data.cap_cents === 'number' && typeof data.sent_cents === 'number' ? Math.max(0, data.cap_cents - data.sent_cents) : data.cap_cents;
+      var html = staffNote(
+        'Owed to the club now: ' + planMoneyText(data.left_cents) + '. Sent so far: ' + planMoneyText(data.sent_cents) +
+        '. Left under the club limit: ' + planMoneyText(underLimit) + ' of ' + planMoneyText(data.cap_cents) + '.' +
+        (data.capped === true ? ' The limit is less than what the missed payments come to.' : '') +
+        (data.owed_after_late_payment_cents > 0 ? ' Still owed on payments the parent has since made: ' + planMoneyText(data.owed_after_late_payment_cents) + '.' : ''), '--ink');
+      html += missed.map(function(i){ return shortfallRow(i, false); }).join('');
+      html += late.map(function(i){ return shortfallRow(i, true); }).join('');
+      html += missed.length || late.length
+        ? staffNote('Send each amount at the processor as a transfer to the club. Then enter the amount, paste the transfer reference here and mark it sent. Marking labels the transfer at the processor and moves no money. If a parent makes a missed payment after its shortfall was sent, that payment stays with PlayFund.', '--ink-soft')
+        : staffNote('No missed payments at this club.', '--ink-soft');
+      listEl.innerHTML = html;
+    } catch(e){
+      listEl.innerHTML = '<p style="font-size:12.5px; color:var(--unpaid);">Network error loading the shortfall.</p>';
+    }
+  }
+  // Record that a club was sent its share of a missed payment. The Worker
+  // checks the reference with the processor and labels it there. No money
+  // moves.
+  async function markShortfallSent(btn){
+    var block = btn.closest('.roster-name-block');
+    var amountEl = block && block.querySelector('.shortfall-amount');
+    var refEl = block && block.querySelector('.shortfall-ref');
+    var msg = block && block.querySelector('.shortfall-msg');
+    if(!amountEl || !refEl || !msg) return;
+    var say = function(text, bad){ msg.textContent = text; msg.style.color = bad ? 'var(--unpaid)' : ''; msg.style.display = ''; };
+    var cents = Math.round(parseFloat(String(amountEl.value).replace(/[$,\s]/g, '')) * 100);
+    if(!(cents > 0)){ say('Enter the amount you sent, in dollars.', true); return; }
+    var reference = String(refEl.value || '').trim();
+    if(!reference){ say('Paste the reference the processor gave for the transfer.', true); return; }
+    var clubId = adminDetailClubId;
+    btn.disabled = true;
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId + '/shortfall/sent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminSession },
+        body: JSON.stringify({ installment_id: btn.getAttribute('data-installment'), amount_cents: cents, reference: reference })
+      });
+      var data = await res.json();
+      if(!res.ok){ say(data.error || 'That could not be marked.', true); btn.disabled = false; return; }
+      if(clubId === adminDetailClubId){ loadAdminClubShortfall(clubId); loadAdminClubPlans(clubId); }
+    } catch(e){
+      say('Network error. Nothing was marked.', true);
+      btn.disabled = false;
+    }
+  }
+
+  // The staff home: what is unpaid across every plan against the ceiling,
+  // and what today's daily run would do.
+  async function loadAdminPlanTotals(clubs){
+    var line = document.getElementById('adminPlanTotalLine');
+    if(!line) return;
+    line.style.color = 'var(--ink)';
+    if(!(clubs || []).some(clubHasPlans)){
+      line.textContent = 'No club has the plan on, and no plan has been started.';
+      return;
+    }
+    line.textContent = 'Loading…';
+    try {
+      var res = await fetch(WORKER_URL + '/admin/plans?limit=1', {
+        headers: { 'Authorization': 'Bearer ' + adminSession }
+      });
+      var data = await res.json();
+      if(!res.ok){ line.textContent = data.error || 'The plan totals could not be read.'; line.style.color = 'var(--unpaid)'; return; }
+      line.textContent = planMoneyText(data.total_outstanding_cents) + ' outstanding across all plans, against a ceiling of ' + planMoneyText(data.ceiling_cents) + '.';
+    } catch(e){
+      line.textContent = 'Network error. The plan totals could not be read.'; line.style.color = 'var(--unpaid)';
+    }
+  }
+  var PLAN_RUN_ACTIONS = {
+    email_reminder: 'Send a reminder',
+    charge: 'Charge the card',
+    found_paid: 'Record a payment that was already made',
+    mark_missed: 'Mark the payment missed',
+    pause_plan: 'Pause the plan',
+    email_paused: 'Email the parent that the plan is paused',
+    email_failed: 'Email the parent that a payment did not go through',
+    email_failed_again: 'Email the parent again that a payment did not go through',
+    email_held: 'Hold an email until it may be sent',
+    cancel_plan: 'Cancel the plan, the registration was paid another way'
+  };
+  function planDryRunHtml(data){
+    var line = function(text, bad){
+      return '<div class="roster-age"' + (bad ? ' style="color:var(--unpaid); font-weight:700;"' : '') + '>' + escapeHtml(text) + '</div>';
+    };
+    var where = function(x){ return 'plan ' + x.plan_id + (x.installment ? ', payment ' + x.installment : ''); };
+    var actions = data.actions || [];
+    var html = '<div style="font-size:12.5px; font-weight:700; color:var(--ink); margin-bottom:4px;">' +
+      escapeHtml('Dry run for ' + data.today + '. ' + data.plans + ' plans looked at. Nothing was charged, sent or changed.') + '</div>';
+    if(data.ok === false) html += line(data.skipped || 'The plans could not be read.', true);
+    else if(!actions.length) html += line('Today\'s run would do nothing.');
+    actions.forEach(function(a){
+      var known = Object.prototype.hasOwnProperty.call(PLAN_RUN_ACTIONS, a.type);
+      html += line((known ? PLAN_RUN_ACTIONS[a.type] : a.type) + ' · ' + where(a) +
+        (a.amount_cents != null ? ' · ' + planMoneyText(a.amount_cents) : '') +
+        (a.charge_on ? ' · to be charged ' + a.charge_on : ''));
+    });
+    (data.errors || []).forEach(function(e){ html += line('Problem · ' + where(e) + ': ' + e.error, true); });
+    (data.stuck || []).forEach(function(k){ html += line('Not charged or checked for ' + k.runs + ' runs · ' + where(k), true); });
+    return html;
+  }
+  async function dryRunPlanSweep(){
+    var out = document.getElementById('adminPlanDryRun');
+    if(!out) return;
+    out.style.display = '';
+    out.textContent = 'Working out what today\'s run would do…';
+    try {
+      var res = await fetch(WORKER_URL + '/admin/run-plan-sweep?dry=1', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + adminSession }
+      });
+      var data = await res.json();
+      if(!res.ok){ out.textContent = data.error || 'The dry run could not be made.'; return; }
+      out.innerHTML = planDryRunHtml(data);
+    } catch(e){
+      out.textContent = 'Network error. The dry run could not be made.';
+    }
+  }
+
   function exportAdminClubPaymentsCSV(){
     if(!adminClubPayments.length){ toast('No payments to export yet.'); return; }
     var clubName = (document.getElementById('adminClubDetailName').textContent || 'club').trim();
@@ -6769,10 +7843,9 @@ var usStates = ["Virginia"];
       var funded = 0, fronted = 0;
       athletes.forEach(function(a){
         var s = a.payment_status || 'unpaid';
-        if(['paid_full','bnpl_active','bnpl_complete'].includes(s)){
-          funded++;
-          fronted += Math.round(clubShareCents(Math.round(dues * 100), a.payment_method, data.club) / 100);
-        }
+        if(rosterFunded(s)) funded++;
+        // A plan counts by the payments made on it, paused or not.
+        fronted += Math.round(athleteShareCents(a, Math.round(dues * 100), data.club) / 100);
       });
 
       // Collected comes from stats returned by /club/:code
@@ -6795,18 +7868,18 @@ var usStates = ["Virginia"];
         return;
       }
       listEl.innerHTML = '';
-      var statusLabels = { paid_full:'Paid', bnpl_active:'BNPL Active', bnpl_complete:'Complete', unpaid:'Awaiting payment', defaulted:'Defaulted' };
+      var statusLabels = ROSTER_STATUS_LABELS;
       var adminTrashIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 011-1h4a1 1 0 011 1v2"/></svg>';
       var adminCheckIcon = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
 
       var byNameAdmin = function(a, b){ return (a.name||'').localeCompare(b.name||''); };
       var needsApprovalAdmin = athletes.filter(function(a){ return a.approval_status === 'pending'; }).sort(byNameAdmin);
-      var pendingAdmin = athletes.filter(function(a){ var s = a.payment_status||'unpaid'; return a.approval_status !== 'pending' && (s==='unpaid' || s==='defaulted'); }).sort(byNameAdmin);
-      var paidAdmin    = athletes.filter(function(a){ var s = a.payment_status||'unpaid'; return a.approval_status !== 'pending' && s!=='unpaid' && s!=='defaulted'; }).sort(byNameAdmin);
+      var pendingAdmin = athletes.filter(function(a){ return a.approval_status !== 'pending' && !rosterPaid(a.payment_status||'unpaid'); }).sort(byNameAdmin);
+      var paidAdmin    = athletes.filter(function(a){ return a.approval_status !== 'pending' && rosterPaid(a.payment_status||'unpaid'); }).sort(byNameAdmin);
 
       function buildRowAdmin(a){
         var status = a.payment_status || 'unpaid';
-        var isPaid = status !== 'unpaid' && status !== 'defaulted';
+        var isPaid = rosterPaid(status);
         var needsApproval = a.approval_status === 'pending';
         var row = document.createElement('div');
         row.className = 'roster-row';
@@ -6837,9 +7910,11 @@ var usStates = ["Virginia"];
           '<div class="roster-name-block">' +
             '<div class="roster-name">' + escapeHtml(a.name) + '</div>' +
             (a.parent_email ? '<div class="roster-age">' + escapeHtml(a.parent_email) + '</div>' : '') +
+            planProgressLine(a) +
           '</div>' +
           '<div class="roster-right">' +
             '<div class="status-pill ' + (isPaid ? 'status-paid' : 'status-unpaid') + '">' + (statusLabels[status] || 'Awaiting payment') + '</div>' +
+            (athleteOnPlan(a) ? '<div class="pay-method-tag">4 payments</div>' : '') +
           '</div>' +
           '<button class="roster-action-btn danger" title="Remove athlete">' + adminTrashIcon + '</button>';
         wireRosterRow(row, a, approveAthleteAdmin, deleteAthleteAdmin);
@@ -6916,11 +7991,13 @@ var usStates = ["Virginia"];
         var res = await fetch(WORKER_URL + '/athlete/' + athId);
         var data = await res.json();
         var status = data.athlete && data.athlete.payment_status;
-        if(status && status !== 'unpaid'){
-          var method = (status === 'bnpl_active' || status === 'bnpl_complete') ? 'bnpl' : 'full';
+        // A cancelled plan is not funded: the registration is unpaid again.
+        if(status && status !== 'unpaid' && status !== 'plan_cancelled'){
+          var method = (status === 'bnpl_active' || status === 'bnpl_complete') ? 'bnpl'
+            : (status === 'plan_active' || status === 'plan_paused') ? 'plan' : 'full';
           var payments = data.payments || [];
           var lastSucceeded = payments.filter(function(p){ return p.status === 'succeeded'; }).slice(-1)[0] || null;
-          return { method: method, payment: lastSucceeded };
+          return { method: method, payment: lastSucceeded, plan: method === 'plan' ? (data.plan || null) : null };
         }
       } catch(e){}
       if(i < tries - 1) await new Promise(function(r){ setTimeout(r, delayMs); });
@@ -6979,9 +8056,9 @@ var usStates = ["Virginia"];
     var funded = await pollAthleteFunded(athId, isBank ? 2 : 5, 1500);
     if(funded){
       await hydrateClubCache([localAthlete]);
-      recordAthletePayment(funded.method, state.selectedTermWeeks, funded.payment);
+      recordAthletePayment(funded.method, state.selectedTermWeeks, funded.payment, funded.plan);
       trackEvent('checkout_confirmed', { payment_type: funded.method });
-      showScreen(funded.method === 'bnpl' ? 'confirm-terms' : 'confirm-now', true);
+      showScreen(funded.method === 'full' ? 'confirm-now' : 'confirm-terms', true);
       return;
     }
 
@@ -7055,6 +8132,14 @@ var usStates = ["Virginia"];
         trackEvent('checkout_error', { payment_type: paymentType, stage: 'create_session', reason: data.reason || null });
         if(data.reason === 'bnpl_unavailable'){
           showDeclineScreen('unavailable');
+          return;
+        }
+        // This registration is on a 4-payment plan: show the plan.
+        if(data.reason === 'plan_running'){
+          athlete.paymentStatus = 'plan';
+          athlete.planState = athlete.planState === 'paused' ? 'paused' : 'active';
+          saveAthletes(state.athletes);
+          openPlanView(athlete);
           return;
         }
         if(errEl){ errEl.textContent = data.error || 'Unable to start checkout. Please try again.'; errEl.style.display = 'block'; }

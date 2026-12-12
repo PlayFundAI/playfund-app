@@ -29,6 +29,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { applicationFeeCents } from "./fees.js";
+import { planSchedule, planAmountAllowed, clubShareCents as planClubShareCents } from "./plan.js";
+import { todayInUS } from "./timing.js";
+import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_MIN_PAYMENT_CENTS, PLAN_TERMS_VERSION } from "./plan-config.js";
 
 const PAGE_NAME = "public/app/index.html";
 const page = readFileSync(new URL(`../${PAGE_NAME}`, import.meta.url), "utf8");
@@ -135,7 +138,7 @@ const decode = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&qu
 // the new name.
 const OWN_TAGS = new Set(["div", "span", "p", "b", "small", "button", "input", "option", "svg", "path", "circle", "line", "polyline", "rect"]);
 const OWN_ATTRS = new Set([
-  "class", "style", "title", "type", "placeholder", "value", "inputmode", "aria-label", "onclick", "oninput", "data-payout-for", "data-kind", "data-payment",
+  "class", "style", "title", "type", "placeholder", "value", "inputmode", "aria-label", "onclick", "oninput", "data-payout-for", "data-kind", "data-payment", "data-plan", "data-installment",
   "viewbox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin",
   "d", "cx", "cy", "r", "rx", "x", "y", "x1", "y1", "x2", "y2", "width", "height", "points"
 ]);
@@ -784,6 +787,783 @@ test("the club's share follows how the family paid, and matches the Worker's fee
   // $500 by card is $480.20 to the club, not the installment share.
   assert.equal(share(50000, "card", { fee_bps: 1000 }), 48020);
   assert.equal(share(50000, "us_bank_account", { fee_bps: 1000 }), 49100);
+});
+
+// ---------------------------------------------------------------------------
+// The 4-payment plan
+// ---------------------------------------------------------------------------
+
+const PLAN_OFFER = { enabled: true, max_amount_cents: PLAN_MAX_AMOUNT_CENTS, payments: PLAN_PAYMENTS, spacing_days: PLAN_SPACING_DAYS, terms_version: PLAN_TERMS_VERSION };
+// Noon in New York on 1 March 2026.
+const PLAN_DAY = new Date("2026-03-01T17:00:00Z");
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+// A parent's page with one athlete at a club, with or without the plan.
+function planPage({ offer = PLAN_OFFER, dues = 650, athlete: athleteFields = {}, answers = [] } = {}) {
+  const p = openPage({ answers: [...answers, [/^\/athlete\/ath_1$/, { data: { athlete: {} } }]] });
+  const fields = { name: "Riverside FC", teams: [team({ name: "U12", dues })] };
+  if (offer) fields.playfund_plan = offer;
+  p.app.clubCache.TESTCLB = club(fields);
+  p.app.state.athletes = [row({ id: "a1", supabaseId: "ath_1", name: "Sam", clubId: "club_1", teamId: "team_1", paymentStatus: null, history: null, plan: null, planState: null, planPaidCents: 0, ...athleteFields })];
+  p.app.state.activeAthleteId = "a1";
+  p.app.planNow = () => PLAN_DAY;
+  p.byId("declinePlanOption").style.display = "none";
+  return p;
+}
+const installments = (statuses, amount = 16250) => statuses.map((status, k) => ({
+  number: k + 1, amount_cents: amount, due_date: `2026-0${3 + Math.floor((1 + k * 14) / 31)}-${String(((1 + k * 14 - 1) % 31) + 1).padStart(2, "0")}`, status
+}));
+const fakeCheckout = (p) => {
+  const made = [];
+  p.app.getStripeClient = async () => ({
+    initEmbeddedCheckout: async (opts) => { made.push(opts.clientSecret); return { mount() {}, destroy() {} }; }
+  });
+  return made;
+};
+
+test("the plan's schedule on the page is the Worker's own", () => {
+  const p = openPage();
+  for (const cents of [200, 201, 203, 25000, 65000, 65001, 99999, 123457, PLAN_MAX_AMOUNT_CENTS]) {
+    for (const start of ["2026-01-01", "2026-02-20", "2026-12-25", "2028-02-16"]) {
+      assert.deepEqual(
+        plain(p.app.planScheduleFor(cents, start, PLAN_PAYMENTS, PLAN_SPACING_DAYS)).map((i) => [i.number, i.amount_cents, i.due_date]),
+        planSchedule(cents, start).map((i) => [i.number, i.amount_cents, i.due_date]),
+        `${cents} from ${start}`
+      );
+    }
+  }
+  // The day a plan starts is today in US Eastern time, either side of midnight.
+  for (const at of ["2026-03-01T04:59:00Z", "2026-03-01T05:01:00Z", "2026-07-04T03:59:00Z", "2026-07-04T04:01:00Z", "2026-12-31T23:30:00Z"]) {
+    assert.equal(p.app.planTodayInUS(new Date(at)), todayInUS(new Date(at)), at);
+  }
+  // Offered for exactly the amounts the Worker will take.
+  assert.equal(p.app.PLAN_MIN_PAYMENT_CENTS, PLAN_MIN_PAYMENT_CENTS);
+  assert.equal(p.app.PLAN_PAYMENTS, PLAN_PAYMENTS);
+  for (const cents of [1, 199, 200, 201, 65000, PLAN_MAX_AMOUNT_CENTS, PLAN_MAX_AMOUNT_CENTS + 1]) {
+    assert.equal(!!p.app.planOfferFor({ playfund_plan: PLAN_OFFER }, cents / 100), planAmountAllowed(cents), `${cents} cents`);
+  }
+  assert.equal(p.app.planOfferFor({}, 650), null, "no plan at a club that does not have it");
+  assert.equal(p.app.planOfferFor({ playfund_plan: { ...PLAN_OFFER, enabled: false } }, 650), null);
+  assert.equal(p.app.planOfferFor({ playfund_plan: { ...PLAN_OFFER, payments: 3 } }, 650), null, "the page only describes four payments");
+});
+
+test("decline screen: the plan is first when the club has it on, and absent when it does not", () => {
+  const on = planPage();
+  on.app.showDeclineScreen();
+  assert.equal(on.byId("declinePlanOption").style.display, "", "the plan is offered");
+  assert.equal(on.byId("declinePlanToday").textContent, "$162.50 today");
+  assert.equal(on.byId("declinePlanLater").textContent, "Then $162.50 on Mar 15, Mar 29 and Apr 12, charged automatically to your card.");
+  on.shown();
+
+  // Dues that do not split evenly: the extra cents are on the first payment.
+  const odd = planPage({ dues: 650.03 });
+  odd.app.showDeclineScreen();
+  assert.equal(odd.byId("declinePlanToday").textContent, "$162.53 today");
+  assert.equal(odd.byId("declinePlanLater").textContent, "Then $162.50 on Mar 15, Mar 29 and Apr 12, charged automatically to your card.");
+
+  for (const [what, options] of [
+    ["the club has the plan off", { offer: null }],
+    ["the dues are over the plan's limit", { dues: PLAN_MAX_AMOUNT_CENTS / 100 + 1 }]
+  ]) {
+    const off = planPage(options);
+    off.app.showDeclineScreen();
+    assert.equal(off.byId("declinePlanOption").style.display, "none", `no plan when ${what}`);
+    assert.equal(off.byId("declinePlanToday").textContent, "", `nothing about the plan when ${what}`);
+    off.app.openPlanTerms();
+    assert.equal(off.byId("planTermsSchedule").innerHTML, "", `no terms screen when ${what}`);
+    off.shown();
+  }
+});
+
+test("plan terms: the schedule, and the button waits for the box and an email", async () => {
+  const p = planPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: true } } }]] });
+  p.app.clubCache.TESTCLB.name = typed("club_name");
+  p.app.state.athletes[0].name = typed("athlete_name");
+  p.app.openPlanTerms();
+  await p.settle();
+  const shown = p.shown();
+  for (const text of ["Payment 1 of 4", "Payment 4 of 4", "$162.50", "Today", "Upcoming", "March 15, 2026", "April 12, 2026"]) {
+    assert.ok(shown.some((s) => s.includes(text)), `the schedule shows ${text}`);
+  }
+  assert.ok(!shown.some((s) => /klarna/i.test(s)), "the plan's schedule does not name the installment provider");
+  assert.equal(p.byId("planTermsOwed").textContent, `These payments are owed to ${typed("club_name")}. PlayFund collects them for the club.`);
+  assert.ok(p.byId("planTermsSub").textContent.includes(typed("athlete_name")));
+  assert.equal(p.byId("planEmailWrap").style.display, "none", "no email is asked for when one is on record");
+
+  const button = p.byId("planStartBtn");
+  const box = p.byId("planAgreeBox");
+  assert.equal(box.checked, false, "the box starts unticked");
+  assert.equal(button.disabled, true, "the button waits for the box");
+  box.checked = true; p.app.updatePlanAgree();
+  assert.equal(button.disabled, false);
+  box.checked = false; p.app.updatePlanAgree();
+  assert.equal(button.disabled, true);
+
+  // Pressing without the box sends nothing.
+  await p.app.submitPlanTerms();
+  assert.equal(p.byId("planTermsError").textContent, "Please tick the box to agree to the plan before you pay.");
+  p.shown();
+
+  // No parent email on record: an address is needed too.
+  const e = planPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: false } } }]] });
+  e.app.openPlanTerms();
+  await e.settle();
+  assert.equal(e.byId("planEmailWrap").style.display, "", "the email field is shown");
+  e.byId("planAgreeBox").checked = true; e.app.updatePlanAgree();
+  assert.equal(e.byId("planStartBtn").disabled, true, "the box alone is not enough");
+  for (const bad of ["", "pat", "pat@", "pat@home", "<pat@home.invalid>", "pat @home.invalid"]) {
+    e.byId("planEmailInput").value = bad; e.app.updatePlanAgree();
+    assert.equal(e.byId("planStartBtn").disabled, true, `"${bad}" is not an address`);
+  }
+  e.byId("planEmailInput").value = " pat@home.invalid "; e.app.updatePlanAgree();
+  assert.equal(e.byId("planStartBtn").disabled, false);
+  e.shown();
+});
+
+test("plan terms: agreeing starts the plan and opens checkout for the first payment", async () => {
+  const sent = [];
+  const p = planPage({ answers: [
+    [/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: false } } }],
+    [/^\/athlete\/ath_1\/plan$/, ({ init }) => { sent.push([init.method, JSON.parse(init.body)]); return { data: { client_secret: "cs_placeholder", plan: {} } }; }]
+  ] });
+  const made = fakeCheckout(p);
+  p.app.openPlanTerms();
+  await p.settle();
+  p.byId("planAgreeBox").checked = true;
+  p.byId("planEmailInput").value = "pat@home.invalid";
+  await p.app.submitPlanTerms();
+  assert.deepEqual(sent, [["POST", { agree: true, terms_version: PLAN_TERMS_VERSION, parent_email: "pat@home.invalid" }]]);
+  assert.deepEqual(made, ["cs_placeholder"], "checkout is mounted with the Worker's secret");
+  assert.equal(p.byId("embeddedCheckoutTitle").textContent, "Pay first payment");
+  p.shown();
+
+  // With an email on record, none is sent.
+  sent.length = 0;
+  const q = planPage({ answers: [
+    [/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: true } } }],
+    [/^\/athlete\/ath_1\/plan$/, ({ init }) => { sent.push(JSON.parse(init.body)); return { data: { client_secret: "cs_placeholder" } }; }]
+  ] });
+  fakeCheckout(q);
+  q.app.openPlanTerms();
+  await q.settle();
+  q.byId("planAgreeBox").checked = true;
+  await q.app.submitPlanTerms();
+  assert.deepEqual(sent, [{ agree: true, terms_version: PLAN_TERMS_VERSION }]);
+  q.shown();
+});
+
+test("plan terms: every refusal is a kind sentence with a way forward, and two of them say no more than that", async () => {
+  const refuse = async (reason, status = 409) => {
+    const p = planPage({ answers: [
+      [/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: true } } }],
+      [/^\/athlete\/ath_1\/plan$/, { status, data: { error: typed("worker_error"), reason } }]
+    ] });
+    const made = fakeCheckout(p);
+    p.app.openPlanTerms();
+    await p.settle();
+    p.byId("planAgreeBox").checked = true;
+    await p.app.submitPlanTerms();
+    p.shown();
+    assert.deepEqual(made, [], `${reason}: no checkout is opened`);
+    const text = p.byId("planTermsError").textContent;
+    assert.ok(!text.includes("ZQX"), `${reason}: the Worker's own words are not shown`);
+    assert.ok(!text.includes("—"), `${reason}: no dash`);
+    assert.equal(p.byId("planStartBtn").textContent, "Pay first payment");
+    return { p, text, ways: p.byId("planTermsWays").style.display === "" };
+  };
+  const expected = {
+    consent_required: [/tick the box/, false],
+    terms_changed: [/reload the page/, false],
+    athlete_pending: [/club still needs to confirm/, false],
+    plan_unavailable: [/isn't available right now\. You can still pay in full, or ask your club/, true],
+    plan_capacity: [/isn't available right now\. You can still pay in full, or ask your club/, true],
+    club_not_ready: [/isn't ready to take payments yet\. Nothing has been charged/, true],
+    plan_amount: [/isn't available for this amount\. You can still pay in full, or ask your club/, true],
+    already_paid: [/already paid/, false],
+    email_required: [/enter your email/, false],
+    plan_exists: [/already has a 4-payment plan/, false],
+    family_plan_paused: [/plan that is paused.*You can still pay in full, or ask your club/, true]
+  };
+  const said = {};
+  for (const [reason, [pattern, ways]] of Object.entries(expected)) {
+    const r = await refuse(reason);
+    assert.match(r.text, pattern, reason);
+    assert.equal(r.ways, ways, `${reason}: the buttons to pay in full or ask the club`);
+    said[reason] = r.text;
+    if (reason === "email_required") assert.equal(r.p.byId("planEmailWrap").style.display, "", "the email field appears");
+    if (reason === "plan_exists") assert.equal(r.p.app.state.athletes[0].paymentStatus, "plan", "the athlete is known to be on a plan");
+  }
+  // Every reason the Worker gives is covered here.
+  const workerSource = readFileSync(new URL("./index.js", import.meta.url), "utf8");
+  const reasons = new Set([...workerSource.matchAll(/\brefuse\([^\n]*?,\s*"([a-z_]+)"/g)].map((m) => m[1]));
+  assert.ok(reasons.size >= 10, "the Worker's reasons for refusing a plan were found");
+  for (const reason of reasons) assert.ok(reason in expected, `the page has a sentence for "${reason}"`);
+  for (const reason of Object.keys(expected)) assert.ok(reasons.has(reason), `the Worker still gives "${reason}"`);
+  // Full or switched off: the same words, and nothing about why.
+  assert.equal(said.plan_capacity, said.plan_unavailable);
+  assert.ok(!/limit|full|capacity|ceiling|too many|turned off|switched/i.test(said.plan_capacity.replace("pay in full", "")), "it does not say why");
+  // A reason the page does not know, a failure with no reason, and no network.
+  for (const reason of ["something_new", undefined]) {
+    const r = await refuse(reason, 500);
+    assert.match(r.text, /couldn't set up the plan just now\. Nothing has been charged/);
+    assert.equal(r.ways, true);
+  }
+  const down = planPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: {} } }], [/^\/athlete\/ath_1\/plan$/, () => { throw new Error("offline"); }]] });
+  down.app.openPlanTerms();
+  await down.settle();
+  down.byId("planAgreeBox").checked = true;
+  await down.app.submitPlanTerms();
+  assert.match(down.byId("planTermsError").textContent, /Network error\. Nothing has been charged/);
+});
+
+test("plan confirmation: the plan's own schedule, and nothing about the installment provider", () => {
+  const p = planPage();
+  p.app.recordAthletePayment("plan", null, null, { status: "active", installments: installments(["paid", "due", "due", "due"]) });
+  const shown = p.shown();
+  for (const text of ["Payment 1 of 4", "Paid", "Payment 4 of 4", "Upcoming", "$162.50", "March 15, 2026"]) {
+    assert.ok(shown.some((s) => s.includes(text)), `the confirmation shows ${text}`);
+  }
+  const sub = p.byId("confirmTermsSub").textContent;
+  assert.equal(sub, "Riverside FC is paid as each payment is made. Here are your four payments.");
+  assert.ok(!/klarna|paid in full/i.test(sub + shown.join(" ")));
+  assert.equal(p.byId("confirmTermsRemindMore").textContent, " You can pay early or change your card from that message.");
+  assert.equal(p.app.state.athletes[0].paymentStatus, "plan");
+
+  // Installments keep their own line after the reminder promise.
+  p.app.recordAthletePayment("bnpl", null, row({ created_at: "2026-01-02T00:00:00Z" }));
+  assert.equal(p.byId("confirmTermsRemindMore").textContent, " You can update your card or move a date from that message.");
+
+  // Whatever the Worker sends for a plan is shown as text.
+  const t = planPage();
+  t.app.recordAthletePayment("plan", null, null, { status: typed("plan_status"), installments: [row({ due_date: typedDate("due_date") }), row({ status: "paid", due_date: typedDate("paid_date") })] });
+  const typedShown = t.shown();
+  for (const field of ["number", "amount_cents", "status"]) showsAsTyped(typedShown, typed(field), field);
+  showsAsTyped(typedShown, typedDate("due_date"), "a date the page could not read");
+});
+
+test("after checkout, a plan is read from the Worker as a plan", async () => {
+  for (const [status, method] of [["plan_active", "plan"], ["plan_paused", "plan"], ["bnpl_active", "bnpl"], ["paid_full", "full"]]) {
+    const p = openPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { payment_status: status }, payments: [], plan: { status: "active", installments: [] } } }]] });
+    const funded = await p.app.pollAthleteFunded("ath_1", 1, 0);
+    assert.equal(funded.method, method, status);
+    assert.equal(!!funded.plan, method === "plan");
+  }
+  for (const status of ["unpaid", "plan_cancelled"]) {
+    const p = openPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { payment_status: status }, payments: [] } }]] });
+    assert.equal(await p.app.pollAthleteFunded("ath_1", 1, 0), null, `${status} is not funded`);
+  }
+});
+
+test("status sync: plan statuses become a plan, and a cancelled plan is unpaid again", async () => {
+  for (const [status, paymentStatus, planState] of [
+    ["plan_active", "plan", "active"], ["plan_paused", "plan", "paused"], ["plan_cancelled", null, "cancelled"],
+    ["paid_full", "full", null], ["bnpl_active", "bnpl", null], ["unpaid", null, null]
+  ]) {
+    const p = planPage({ answers: [[/^\/athletes\/status/, { data: { statuses: [{ id: "ath_1", payment_status: status }] } }]] });
+    await p.app.syncPaymentStatuses(p.app.state.athletes);
+    const a = p.app.state.athletes[0];
+    assert.equal(a.paymentStatus, paymentStatus, status);
+    assert.equal(a.planState || null, planState, status);
+    assert.equal(p.app.athletePlanState(a), planState, status);
+    // The history kept for a plan never borrows the installment provider's rows.
+    if (paymentStatus === "plan") assert.ok(!/klarna/i.test(JSON.stringify(a.history)), "a plan's history does not name the installment provider");
+  }
+  // An athlete loaded from a parent's account carries the Worker's own names.
+  const p = openPage();
+  for (const [raw, planState] of [["plan_active", "active"], ["plan_paused", "paused"], ["plan_cancelled", "cancelled"], ["paid_full", null], ["unpaid", null]]) {
+    assert.equal(p.app.athletePlanState({ paymentStatus: raw }), planState, raw);
+  }
+});
+
+test("plan view: active, paused, complete and cancelled", async () => {
+  const view = async (status, statuses, { session = false, links = null, typedPlan = false } = {}) => {
+    const plan = typedPlan ? { status, installments: [row({ due_date: typedDate("due_date") })] } : { status, installments: installments(statuses) };
+    const answers = [[/^\/athlete\/ath_1$/, { data: { athlete: { payment_status: status === "paused" ? "plan_paused" : status === "complete" ? "paid_full" : "plan_active" }, payments: [], plan } }]];
+    if (links) answers.unshift([/^\/athlete\/ath_1\/plan-links$/, ({ init }) => (links === "not yours" ? { status: 403, data: { error: "no" } } : init.headers.Authorization === "Bearer parent-session" ? { data: links } : { status: 401, data: { error: "no" } })]);
+    const p = planPage({ athlete: { paymentStatus: "plan", planState: status === "paused" ? "paused" : "active" }, answers });
+    if (session) p.app.sessionStorage.setItem(p.app.PARENT_SESSION_KEY, JSON.stringify({ access_token: "parent-session" }));
+    p.app.openAthleteDetail("a1");
+    await p.settle();
+    return { p, shown: p.shown(), has: (text) => p.shown().some((s) => s.includes(text)) };
+  };
+  const W = "https://playfund-api.invalid";
+
+  const active = await view("active", ["paid", "paid", "due", "due"]);
+  assert.equal(active.p.byId("planViewTitle").textContent, "Sam's payment plan");
+  for (const text of ["Payment 1 of 4", "Paid", "Payment 3 of 4", "Upcoming", "$162.50"]) assert.ok(active.has(text), text);
+  assert.ok(!active.shown.some((s) => /klarna/i.test(s)));
+  assert.equal(active.p.byId("planViewNotice").style.display, "none");
+  assert.match(active.p.byId("planViewNote").textContent, /remind you 2 days before each payment/);
+  // No account on this device: no links, and the parent is pointed to the email.
+  assert.equal(active.p.byId("planViewActions").style.display, "none");
+  assert.equal(active.p.byId("planViewLinkNote").style.display, "");
+
+  const failing = await view("active", ["paid", "failed_retrying", "due", "due"]);
+  assert.ok(failing.has("Didn't go through"));
+  assert.match(failing.p.byId("planViewNotice").textContent, /payment of \$162\.50 due Mar 15 didn't go through\. We will try the card again/);
+
+  const paused = await view("paused", ["paid", "missed", "due", "due"]);
+  assert.ok(paused.has("Missed"));
+  assert.equal(paused.p.byId("planViewNotice").textContent, "This plan is paused. The payment of $162.50 that was due Mar 15 has not been made. Once it is paid, the plan picks up again.");
+  assert.match(paused.p.byId("planViewNote").textContent, /Automatic charges have stopped while the plan is paused\. Your club can see that it is paused\./);
+  assert.equal(paused.p.app.state.athletes[0].planState, "paused");
+
+  const complete = await view("complete", ["paid", "paid", "paid", "paid"]);
+  assert.equal(complete.p.byId("planViewNote").textContent, "All four payments are made. Nothing else is due.");
+  assert.equal(complete.p.byId("planViewLinkNote").style.display, "none", "nothing to pay on a finished plan");
+  assert.equal(complete.p.app.state.athletes[0].paymentStatus, "full");
+
+  // The parent signed in to the athlete's account gets the Worker's links.
+  const worker = active.p.app.WORKER_URL;
+  const links = { pay_url: `${worker}/plan/pay?p=plan_1&i=2&sig=placeholder`, pay_number: 2, card_url: `${worker}/plan/card?p=plan_1&sig=placeholder` };
+  const signedIn = await view("paused", ["paid", "missed", "due", "due"], { session: true, links });
+  assert.equal(signedIn.p.byId("planViewActions").style.display, "");
+  assert.equal(signedIn.p.byId("planViewLinkNote").style.display, "none");
+  signedIn.p.app.openPlanLink("pay");
+  assert.equal(signedIn.p.app.location.href, links.pay_url, "Pay now opens the Worker's link in this tab");
+  signedIn.p.app.openPlanLink("card");
+  assert.equal(signedIn.p.app.location.href, links.card_url);
+  // A link that is not one of the Worker's plan pages is never opened.
+  const elsewhere = await view("active", ["paid", "due", "due", "due"], { session: true, links: { pay_url: `${W}/plan/pay`, card_url: "javascript:alert(1)" } });
+  assert.equal(elsewhere.p.byId("planViewActions").style.display, "none");
+  elsewhere.p.app.openPlanLink("pay");
+  assert.equal(elsewhere.p.app.location.href, undefined);
+  // Signed in, but the Worker says the athlete is not on this account.
+  const notMine = await view("active", ["paid", "due", "due", "due"], { session: true, links: "not yours" });
+  assert.equal(notMine.p.byId("planViewActions").style.display, "none");
+
+  // Whatever the Worker sends is shown as text.
+  const odd = await view(typed("plan_status"), [], { typedPlan: true });
+  for (const field of ["number", "amount_cents", "status"]) showsAsTyped(odd.shown, typed(field), field);
+
+  // Payment history and the payment screen show the plan, not the installment provider.
+  active.p.app.openPaymentHistory();
+  active.p.app.openPaymentMgmt();
+  await active.p.settle();
+  assert.ok(!active.p.shown().some((s) => /klarna/i.test(s)));
+  assert.ok(active.p.shown().some((s) => s.includes("Payment 2 of 4")));
+
+  // Cancelled: the normal payment choices, and one line saying what was paid.
+  const cancelled = planPage({
+    athlete: { planState: "cancelled" },
+    answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { payment_status: "plan_cancelled", family_paid_elsewhere_cents: 0 }, payments: [
+      { status: "succeeded", installment_number: 1, amount_cents: 16250 }, { status: "succeeded", installment_number: 2, amount_cents: 16250 },
+      { status: "failed", installment_number: 3, amount_cents: 16250 }, { status: "succeeded", installment_number: null, amount_cents: 99900 }
+    ] } }]]
+  });
+  cancelled.app.openAthleteDetail("a1");
+  await cancelled.settle();
+  cancelled.shown();
+  assert.equal(cancelled.byId("planCancelledNote").style.display, "");
+  assert.equal(cancelled.byId("planCancelledNote").textContent,
+    "The 4-payment plan for this registration has ended. $325.00 was already paid on it. The choices below are for the full season dues. To ask about what was already paid, contact your club or admin@playfundai.com.");
+  assert.equal(cancelled.byId("planViewTitle").textContent, "", "the plan view is not opened for a cancelled plan");
+  const never = planPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: {} } }]] });
+  never.app.openAthleteDetail("a1");
+  await never.settle();
+  assert.equal(never.byId("planCancelledNote").style.display, "none", "no note for an athlete who never had a plan");
+
+  // A plan the Worker says is over sends the parent on to the payment choices.
+  const over = planPage({ athlete: { paymentStatus: "plan", planState: "active" }, answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { payment_status: "plan_cancelled" }, payments: [] } }]] });
+  over.app.openAthleteDetail("a1");
+  await over.settle();
+  over.shown();
+  assert.equal(over.app.state.athletes[0].paymentStatus, null);
+  assert.equal(over.app.athletePlanState(over.app.state.athletes[0]), "cancelled");
+
+  // Paying in full while a plan is running opens the plan instead.
+  const running = planPage({ answers: [
+    [/^\/athlete\/ath_1\/checkout$/, { status: 409, data: { error: "x", reason: "plan_running" } }],
+    [/^\/athlete\/ath_1$/, { data: { athlete: { payment_status: "plan_active" }, payments: [], plan: { status: "active", installments: installments(["paid", "due", "due", "due"]) } } }]
+  ] });
+  await running.app.openStripeCheckout("full");
+  await running.settle();
+  running.shown();
+  assert.equal(running.byId("planViewTitle").textContent, "Sam's payment plan");
+});
+
+// Club screens: a roster with one athlete in each plan state.
+const planFigures = (status, paid) => ({ status, payments: 4, paid_count: paid, paid_cents: paid * 12500, club_share_paid_cents: paid * planClubShareCents(12500, 800) });
+const planRoster = () => [
+  athlete({ id: "p_active", name: "Active Plan", payment_status: "plan_active", payment_method: "card", plan: planFigures("active", 2) }),
+  athlete({ id: "p_paused", name: "Paused Plan", payment_status: "plan_paused", payment_method: "card", plan: planFigures("paused", 1) }),
+  athlete({ id: "p_cancelled", name: "Cancelled Plan", payment_status: "plan_cancelled", payment_method: "card", plan: undefined }),
+  athlete({ id: "p_done", name: "Finished Plan", payment_status: "paid_full", payment_method: "card", plan: planFigures("complete", 4) }),
+  athlete({ id: "p_card", name: "Card Payer", payment_status: "paid_full", payment_method: "card", plan: undefined })
+];
+
+test("club screens: plan labels, the three rows, and the club's share of the payments made", async () => {
+  const p = openPage({ answers: [[/stripe-status$/, { data: { charges_enabled: true, connected: true } }]] });
+  const share = planClubShareCents(12500, 800);
+  assert.equal(share, 11500, "8% of a $125 payment stays with PlayFund");
+  // 2 of 4 paid: the club's share is of those two payments, not of the dues.
+  assert.equal(p.app.athleteShareCents(planRoster()[0], 50000, { fee_bps: 800 }), 2 * share);
+  assert.equal(p.app.athleteShareCents(planRoster()[1], 50000, { fee_bps: 800 }), share, "a paused plan's payments still count");
+  assert.equal(p.app.athleteShareCents(planRoster()[2], 50000, { fee_bps: 800 }), 0);
+  assert.equal(p.app.athleteShareCents(planRoster()[3], 50000, { fee_bps: 800 }), 4 * share, "a finished plan is four plan payments, not one card payment");
+  assert.equal(p.app.athleteShareCents(planRoster()[4], 50000, { fee_bps: 800 }), 50000 - applicationFeeCents(50000, "card"));
+  assert.equal(p.app.athleteShareCents(athlete({ payment_status: "plan_active", plan: undefined }), 50000, {}), 0, "no figures, nothing counted");
+  assert.deepEqual(plain(p.app.ROSTER_STATUS_LABELS), {
+    paid_full: "Paid", bnpl_active: "BNPL Active", bnpl_complete: "Complete", unpaid: "Awaiting payment", defaulted: "Defaulted",
+    plan_active: "Plan active", plan_paused: "Plan paused", plan_cancelled: "Awaiting payment"
+  });
+
+  // Overview: active and finished plans and the card payer are funded, the
+  // paused plan needs another option, the cancelled one is still deciding.
+  p.app.state.club = club({ teams: [team({ dues: 500, athletes: planRoster() })] });
+  p.app.openClubOverview();
+  await p.settle();
+  p.shown();
+  const cardShare = 50000 - applicationFeeCents(50000, "card");
+  const dollars = (cents) => "$" + Math.round(cents / 100).toLocaleString();
+  assert.equal(p.byId("bucketFundedCount").textContent, "3 athletes");
+  assert.equal(p.byId("bucketFundedAmt").textContent, dollars(2 * share + 4 * share + cardShare));
+  assert.equal(p.byId("bucketDefaultedCount").textContent, "1 athlete");
+  assert.equal(p.byId("bucketDefaultedAmt").textContent, "$375", "what is still unpaid on the paused plan");
+  assert.equal(p.byId("bucketPendingCount").textContent, "1 athlete");
+  assert.equal(p.byId("bucketPendingAmt").textContent, "$500");
+  assert.equal(p.byId("overviewPayoutAmt").textContent, dollars(7 * share + cardShare), "the club's share so far includes the paused plan's payment");
+
+  // Roster: label, "2 of 4 paid" and the "4 payments" tag.
+  p.app.state.team = p.app.state.club.teams[0];
+  p.app.openRoster();
+  p.shown();
+  const rows = Object.fromEntries(p.byId("rosterList").children.filter((c) => c.innerHTML).map((r) => [r.innerHTML.match(/roster-name">([^<]*)/)[1], r.innerHTML]));
+  assert.match(rows["Active Plan"], /Plan active/);
+  assert.match(rows["Active Plan"], /2 of 4 paid/);
+  assert.match(rows["Active Plan"], /pay-method-tag">4 payments</);
+  assert.match(rows["Active Plan"], /status-paid/);
+  assert.match(rows["Paused Plan"], /Plan paused/);
+  assert.match(rows["Paused Plan"], /1 of 4 paid/);
+  assert.match(rows["Paused Plan"], /status-unpaid/);
+  assert.match(rows["Cancelled Plan"], /Awaiting payment/);
+  assert.ok(!/of 4 paid|4 payments/.test(rows["Cancelled Plan"]));
+  assert.match(rows["Finished Plan"], /4 of 4 paid/);
+  assert.ok(!/of 4 paid|4 payments/.test(rows["Card Payer"]));
+  assert.equal(p.byId("statFundedFraction").textContent, "3/5");
+  assert.equal(p.byId("statCollected").textContent, dollars(7 * share + cardShare));
+
+  // The unused summary agrees.
+  const summary = p.app.teamSummary(p.app.state.club, p.app.state.club.teams[0]);
+  assert.equal(summary.fundedCount, 3);
+
+  // CSV: the same labels, and the plan as the method.
+  let csv = "";
+  p.app.Blob = function (parts) { csv = parts.join(""); };
+  p.app.URL = { createObjectURL: () => "blob:x", revokeObjectURL() {} };
+  p.app.exportRosterCSV();
+  const line = (name) => csv.split("\n").find((l) => l.startsWith(name));
+  assert.match(line("Active Plan"), /,Plan active,4 payments \(2 of 4 paid\),/);
+  assert.match(line("Paused Plan"), /,Plan paused,4 payments \(1 of 4 paid\),/);
+  assert.match(line("Cancelled Plan"), /,Awaiting payment,Card,/);
+  assert.match(line("Card Payer"), /,Paid in Full,Card,/);
+
+  // Team admin's roster and the staff's roster: the same labels and figures.
+  const live = club({ teams: [team({ dues: 500, athletes: planRoster() })] });
+  const ta = openPage({ answers: [[/^\/club\/TESTCLB$/, { data: { club: live, stats: {} } }]] });
+  await ta.app.openTeamAdminView({ access_token: "placeholder-session", user: row({ team: row({ id: "team_1" }), club: row({ code: "TESTCLB" }) }) });
+  ta.shown();
+  const taRows = ta.byId("teamAdminRosterList").children.map((c) => c.innerHTML).join("\n");
+  for (const text of ["Plan active", "Plan paused", "2 of 4 paid", "1 of 4 paid", "4 of 4 paid", ">4 payments<"]) assert.ok(taRows.includes(text), `team admin roster: ${text}`);
+  assert.equal(ta.byId("teamAdminFundedCount").textContent, 3);
+
+  const staff = openPage({ answers: [[/^\/club\/TESTCLB$/, { data: { club: live, stats: {} } }]] });
+  staff.app.adminSession = "placeholder-session";
+  await staff.app.openAdminTeamRoster(live, live.teams[0]);
+  staff.shown();
+  const staffRows = staff.byId("adminRosterList").children.map((c) => c.innerHTML).join("\n");
+  for (const text of ["Plan active", "Plan paused", "2 of 4 paid", "1 of 4 paid", ">4 payments<"]) assert.ok(staffRows.includes(text), `staff roster: ${text}`);
+  assert.equal(staff.byId("adminRosterFunded").textContent, "3/5");
+  assert.equal(staff.byId("adminRosterFronted").textContent, "$" + (2 * 115 + 115 + 4 * 115 + Math.round(cardShare / 100)).toLocaleString());
+
+  // A roster figure that is not what the Worker sends is shown as text.
+  const odd = openPage();
+  odd.app.state.club = club({ teams: [team({ athletes: [athlete({ payment_status: "plan_active", plan: row({}) })] })] });
+  odd.app.state.team = odd.app.state.club.teams[0];
+  odd.app.openRoster();
+  showsAsTyped(odd.shown(), typed("paid_count"), "the count of payments made");
+});
+
+// Staff screens.
+const staffPlan = (fields = {}) => row({
+  id: "plan_1", status: "active", athlete_name: typed("plan_athlete"), parent_email: typed("plan_email"),
+  outstanding_cents: 48750, date_moved_at: null,
+  installments: [
+    row({ id: "inst_1", number: 1, amount_cents: 16250, due_date: "2026-03-01", status: "paid", attempt_state: null, shortfall_sent_cents: 0 }),
+    row({ id: typed("inst_id"), due_date: typedDate("plan_due"), status: "due", attempt_state: null, shortfall_sent_cents: 0 }),
+    row({ id: "inst_3", number: 3, amount_cents: 16250, due_date: "2026-03-29", status: "due", attempt_state: typed("attempt_state"), shortfall_sent_cents: 5 }),
+    row({ id: "inst_4", number: 4, amount_cents: 16250, due_date: "2026-04-12", status: "missed", attempt_state: null, shortfall_sent_cents: 0 })
+  ], ...fields
+});
+const shortfallData = (fields = {}) => ({
+  cap_cents: 250000, sent_cents: 14950, left_cents: 14950, capped: false,
+  installments: [
+    row({ installment_id: "inst_4", number: 4, amount_cents: 16250, due_date: "2026-04-12", club_share_cents: 14950, sent_cents: 0, left_cents: 14950, owed_cents: 14950, athlete_name: typed("short_athlete") }),
+    row({ installment_id: "inst_9", club_share_cents: 14950, sent_cents: 14950, left_cents: 0, owed_cents: 0, due_date: typedDate("short_due"), athlete_name: null }),
+    row({ installment_id: "inst_8", club_share_cents: 14950, sent_cents: 0, left_cents: 0, owed_cents: 0, due_date: "2026-04-12" })
+  ],
+  owed_after_late_payment_cents: 2000,
+  late: [row({ installment_id: typed("late_id"), number: 2, amount_cents: 16250, due_date: "2026-03-15", club_share_cents: 14950, sent_cents: 12950, late_sent_cents: 0, owed_cents: 2000, athlete_name: typed("late_athlete") })],
+  ...fields
+});
+function staffPlanPage(extra = [], clubFields = {}) {
+  const p = openPage({ answers: [
+    ...extra,
+    [/^\/admin\/clubs\/club_1\/payments$/, { data: { payments: [] } }],
+    [/^\/admin\/clubs\/club_1\/cashback$/, { status: 500, data: { error: "not read" } }],
+    [/^\/admin\/clubs\/club_1\/plans$/, { data: { plans: [staffPlan(), staffPlan({ id: typed("plan_id"), status: "paused", date_moved_at: "2026-03-02T00:00:00Z", parent_email: null, athlete_name: null }), staffPlan({ status: typed("plan_status"), outstanding_cents: typed("outstanding") })], outstanding_cents: 48750, more: true } }],
+    [/^\/admin\/clubs\/club_1\/shortfall$/, { data: shortfallData() }]
+  ] });
+  p.app.adminSession = "placeholder-session";
+  p.app.ask = async () => true;
+  p.app.openAdminClubDetail(staffClub({ playfund_plan_enabled: true, plan_count: 2, ...clubFields }));
+  return p;
+}
+// A button in a row the page drew, with the boxes and message line it finds.
+const rowButton = (attrs, boxes) => {
+  const message = { textContent: "", style: {} };
+  const block = { querySelector: (selector) => (selector in boxes ? boxes[selector] : /msg$/.test(selector) ? message : null) };
+  return { message, button: { disabled: false, getAttribute: (name) => attrs[name], closest: () => block } };
+};
+
+test("staff: a club's plan switch, its plans and its shortfall", async () => {
+  const p = staffPlanPage();
+  await p.settle();
+  const shown = p.shown();
+  for (const field of ["plan_athlete", "plan_email", "plan_status", "outstanding", "attempt_state", "short_athlete", "late_athlete", "number", "amount_cents"]) showsAsTyped(shown, typed(field), field);
+  for (const field of ["plan_due", "short_due"]) showsAsTyped(shown, typedDate(field), field);
+  showsAsTyped(shown, typed("inst_id"), "an installment's id, as an attribute");
+  showsAsTyped(shown, typed("plan_id"), "a plan's id, as an attribute");
+  showsAsTyped(shown, typed("late_id"), "a late installment's id, as an attribute");
+  assert.equal(p.byId("adminDetailPlanState").textContent, "On");
+  assert.equal(p.byId("adminDetailPlanBtn").textContent, "Turn off");
+
+  const plansHtml = p.byId("adminClubPlansList").innerHTML;
+  const [, first, second, third] = plansHtml.split('<div class="roster-row">');
+  // The first plan is active and has not used its move: only the payment
+  // that is due and has not been tried can be moved.
+  assert.equal(first.split("movePlanDate").length - 1, 1, "one payment can be moved");
+  assert.ok(first.includes("cancelPlanStaff"), "a running plan can be cancelled");
+  assert.ok(first.includes("shortfall sent") && first.includes("Missed") && first.includes("Paid"));
+  assert.ok(!second.includes("movePlanDate") && second.includes("cancelPlanStaff"), "a paused plan can be cancelled, and no date on it moved");
+  assert.ok(!third.includes("movePlanDate") && !third.includes("cancelPlanStaff"), "a plan that is not running has neither");
+  assert.ok(second.includes("No parent email") && second.includes("date move used"));
+  assert.ok(plansHtml.includes("running plans: $487.50.") && plansHtml.includes("Only the newest 3 plans are shown."));
+
+  const shortHtml = p.byId("adminClubShortfallList").innerHTML;
+  assert.ok(shortHtml.includes("Owed to the club now: $149.50. Sent so far: $149.50. Left under the club limit: $2,350.50 of $2,500.00. Still owed on payments the parent has since made: $20.00."));
+  assert.equal(shortHtml.split("markShortfallSent").length - 1, 2, "one missed payment and one late remainder can be marked");
+  assert.ok(shortHtml.includes(">Mark sent<") && shortHtml.includes(">Mark remainder sent<"));
+  assert.ok(shortHtml.includes('value="149.50"') && shortHtml.includes('value="20.00"'), "the amount box starts at what is owed");
+  assert.ok(shortHtml.includes("Over the limit") && shortHtml.includes("Nothing can be sent for this payment under the club limit."));
+  assert.ok(!/guarantee/i.test(plansHtml + shortHtml));
+
+  // A club with the plan off and no plans: fixed sentences, and nothing is asked of the Worker.
+  const off = openPage({ answers: [[/payments$/, { data: { payments: [] } }], [/cashback$/, { status: 500, data: { error: "not read" } }]] });
+  off.app.adminSession = "placeholder-session";
+  off.app.openAdminClubDetail(staffClub({ playfund_plan_enabled: false, plan_count: 0 }));
+  await off.settle();
+  off.shown();
+  assert.equal(off.byId("adminDetailPlanState").textContent, "Off");
+  assert.equal(off.byId("adminDetailPlanBtn").textContent, "Turn on");
+  assert.equal(off.byId("adminClubPlansList").innerHTML, '<p style="font-size:12.5px; color:var(--ink-soft);">No payment plans at this club.</p>');
+
+  // Empty lists, a capped club, and the Worker's errors as text.
+  const empty = staffPlanPage([
+    [/^\/admin\/clubs\/club_1\/plans$/, { data: { plans: [], outstanding_cents: 0 } }],
+    [/^\/admin\/clubs\/club_1\/shortfall$/, { data: shortfallData({ installments: [], late: [], owed_after_late_payment_cents: 0, capped: true, cap_cents: typed("cap"), sent_cents: typed("sent"), left_cents: typed("left") }) }]
+  ]);
+  await empty.settle();
+  const emptyShown = empty.shown();
+  for (const field of ["cap", "sent", "left"]) showsAsTyped(emptyShown, typed(field), field);
+  assert.ok(empty.byId("adminClubShortfallList").innerHTML.includes("The limit is less than what the missed payments come to.") && empty.byId("adminClubShortfallList").innerHTML.includes("No missed payments at this club."));
+  const failed = staffPlanPage([
+    [/^\/admin\/clubs\/club_1\/plans$/, { status: 503, data: { error: typed("plans_error") } }],
+    [/^\/admin\/clubs\/club_1\/shortfall$/, { status: 503, data: { error: typed("shortfall_error") } }]
+  ]);
+  await failed.settle();
+  for (const field of ["plans_error", "shortfall_error"]) showsAsTyped(failed.shown(), typed(field), field);
+  const down = staffPlanPage([[/^\/admin\/clubs\/club_1\/(plans|shortfall)$/, () => { throw new Error("offline"); }]]);
+  await down.settle();
+  down.shown();
+});
+
+test("staff: the plan switch is saved with the club's own PATCH", async () => {
+  for (const [startsOn, answer, sent, stateAfter, message] of [
+    [false, { data: { club: {} } }, { playfund_plan_enabled: true }, "On", "Saved. Families at this club can now choose the plan."],
+    [true, { data: { club: {} } }, { playfund_plan_enabled: false }, "Off", "Saved. No new plans can start. Plans already running continue."],
+    [false, { status: 400, data: { error: typed("switch_error") } }, { playfund_plan_enabled: true }, "Off", typed("switch_error")]
+  ]) {
+    const bodies = [];
+    const asked = [];
+    const p = staffPlanPage([[/^\/admin\/clubs\/club_1$/, ({ init }) => { bodies.push([init.method, JSON.parse(init.body)]); return answer; }]], { playfund_plan_enabled: startsOn, plan_count: 1 });
+    p.app.ask = async (opts) => { asked.push(opts.title); return true; };
+    await p.settle();
+    await p.app.saveClubPlanSwitch();
+    await p.settle();
+    p.shown();
+    assert.deepEqual(bodies, [["PATCH", sent]]);
+    assert.equal(asked.length, startsOn ? 0 : 1, "turning it on asks first");
+    assert.equal(p.byId("adminDetailPlanState").textContent, stateAfter);
+    assert.equal(p.byId("adminDetailPlanMsg").textContent, message);
+  }
+  // Declining the question sends nothing.
+  const p = staffPlanPage([], { playfund_plan_enabled: false, plan_count: 1 });
+  p.app.ask = async () => false;
+  await p.settle();
+  await p.app.saveClubPlanSwitch();
+  p.shown();
+  assert.equal(p.byId("adminDetailPlanState").textContent, "Off");
+});
+
+test("staff: moving a date, cancelling a plan and marking a shortfall sent", async () => {
+  const calls = [];
+  const record = (answer) => ({ path, init }) => { calls.push([path, init.method, init.body ? JSON.parse(init.body) : null]); return answer; };
+
+  // Move a date.
+  const p = staffPlanPage([[/^\/admin\/plans\/plan_1\/move-date$/, record({ data: { moved: true } })]]);
+  await p.settle();
+  let b = rowButton({ "data-plan": "plan_1", "data-installment": "inst_2" }, { ".plan-move-date": { value: "" } });
+  await p.app.movePlanDate(b.button);
+  assert.equal(b.message.textContent, "Pick the new date first.");
+  assert.deepEqual(calls, []);
+  b = rowButton({ "data-plan": "plan_1", "data-installment": "inst_2" }, { ".plan-move-date": { value: "2026-03-20" } });
+  await p.app.movePlanDate(b.button);
+  await p.settle();
+  p.shown();
+  assert.deepEqual(calls, [["/admin/plans/plan_1/move-date", "POST", { installment_id: "inst_2", due_date: "2026-03-20" }]]);
+
+  // The Worker's refusal is shown as text.
+  const refused = staffPlanPage([[/move-date$/, { status: 409, data: { error: typed("move_error") } }], [/cancel$/, { status: 409, data: { error: typed("cancel_error") } }], [/shortfall\/sent$/, { status: 400, data: { error: typed("mark_error") } }]]);
+  await refused.settle();
+  b = rowButton({ "data-plan": "plan_1", "data-installment": "inst_2" }, { ".plan-move-date": { value: "2026-03-20" } });
+  await refused.app.movePlanDate(b.button);
+  assert.equal(b.message.textContent, typed("move_error"));
+  b = rowButton({ "data-plan": "plan_1" }, {});
+  await refused.app.cancelPlanStaff(b.button);
+  assert.equal(b.message.textContent, typed("cancel_error"));
+  b = rowButton({ "data-installment": "inst_4" }, { ".shortfall-amount": { value: "149.50" }, ".shortfall-ref": { value: "tr_placeholder" } });
+  await refused.app.markShortfallSent(b.button);
+  assert.equal(b.message.textContent, typed("mark_error"));
+  refused.shown();
+
+  // Cancel: only after the question is answered yes.
+  calls.length = 0;
+  const c = staffPlanPage([[/^\/admin\/plans\/plan_1\/cancel$/, record({ data: { cancelled: true } })]]);
+  await c.settle();
+  const questions = [];
+  c.app.ask = async (opts) => { questions.push(opts); return false; };
+  await c.app.cancelPlanStaff(rowButton({ "data-plan": "plan_1" }, {}).button);
+  assert.deepEqual(calls, [], "nothing is cancelled without a yes");
+  assert.equal(questions[0].title, "Cancel this plan?");
+  assert.equal(questions[0].danger, true);
+  c.app.ask = async () => true;
+  await c.app.cancelPlanStaff(rowButton({ "data-plan": "plan_1" }, {}).button);
+  await c.settle();
+  c.shown();
+  assert.deepEqual(calls, [["/admin/plans/plan_1/cancel", "POST", null]]);
+
+  // Mark a shortfall sent: the amount in cents and the transfer reference.
+  calls.length = 0;
+  const m = staffPlanPage([[/^\/admin\/clubs\/club_1\/shortfall\/sent$/, record({ data: { marked: true } })]]);
+  await m.settle();
+  for (const [amount, reference, said] of [["", "tr_placeholder", "Enter the amount you sent, in dollars."], ["0", "tr_placeholder", "Enter the amount you sent, in dollars."], ["149.50", " ", "Paste the reference the processor gave for the transfer."]]) {
+    b = rowButton({ "data-installment": "inst_4" }, { ".shortfall-amount": { value: amount }, ".shortfall-ref": { value: reference } });
+    await m.app.markShortfallSent(b.button);
+    assert.equal(b.message.textContent, said);
+  }
+  assert.deepEqual(calls, []);
+  b = rowButton({ "data-installment": "inst_4" }, { ".shortfall-amount": { value: "$149.50" }, ".shortfall-ref": { value: " tr_placeholder " } });
+  await m.app.markShortfallSent(b.button);
+  await m.settle();
+  m.shown();
+  assert.deepEqual(calls, [["/admin/clubs/club_1/shortfall/sent", "POST", { installment_id: "inst_4", amount_cents: 14950, reference: "tr_placeholder" }]]);
+});
+
+test("staff home: what is outstanding against the ceiling, and the dry run", async () => {
+  const clubs = [staffClub({ playfund_plan_enabled: true, plan_count: 0 })];
+  const dry = {
+    ok: true, dry: true, today: typed("today"), plans: 3,
+    actions: [
+      { type: "charge", plan_id: typed("run_plan"), installment: 2, amount_cents: 16250 },
+      { type: "email_reminder", plan_id: "plan_2", installment: 3, amount_cents: 16250, charge_on: typed("charge_on") },
+      { type: typed("run_type"), plan_id: "plan_3" }
+    ],
+    errors: [{ plan_id: "plan_4", installment: 1, error: typed("run_error") }],
+    stuck: [{ plan_id: "plan_5", installment: 2, runs: typed("runs") }]
+  };
+  const calls = [];
+  const p = openPage({ answers: [
+    [/^\/admin\/clubs$/, { data: { clubs, totals: row({}) } }],
+    [/^\/admin\/plans\?limit=1$/, { data: { plans: [], total_outstanding_cents: 123450, ceiling_cents: 500000 } }],
+    [/^\/admin\/run-plan-sweep\?dry=1$/, ({ path, init }) => { calls.push([path, init.method]); return { data: dry }; }]
+  ] });
+  p.app.adminSession = "placeholder-session";
+  await p.app.loadAdminClubs();
+  await p.settle();
+  assert.equal(p.byId("adminPlanTotalLine").textContent, "$1,234.50 outstanding across all plans, against a ceiling of $5,000.00.");
+  await p.app.dryRunPlanSweep();
+  const shown = p.shown();
+  assert.deepEqual(calls, [["/admin/run-plan-sweep?dry=1", "POST"]], "only ever a dry run");
+  for (const field of ["today", "run_plan", "charge_on", "run_type", "run_error", "runs"]) showsAsTyped(shown, typed(field), field);
+  assert.ok(shown.some((s) => s.includes("Charge the card") && s.includes("payment 2") && s.includes("$162.50")));
+  assert.ok(shown.some((s) => s.includes("Send a reminder")));
+  assert.ok(shown.some((s) => s.includes("Nothing was charged, sent or changed.")));
+
+  // Nothing to do, a run that could not read the plans, and a refusal.
+  for (const [answer, text] of [
+    [{ data: { ok: true, dry: true, today: "2026-03-01", plans: 0, actions: [], errors: [], stuck: [] } }, "Today's run would do nothing."],
+    [{ data: { ok: false, skipped: typed("skipped"), today: "2026-03-01", plans: 0 } }, typed("skipped")]
+  ]) {
+    const q = openPage({ answers: [[/run-plan-sweep/, answer]] });
+    q.app.adminSession = "placeholder-session";
+    await q.app.dryRunPlanSweep();
+    showsAsTyped(q.shown(), text, "the result of the dry run");
+  }
+  const no = openPage({ answers: [[/run-plan-sweep/, { status: 403, data: { error: typed("dry_error") } }]] });
+  no.app.adminSession = "placeholder-session";
+  await no.app.dryRunPlanSweep();
+  assert.equal(no.byId("adminPlanDryRun").textContent, typed("dry_error"));
+
+  // No club has the plan and none was started: the totals are not asked for.
+  const none = openPage({ answers: [[/^\/admin\/clubs$/, { data: { clubs: [staffClub({ playfund_plan_enabled: false, plan_count: 0 })], totals: row({}) } }]] });
+  none.app.adminSession = "placeholder-session";
+  await none.app.loadAdminClubs();
+  await none.settle();
+  none.shown();
+  assert.equal(none.byId("adminPlanTotalLine").textContent, "No club has the plan on, and no plan has been started.");
+  // The Worker's error is shown as text.
+  const bad = openPage({ answers: [[/^\/admin\/clubs$/, { data: { clubs, totals: row({}) } }], [/^\/admin\/plans/, { status: 503, data: { error: typed("totals_error") } }]] });
+  bad.app.adminSession = "placeholder-session";
+  await bad.app.loadAdminClubs();
+  await bad.settle();
+  assert.equal(bad.byId("adminPlanTotalLine").textContent, typed("totals_error"));
+});
+
+test("the plan's copy keeps to the writing rules", () => {
+  // Everything the page gained for the plan: its screens, its FAQ entries and its script.
+  const from = (start, end) => page.slice(page.indexOf(start), page.indexOf(end, page.indexOf(start)));
+  const parts = [
+    from('id="declinePlanOption"', "<!-- Option 1: Pay in full -->"),
+    from('id="screen-plan-terms"', "<!-- SCREEN: embedded Stripe checkout -->"),
+    from("// ---------- the 4-payment plan ----------", "// ---------- decline handling ----------"),
+    from("// ---------- staff: the 4-payment plan ----------", "function exportAdminClubPaymentsCSV"),
+    ...page.split('<div class="faq-item"').slice(1).map((item) => item.slice(0, item.indexOf("</div>\n    </div>"))).filter((item) => item.includes("4-payment plan") || item.includes("misses a plan payment"))
+  ];
+  assert.equal(parts.length, 8, "the plan's four blocks and four FAQ entries were found");
+  for (const part of parts) {
+    assert.ok(part.length > 200);
+    const copy = part.replace(/\/\/[^\n]*/g, "").replace(/<!--[\s\S]*?-->/g, "");
+    assert.ok(!/guarantee/i.test(copy), "never the word guarantee");
+    assert.ok(!/credit|collections|legal action|lawsuit|report(ed|ing)? to/i.test(copy), "nothing about credit, collections or legal action");
+    assert.ok(!/klarna|stripe\b(?!\.)/i.test(copy.replace(/getStripeClient|stripe\.initEmbeddedCheckout|var stripe/g, "")), "neither the installment provider nor the processor is named");
+    assert.ok(!/text-transform\s*:\s*uppercase/i.test(copy), "no uppercase rules");
+    assert.ok(!/\b\d+\s+(business\s+)?days?\b/i.test(copy.replace(/2 days before/g, "")), "no number of days");
+    const said = [...copy.matchAll(/'((?:[^'\\\n]|\\.)*)'|>([^<>{}]+)</g)].map((m) => m[1] || m[2] || "").join("\n");
+    assert.ok(!said.includes("—") && !said.includes("&mdash;"), "no em dash in copy");
+    assert.ok(!/\bfees?\b/i.test(copy.replace(/No fees or interest/g, "").replace(/fee_bps|feeBps/g, "")), "no fee is mentioned to anyone");
+  }
+  assert.equal(page.split("No fees or interest").length - 1, 1, "said once, on the plan terms");
 });
 
 // ---------------------------------------------------------------------------

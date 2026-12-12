@@ -329,8 +329,87 @@
     default_deadline_days_before_season: 7,
     // Fixture copy of the Worker's PlayFund Cash offer for families.
     family_cashback: { percent: 1, cap_cents: 1000 },
+    // Fixture copy of the Worker's 4-payment plan offer, switched on for
+    // the demo club.
+    playfund_plan: { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo' },
+    playfund_plan_enabled: true,
     teams: teams
   };
+
+  // The 4-payment plan, the way the Worker makes one: dues split into four
+  // whole-cent payments two weeks apart, any remainder on the first.
+  function planDay(offsetDays) {
+    var d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function makePlan(a) {
+    var each = Math.floor(duesCents / 4);
+    var list = [];
+    for (var i = 0; i < 4; i++) {
+      list.push({
+        id: 'inst-' + a.id + '-' + (i + 1),
+        number: i + 1,
+        amount_cents: each + (i === 0 ? duesCents - each * 4 : 0),
+        due_date: planDay(i * 14),
+        status: 'due',
+        attempts: 0,
+        attempt_state: null,
+        shortfall_sent_cents: 0
+      });
+    }
+    a.plan = { id: 'plan-' + a.id, status: 'pending', total_cents: duesCents, payments: 4, paid_count: 0, paid_cents: 0, club_share_paid_cents: 0, installments: list };
+    return a.plan;
+  }
+  // The first payment is made: the plan is running, and the club's share so
+  // far is its share of that one payment.
+  function startPlan(a) {
+    var plan = a.plan || makePlan(a);
+    var first = plan.installments[0];
+    first.status = 'paid';
+    plan.status = 'active';
+    plan.paid_count = 1;
+    plan.paid_cents = first.amount_cents;
+    plan.club_share_paid_cents = first.amount_cents - Math.round(first.amount_cents * cfg.feeBps / 10000);
+    a.payment_status = 'plan_active';
+    a.payment_method = 'card';
+    a.payments = [{
+      id: 'pay-' + a.id + '-1',
+      created_at: new Date().toISOString(),
+      amount_cents: first.amount_cents,
+      status: 'succeeded',
+      payment_method: 'card',
+      installment_number: 1,
+      stripe_payment_intent: refFor(a.id + '-plan-1')
+    }];
+  }
+  // What the Worker tells a parent about a plan: its state and its payments.
+  function planView(a) {
+    if (!a.plan || a.plan.status === 'pending') return null;
+    return {
+      status: a.plan.status,
+      total_cents: a.plan.total_cents,
+      installments: a.plan.installments.map(function (i) {
+        return { number: i.number, amount_cents: i.amount_cents, due_date: i.due_date, status: i.status };
+      })
+    };
+  }
+  // The same plan as staff see it.
+  function staffPlans() {
+    return athletes.filter(function (a) { return a.plan && a.plan.status !== 'pending'; }).map(function (a) {
+      return {
+        id: a.plan.id, status: a.plan.status, athlete_id: a.id, athlete_name: a.name,
+        club_id: club.id, club_name: club.name, parent_email: a.parent_email,
+        total_cents: a.plan.total_cents, fee_bps: cfg.feeBps,
+        outstanding_cents: a.plan.total_cents - a.plan.paid_cents,
+        date_moved_at: null, card_on_file: true,
+        installments: a.plan.installments
+      };
+    });
+  }
+  function plansOutstanding() {
+    return staffPlans().reduce(function (sum, plan) { return sum + plan.outstanding_cents; }, 0);
+  }
 
   function daysBefore(iso, days) {
     var d = new Date(String(iso) + 'T00:00:00Z');
@@ -343,6 +422,7 @@
     var c = Object.assign({}, club);
     delete c.fee_bps;
     delete c.fee_agreed_at;
+    delete c.playfund_plan_enabled;    // the staff's switch; families see only the offer
     c.teams = teams.map(function (t) {
       var copy = Object.assign({}, t);
       delete copy.athletes;              // minors' data is never public
@@ -377,7 +457,11 @@
   function stats() {
     var fundedN = 0, frontedCents = 0, collectedCents = 0;
     athletes.forEach(function (a) {
-      if (['paid_full', 'bnpl_active', 'bnpl_complete'].indexOf(a.payment_status) !== -1) {
+      if (a.payment_status === 'plan_active') {
+        fundedN++;
+        frontedCents += a.plan.club_share_paid_cents;
+        collectedCents += a.plan.paid_cents;
+      } else if (['paid_full', 'bnpl_active', 'bnpl_complete'].indexOf(a.payment_status) !== -1) {
         fundedN++;
         frontedCents += Math.round(duesCents * (1 - cfg.feeBps / 10000));
         collectedCents += duesCents;
@@ -579,6 +663,28 @@
       pendingCheckout = { athleteId: ca.id, type: demoChoice === 'klarna' ? 'bnpl' : 'full', choice: demoChoice };
       return after(500, { client_secret: 'cs_demo_' + ca.id });
     }
+    // The 4-payment plan: agreeing makes the plan and opens the stand-in
+    // sheet for its first payment.
+    if (method === 'POST' && (m = path.match(/^\/athlete\/([^/]+)\/plan$/))) {
+      var pa = findAthlete(m[1]);
+      if (!pa) return after(300, { error: 'Athlete not found' }, 404);
+      if (body.agree !== true) return after(200, { error: 'Please read and agree to the plan terms first.', reason: 'consent_required' }, 400);
+      if (pa.approval_status === 'pending') return after(300, { error: 'This athlete is still waiting on the club.', reason: 'athlete_pending' }, 403);
+      if (pa.payment_status !== 'unpaid') return after(300, { error: 'This registration is already paid.', reason: 'already_paid' }, 409);
+      var made = makePlan(pa);
+      pendingCheckout = { athleteId: pa.id, type: 'plan', choice: 'plan' };
+      return after(500, {
+        client_secret: 'cs_demo_plan_' + pa.id,
+        plan: { status: made.status, total_cents: made.total_cents, terms_version: 'demo', installments: made.installments.map(function (i) {
+          return { number: i.number, amount_cents: i.amount_cents, due_date: i.due_date, status: i.status };
+        }) }
+      });
+    }
+    // Pay and card links go only to a parent signed in to the athlete's
+    // account, and the demo has none.
+    if (method === 'GET' && (m = path.match(/^\/athlete\/([^/]+)\/plan-links$/))) {
+      return after(150, { error: 'Sign in to the account this athlete is saved on.' }, 401);
+    }
     if (method === 'GET' && path === '/checkout/session-email') {
       return after(200, { email: 'ana.bell@example.com' });
     }
@@ -596,10 +702,11 @@
       if (!ga) return after(200, { error: 'Athlete not found' }, 404);
       var gt = teamOf(ga);
       return after(200, {
-        athlete: Object.assign({}, ga, { team_name: gt.name, dues: gt.dues_cents / 100 }),
+        athlete: Object.assign({}, ga, { team_name: gt.name, dues: gt.dues_cents / 100, has_parent_email: !!ga.parent_email }),
         payments: (ga.payments || []).map(function (pp) {
           return Object.assign({}, pp, { amount: pp.amount_cents / 100 });
-        })
+        }),
+        plan: planView(ga)
       });
     }
 
@@ -616,7 +723,29 @@
     if (method === 'POST' && path === '/parent-request') return after(600, { success: true });
 
     if (method === 'GET' && path === '/admin/clubs') {
-      return after(400, { clubs: [Object.assign({}, club, { stats: stats() })] });
+      return after(400, { clubs: [Object.assign({}, club, { stats: stats(), plan_count: staffPlans().length })] });
+    }
+    // Staff: the 4-payment plan. Nothing in the demo is charged, sent or saved.
+    if (method === 'GET' && path === '/admin/plans') {
+      return after(300, { plans: staffPlans(), limit: 100, offset: 0, more: false, total_outstanding_cents: plansOutstanding(), ceiling_cents: 500000 });
+    }
+    if (method === 'GET' && (m = path.match(/^\/admin\/clubs\/([^/]+)\/plans$/))) {
+      return after(300, { plans: staffPlans(), limit: 100, offset: 0, more: false, outstanding_cents: plansOutstanding() });
+    }
+    if (method === 'GET' && (m = path.match(/^\/admin\/clubs\/([^/]+)\/shortfall$/))) {
+      return after(300, { cap_cents: 250000, sent_cents: 0, left_cents: 0, capped: false, installments: [], owed_after_late_payment_cents: 0, late: [] });
+    }
+    if (method === 'POST' && path === '/admin/run-plan-sweep') {
+      return after(500, { ok: true, dry: true, today: planDay(0), plans: staffPlans().length, actions: [], errors: [], stuck: [] });
+    }
+    if (method === 'PATCH' && (m = path.match(/^\/admin\/clubs\/([^/]+)$/)) && typeof body.playfund_plan_enabled === 'boolean') {
+      club.playfund_plan_enabled = body.playfund_plan_enabled;
+      if (body.playfund_plan_enabled) club.playfund_plan = { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo' };
+      else delete club.playfund_plan;
+      return after(300, { club: Object.assign({}, club) });
+    }
+    if (method === 'POST' && /^\/admin\/(plans\/[^/]+\/(move-date|cancel)|clubs\/[^/]+\/shortfall\/sent)$/.test(path)) {
+      return after(300, { error: 'Not available in demo mode. Nothing was changed.' }, 409);
     }
 
     // Supabase is only reached for auth lookups; nothing in the demo needs one.
@@ -690,7 +819,8 @@
           // able to catch the roster mid-payment.
           if (pendingCheckout) {
             var a = findAthlete(pendingCheckout.athleteId);
-            if (a) markPaid(a, pendingCheckout.type, pendingCheckout.choice);
+            if (a && pendingCheckout.type === 'plan') startPlan(a);
+            else if (a) markPaid(a, pendingCheckout.type, pendingCheckout.choice);
           }
           setTimeout(function () {
             if (opts && typeof opts.onComplete === 'function') opts.onComplete();
@@ -734,6 +864,17 @@
           '<div style="text-align:center; margin-top:12px;">' +
             '<a href="#" data-demo-decline style="font-size:12px; color:var(--ink-faint);">Show a family that is not approved</a>' +
           '</div>' +
+        '</div>' + foot;
+    }
+
+    // The 4-payment plan's first payment. The amount is the plan's own.
+    if (type === 'plan') {
+      var planFor = pendingCheckout && findAthlete(pendingCheckout.athleteId);
+      var firstCents = planFor && planFor.plan ? planFor.plan.installments[0].amount_cents : Math.floor(duesCents / 4);
+      return head +
+        '<div style="padding:18px 16px;">' +
+          '<div style="font-size:13px; color:var(--ink-soft); margin-bottom:16px;">Here the family pays the first of 4 payments by card. Card details live in the processor\'s own frame and never reach PlayFund. The other three payments are charged to the same card on the dates the family agreed to.</div>' +
+          '<button class="btn btn-primary" data-demo-pay style="width:100%;">Pay first payment $' + (firstCents / 100).toFixed(2) + '</button>' +
         '</div>' + foot;
     }
 
@@ -1084,7 +1225,7 @@
     {
       screen: 'decline',
       say: 'If a family is not approved, they still have options.',
-      note: 'They can pay in full, or pay the club directly.',
+      note: 'They can pay in 4 payments on the club\u2019s plan, pay in full, or pay the club directly.',
       doing: 'What a family sees when it is not approved.',
       go: function () {
         parentLink('a-elena-bell', function () { window.showDeclineScreen(); });

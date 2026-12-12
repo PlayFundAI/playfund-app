@@ -14,7 +14,7 @@
 import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { planSchedule } from "./plan.js";
+import { planSchedule, clubShareCents } from "./plan.js";
 import { PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL } from "./plan-config.js";
 import { CASHBACK_OFFER_VERSION } from "./cashback-config.js";
 
@@ -2892,4 +2892,135 @@ test("the migration adds every column on its own as well, in one transaction, an
   // Every column the Worker writes is in it.
   for (const column of Object.keys(NEW_ROW.plan_installments)) assert.ok(code.includes(`add column if not exists ${column} `), column);
   for (const column of Object.keys(NEW_ROW.payment_plans)) assert.ok(code.includes(`add column if not exists ${column} `), column);
+});
+
+// --- What the screens read ---------------------------------------------------
+
+test("a club's roster and totals count a plan by the payments made on it", async () => {
+  reset();
+  role = "club_admin";
+  db.teams[0].active = true;
+  db.athletes.push(
+    { id: "ath_2", name: "Paused Athlete", team_id: "team_1", club_id: "club_1", approval_status: "approved", payment_status: "unpaid", parent_email: "two@family.invalid" },
+    { id: "ath_3", name: "Finished Athlete", team_id: "team_1", club_id: "club_1", approval_status: "approved", payment_status: "unpaid", parent_email: "three@family.invalid", payment_method: "card" },
+    { id: "ath_4", name: "Card Athlete", team_id: "team_1", club_id: "club_1", approval_status: "approved", payment_status: "paid_full", parent_email: "four@family.invalid", payment_method: "card" },
+    { id: "ath_5", name: "Unpaid Athlete", team_id: "team_1", club_id: "club_1", approval_status: "approved", payment_status: "unpaid", parent_email: "five@family.invalid" }
+  );
+  seedPlan({ paid: 2 });
+  seedPlan({ athlete: "ath_2", email: "two@family.invalid", paid: 1, status: "paused" });
+  seedPlan({ athlete: "ath_3", email: "three@family.invalid", paid: 4, status: "complete" });
+  db.athletes.find((a) => a.id === "ath_3").payment_status = "paid_full";
+  const [first, later] = [16251, 16250];
+  const share = (n) => clubShareCents(first, 1000) + (n - 1) * clubShareCents(later, 1000);
+
+  const res = await api("/club/TEST123", { signedIn: true });
+  assert.equal(res.status, 200);
+  const roster = res.body.club.teams[0].athletes;
+  const planOf = (id) => roster.find((a) => a.id === id).plan;
+  assert.deepEqual(planOf("ath_1"), { status: "active", payments: 4, paid_count: 2, paid_cents: first + later, club_share_paid_cents: share(2) });
+  assert.deepEqual(planOf("ath_2"), { status: "paused", payments: 4, paid_count: 1, paid_cents: first, club_share_paid_cents: share(1) });
+  assert.deepEqual(planOf("ath_3"), { status: "complete", payments: 4, paid_count: 4, paid_cents: 65001, club_share_paid_cents: share(4) });
+  assert.equal("plan" in roster.find((a) => a.id === "ath_4"), false);
+  assert.equal("plan" in roster.find((a) => a.id === "ath_5"), false);
+  // Funded: the running plan, the finished plan and the card payment. Not
+  // the paused plan. The share is of the plan payments made, at the club's
+  // rate, plus the card athlete as before.
+  assert.equal(res.body.stats.funded_athletes, 3);
+  assert.equal(res.body.stats.total_athletes, 5);
+  const cardShare = Math.round(65001 * 0.9);
+  assert.equal(res.body.stats.fronted_cents, share(2) + share(1) + share(4) + cardShare);
+
+  // The staff list of clubs counts the same way.
+  role = "playfund_admin";
+  const all = await api("/admin/clubs", { signedIn: true });
+  assert.equal(all.status, 200);
+  assert.equal(all.body.clubs[0].funded_count, 3);
+  assert.equal(all.body.clubs[0].plan_count, 3);
+  assert.equal(all.body.clubs[0].fronted_cents, share(2) + share(1) + share(4) + cardShare);
+  assert.equal(all.body.totals.fronted_cents, all.body.clubs[0].fronted_cents);
+
+  // A plan keeps the rate it started at.
+  db.clubs[0].fee_bps = 800;
+  const after = await api("/club/TEST123", { signedIn: true });
+  assert.equal(after.body.club.teams[0].athletes.find((a) => a.id === "ath_1").plan.club_share_paid_cents, share(2));
+
+  // A parent's view of the club carries no roster and no plan figures.
+  const open = await api("/club/TEST123");
+  assert.equal("athletes" in open.body.club.teams[0], false);
+});
+
+test("a roster still loads, with no plan figures, when the plan tables cannot be read", async () => {
+  reset();
+  db.teams[0].active = true;
+  db.athletes[0].payment_status = "plan_active";
+  migrationMissing = true;
+  const res = await api("/club/TEST123", { signedIn: true });
+  assert.equal(res.status, 200);
+  assert.equal("plan" in res.body.club.teams[0].athletes[0], false);
+  assert.equal(res.body.stats.funded_athletes, 1);
+  assert.equal(res.body.stats.fronted_cents, 0);
+  const all = await api("/admin/clubs", { signedIn: true });
+  assert.equal(all.status, 200);
+  assert.equal(all.body.clubs[0].fronted_cents, 0);
+  assert.equal(all.body.clubs[0].plan_count, 0);
+});
+
+test("an athlete's page is told whether a parent's email is on record, never the address, and a finished plan", async () => {
+  reset();
+  let res = await api("/athlete/ath_1");
+  assert.equal(res.body.athlete.has_parent_email, true);
+  assert.equal("parent_email" in res.body.athlete, false);
+  assert.ok(!res.text.includes("parent@family.invalid"));
+  for (const blank of [null, "", "   "]) {
+    db.athletes[0].parent_email = blank;
+    res = await api("/athlete/ath_1");
+    assert.equal(res.body.athlete.has_parent_email, false);
+    assert.equal("parent_email" in res.body.athlete, false);
+  }
+  // A finished plan is shown with the athlete once it is paid in full.
+  seedPlan({ paid: 4, status: "complete" });
+  db.athletes[0].payment_status = "paid_full";
+  res = await api("/athlete/ath_1");
+  assert.equal(res.body.plan.status, "complete");
+  assert.deepEqual(res.body.plan.installments.map((i) => i.status), ["paid", "paid", "paid", "paid"]);
+  // Paid in full with no plan: nothing about a plan.
+  db.payment_plans = [];
+  db.plan_installments = [];
+  res = await api("/athlete/ath_1");
+  assert.equal("plan" in res.body, false);
+});
+
+test("the plan's pay and card links are given only to the parent signed in to the athlete's account", async () => {
+  reset();
+  const plan = seedPlan({ paid: 1 });
+  const links = (signedIn = true) => api("/athlete/ath_1/plan-links", { signedIn });
+  // No session, and a session that is not this athlete's parent.
+  assert.equal((await links(false)).status, 401);
+  assert.equal((await links()).status, 403);
+  db.athletes[0].parent_user_id = "someone_else";
+  let res = await links();
+  assert.equal(res.status, 403);
+  assert.ok(!res.text.includes("sig="));
+  // Staff and club sessions are not the parent either.
+  role = "club_admin";
+  assert.equal((await links()).status, 403);
+  // The parent: a link for the next unpaid payment, and one for the card.
+  db.athletes[0].parent_user_id = "user_1";
+  res = await links();
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, {
+    pay_url: `https://worker.invalid/plan/pay?p=${plan.id}&i=2&sig=${sign(`plan:${plan.id}:2`)}`,
+    pay_number: 2,
+    card_url: `https://worker.invalid/plan/card?p=${plan.id}&sig=${sign(`plan:${plan.id}:card`)}`
+  });
+  // A missed payment comes before the ones after it.
+  installment(plan, 2).status = "missed";
+  plan.status = "paused";
+  assert.equal((await links()).body.pay_number, 2);
+  // Nothing is opened at the processor by asking.
+  assert.equal(stripeCalls.length, 0);
+  // No open plan, no links.
+  plan.status = "cancelled";
+  assert.equal((await links()).status, 404);
+  assert.equal((await api("/athlete/ath_missing/plan-links", { signedIn: true })).status, 404);
 });

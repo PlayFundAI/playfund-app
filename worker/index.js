@@ -4220,6 +4220,16 @@ var index_default = {
       // is on one, so nothing more is asked for until the plan is in use.
       const planInUse = planOn.size > 0 || allAthletes.some((a) => String(a.payment_status || "").startsWith("plan_"));
       const planFigures = planInUse ? await planRosterFigures(env, clubIds) : new Map();
+      // How many plans each club has that were ever started, so the staff
+      // screens know which clubs have plans to show. Zero when unreadable.
+      const planCounts = new Map();
+      if (planInUse) {
+        try {
+          const started = await selectIn(env, "payment_plans", "club_id", clubIds, "club_id", "&status=in.(active,paused,complete,cancelled)");
+          for (const p of started || []) planCounts.set(p.club_id, (planCounts.get(p.club_id) || 0) + 1);
+        } catch (e) {
+        }
+      }
       const enriched = clubs.map((club) => {
         const teams = teamsByClub.get(club.id) || [];
         const athletes = teams.flatMap((t) => athletesByTeam.get(t.id) || []);
@@ -4246,6 +4256,7 @@ var index_default = {
           ...clubFields,
           stripe_connected: !!stripe_account_id,
           playfund_plan_enabled: planOn.has(club.id),
+          plan_count: planCounts.get(club.id) || 0,
           needs_fee,
           needs_stripe,
           pending_approvals,

@@ -2935,6 +2935,7 @@ test("a club's roster and totals count a plan by the payments made on it", async
   const all = await api("/admin/clubs", { signedIn: true });
   assert.equal(all.status, 200);
   assert.equal(all.body.clubs[0].funded_count, 3);
+  assert.equal(all.body.clubs[0].plan_count, 3);
   assert.equal(all.body.clubs[0].fronted_cents, share(2) + share(1) + share(4) + cardShare);
   assert.equal(all.body.totals.fronted_cents, all.body.clubs[0].fronted_cents);
 
@@ -2961,6 +2962,7 @@ test("a roster still loads, with no plan figures, when the plan tables cannot be
   const all = await api("/admin/clubs", { signedIn: true });
   assert.equal(all.status, 200);
   assert.equal(all.body.clubs[0].fronted_cents, 0);
+  assert.equal(all.body.clubs[0].plan_count, 0);
 });
 
 test("an athlete's page is told whether a parent's email is on record, never the address, and a finished plan", async () => {

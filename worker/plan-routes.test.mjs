@@ -4256,3 +4256,61 @@ test("a shortfall marked at the same moment as another, taking the club over its
   const owed = await api("/admin/clubs/club_1/shortfall", { signedIn: true });
   assert.deepEqual([owed.body.sent_cents, owed.body.left_cents], [250000, 0]);
 });
+
+test("if the processor refuses the brand restriction, the missed payment's page is made once more without it and staff are told", async () => {
+  const restricted = (call) => Object.keys(call.params).some((key) => key.startsWith("payment_method_options"));
+  const arrange = () => {
+    reset({ now: morning("2026-04-02") });
+    const plan = seedPlan({ status: "paused" });
+    installment(plan, 2).status = "missed";
+    return plan;
+  };
+  const refusing = (status, error, when = restricted) => (call) => (
+    call.method === "POST" && call.path === "/checkout/sessions" && when(call) ? { status, data: { error } } : processor(call)
+  );
+
+  // Accepted with the restriction: one page, nobody told.
+  let plan = arrange();
+  assert.equal((await payLink(plan, 2)).status, 303);
+  assert.deepEqual(sessions().map(restricted), [true]);
+  assert.equal(emails.length, 0);
+
+  // Refused as an invalid request: made again without it.
+  plan = arrange();
+  stripeReply = refusing(400, { type: "invalid_request_error", param: "payment_method_options", message: "placeholder processor detail" });
+  const res = await payLink(plan, 2);
+  assert.equal(res.status, 303);
+  assert.equal(res.location, "https://checkout.invalid/pay/cs_1");
+  assert.deepEqual(sessions().map(restricted), [true, false]);
+  const { "payment_method_options[card][restrictions][brands_blocked][0]": brand, ...rest } = sessions()[0].params;
+  assert.deepEqual(sessions()[1].params, rest, "the same page in every other way");
+  assert.equal(installment(plan, 2).checkout_session, "cs_1");
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0].to, ["admin@playfundai.com"]);
+  assert.equal(emails[0].subject, "ACTION NEEDED: the card brand restriction was not accepted for a missed payment's page on a plan");
+  assert.ok(emails[0].html.includes(`Plan: ${plan.id}`));
+  for (const secret of ["Test Athlete", "parent@family.invalid", "Test Club", "placeholder processor detail", "cus_parent"]) assert.equal(emails[0].html.includes(secret), false, secret);
+
+  // Refused for any other reason: no second try, and the parent is told
+  // nothing was charged, as before.
+  for (const [status, error] of [[402, { type: "card_error" }], [500, { type: "api_error" }], [429, { type: "invalid_request_error" }], [400, { type: "idempotency_error" }]]) {
+    plan = arrange();
+    stripeReply = refusing(status, error);
+    assert.equal((await payLink(plan, 2)).status, 502, `${status} ${error.type}`);
+    assert.equal(sessions().length, 1, `${status} ${error.type}`);
+    assert.equal(emails.length, 0);
+    assert.equal(installment(plan, 2).checkout_session, null);
+  }
+  // Refused both times: an error, and staff are not told a page was opened.
+  plan = arrange();
+  stripeReply = refusing(400, { type: "invalid_request_error" }, () => true);
+  assert.equal((await payLink(plan, 2)).status, 502);
+  assert.equal(sessions().length, 2);
+  assert.equal(emails.length, 0);
+  // A page for a payment that is due is never made a second time.
+  reset({ now: morning("2026-03-20") });
+  plan = seedPlan();
+  stripeReply = refusing(400, { type: "invalid_request_error" }, () => true);
+  assert.equal((await payLink(plan, 2)).status, 502);
+  assert.equal(sessions().length, 1);
+});

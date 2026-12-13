@@ -2062,15 +2062,29 @@ async function handlePlanLink(request, env, url, path) {
       // Card only, the same configuration as paying in full by card.
       payment_method_configuration: env.PAY_IN_FULL_PMC_ID,
       excluded_payment_method_types: [STRIPE_METHOD_FOR_CHOICE.bank],
-      // The page for a missed payment does not take the card brands in
-      // PLAN_MISSED_PAYMENT_BRANDS_BLOCKED. Every other page takes them.
-      ...(inst.status === "missed" ? { payment_method_options: { card: { restrictions: { brands_blocked: PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } } } } : {}),
       custom_text: { submit: { message: PLAN_LINK_CARD_NOTE } },
       expires_at: planCheckoutExpiry(),
       success_url: planAppUrl(env, club, athlete, "paid"),
       cancel_url: planAppUrl(env, club, athlete, "cancelled")
     };
-    const sessionRes = await stripe(env, "POST", "/checkout/sessions", sessionParams);
+    // The page for a missed payment does not take the card brands in
+    // PLAN_MISSED_PAYMENT_BRANDS_BLOCKED. Every other page takes them. If
+    // the processor refuses the request as invalid with that restriction
+    // on it, the page is made once more without it, so the parent can
+    // still pay, and staff are told. Any other failure is left as it is.
+    const restricted = inst.status === "missed";
+    let sessionRes = await stripe(env, "POST", "/checkout/sessions", restricted
+      ? { ...sessionParams, payment_method_options: { card: { restrictions: { brands_blocked: PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } } } }
+      : sessionParams);
+    if (restricted && sessionRes.status === 400 && sessionRes.data?.error?.type === "invalid_request_error") {
+      sessionRes = await stripe(env, "POST", "/checkout/sessions", sessionParams);
+      if (sessionRes.ok) {
+        await alertPlanStaff(env, "the card brand restriction was not accepted for a missed payment's page on a plan", [
+          `Plan: ${plan.id}`,
+          "The page was opened without the restriction, so the parent can still pay."
+        ]);
+      }
+    }
     if (!sessionRes.ok || !sessionRes.data?.url || !sessionRes.data?.id) {
       const se = sessionRes.data && sessionRes.data.error || {};
       console.error(`Plan pay link failed: plan=${plan.id} installment=${number} http=${sessionRes.status} stripe_type=${se.type} stripe_code=${se.code} param=${se.param} msg=${se.message}`);

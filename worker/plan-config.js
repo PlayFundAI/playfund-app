@@ -51,6 +51,12 @@ export const PLAN_NEVER_RETRY_DECLINE_CODES = [
   "do_not_try_again"
 ];
 
+// While a payment of a plan is under dispute at the processor, the plan is
+// on hold: no reminder goes out and nothing is charged or retried on it
+// automatically. A dispute with one of these statuses is over. The hold
+// outlasts it, until staff resume the plan.
+export const PLAN_DISPUTE_CLOSED_STATUSES = ["won", "lost", "warning_closed", "prevented"];
+
 // A second email about a payment that did not go through is sent on this day
 // after the due date, and on no other.
 export const PLAN_SECOND_NOTICE_DAY = 7;

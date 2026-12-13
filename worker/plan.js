@@ -31,6 +31,13 @@
 //                               the same one the plan row holds.
 //   "card_changed:YYYY-MM-DD"   the parent saved a different card on that
 //                               day, after a note of the first kind.
+// and one of two notes on a payment that was paid and then disputed:
+//   "dispute_open:<dispute>"             the payment is under dispute.
+//   "dispute_closed:<dispute>:<status>"  the dispute is over, with the
+//                                        processor's status for how it ended.
+// <dispute> is the processor's reference to the dispute. While any payment
+// of a plan carries either note the plan is on hold (planHeldForDispute).
+// Staff take the note off to resume it.
 //
 // The first payment is only ever paid in checkout or by a link, never by an
 // automatic charge.
@@ -197,6 +204,47 @@ export function heldBack(installment, installments) {
   );
 }
 
+const DISPUTE_OPEN = "dispute_open:";
+const DISPUTE_CLOSED = "dispute_closed:";
+
+// The notes kept on a paid payment (in last_error) while it is under
+// dispute, and after the dispute is over.
+export function disputeOpenNote(disputeId) {
+  return `${DISPUTE_OPEN}${disputeId}`;
+}
+export function disputeClosedNote(disputeId, status) {
+  return `${DISPUTE_CLOSED}${disputeId}:${typeof status === "string" && /^[a-z_]{1,40}$/.test(status) ? status : "closed"}`;
+}
+
+// What a payment's note says about a dispute: { open, id, status }, or null
+// when it carries no such note. status is how a closed dispute ended.
+export function disputeNote(installment) {
+  const note = installment && typeof installment.last_error === "string" ? installment.last_error : "";
+  if (note.startsWith(DISPUTE_OPEN)) return { open: true, id: note.slice(DISPUTE_OPEN.length), status: null };
+  if (!note.startsWith(DISPUTE_CLOSED)) return null;
+  const [id, status = null] = note.slice(DISPUTE_CLOSED.length).split(":");
+  return { open: false, id, status };
+}
+
+// The payments of a plan that carry a dispute note, in order.
+export function disputedInstallments(plan, installments) {
+  return plan ? ofPlan(plan, installments).filter((i) => !!disputeNote(i)).sort((a, b) => a.number - b.number) : [];
+}
+
+// Whether a plan is on hold for a dispute: one of its payments is under
+// dispute, or was and staff have not resumed the plan since. A plan on hold
+// is not reminded, charged, retried or repeated by the daily run. Nothing
+// else about it changes: a payment already being retried still becomes
+// missed on its day, and the parent can still pay through the link.
+export function planHeldForDispute(plan, installments) {
+  return disputedInstallments(plan, installments).length > 0;
+}
+
+// Whether the daily run may remind and charge on a plan at all.
+function chargeable(plan, installments) {
+  return !!plan && plan.status === "active" && !planHeldForDispute(plan, installments);
+}
+
 // The day a payment not yet tried is charged: its due date, or
 // PLAN_REMINDER_LEAD_DAYS after its reminder went out if that is later. A
 // payment is never charged without a reminder that far ahead. Before the
@@ -211,9 +259,10 @@ export function chargeDay(installment, today) {
 
 // The payments to charge automatically today, on an active plan: not yet
 // tried, reminded, and at their charge day or past it. A paused plan is
-// never charged automatically. A day the run was missed is made up.
+// never charged automatically, and neither is one on hold for a dispute. A
+// day the run was missed is made up.
 export function installmentsToCharge(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) =>
     automatic(i) && untried(i) && !heldBack(i, installments) &&
     !!i.reminder_sent_at && chargeDay(i, today) <= today
@@ -230,7 +279,7 @@ export function installmentsToCharge(plan, installments, today) {
 // today and not sent is left alone until tomorrow: another run has it in
 // hand, or there was nobody to send it to.
 export function installmentsToRemind(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) =>
     automatic(i) && untried(i) && !heldBack(i, installments) && !i.reminder_sent_at &&
     !claimedToday(i, today) &&
@@ -311,7 +360,7 @@ export function retryDue(installment, today) {
 // The payments to try again today, on an active plan. None whose card must
 // not be tried again.
 export function installmentsToRetry(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) => automatic(i) && retryDue(i, today) && !retryStoppedForCard(plan, i));
 }
 
@@ -319,7 +368,7 @@ export function installmentsToRetry(plan, installments, today) {
 // be made for a reason that is not the family's. The same attempt is made
 // again, on a later day than the last try. It does not use up a retry day.
 export function installmentsToReplay(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) => {
     if (!automatic(i) || i.status === "paid" || i.status === "missed") return false;
     if (i.attempt_state !== "open" && i.attempt_state !== "error") return false;

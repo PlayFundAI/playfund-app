@@ -25,7 +25,7 @@ export function isDate(iso) {
   return parseDate(iso) !== null;
 }
 
-function addDays(iso, days) {
+export function addDays(iso, days) {
   return new Date(parseDate(iso) + days * DAY_MS).toISOString().slice(0, 10);
 }
 

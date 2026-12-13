@@ -47,6 +47,11 @@ export const PLAN_NEVER_RETRY_DECLINE_CODES = [
   "incorrect_number",
   "invalid_account",
   "card_not_supported",
+  // The same card number and expiry cannot succeed later.
+  "expired_card",
+  "invalid_number",
+  // The processor's own next step for this one is another card.
+  "pin_try_exceeded",
   // An older spelling of the advice, sent as a decline code.
   "do_not_try_again"
 ];

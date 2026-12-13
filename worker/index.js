@@ -2250,7 +2250,7 @@ async function sendPlanFailedEmail(env, ctx, inst, again) {
   const body = `${planEmailParagraph(again
     ? `${which} and still hasn't gone through.`
     : `${which} and didn't go through. This is often a card that has expired or been replaced, and it's easy to fix.`)}
-      ${planEmailParagraph("You can pay it now with any card, and that card will be used for the payments still to come. We'll also try the card we have again over the coming days.")}
+      ${planEmailParagraph("You can pay it now with any card, and that card will be used for the payments still to come. We may also try the card we have again.")}
       ${planEmailParagraph(`If it is still unpaid after ${planDate(lastGraceDay(inst))}, the plan will be paused until it's paid.`)}
       ${planEmailButtons(await planPayLink(env, plan, inst.number), "Pay now", await planCardLink(env, plan))}`;
   return sendPlanEmail(env, ctx, `A payment didn't go through on your payment plan with ${club.name}`,

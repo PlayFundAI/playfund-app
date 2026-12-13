@@ -3691,8 +3691,13 @@ test("no email about a declined payment says why it was declined", async () => {
     }
     bodies.push(parentEmails().map((m) => m.html));
   }
-  // Word for word the same whatever the reason was.
+  // Word for word the same whatever the reason was, and true whether or
+  // not the card will be tried again.
   for (const other of bodies.slice(1)) assert.deepEqual(other, bodies[0]);
+  for (const html of bodies[0].slice(0, 2)) {
+    assert.ok(html.includes("You can pay it now with any card, and that card will be used for the payments still to come. We may also try the card we have again."));
+    assert.equal(html.includes("coming days"), false);
+  }
 });
 
 // --- A plan on hold for a dispute ------------------------------------------------

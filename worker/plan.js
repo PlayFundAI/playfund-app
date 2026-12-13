@@ -23,6 +23,15 @@
 //   "error"     the charge could not be made for a reason that is not the
 //               family's, such as the processor being unreachable
 //
+// last_error is text about the latest automatic charge. Besides the reason a
+// charge could not be made, it holds one of two notes on a declined payment:
+//   "card_not_retried:<card>"   the processor said this saved card must not
+//                               be tried again for the payment. <card> is
+//                               the processor's reference to the saved card,
+//                               the same one the plan row holds.
+//   "card_changed:YYYY-MM-DD"   the parent saved a different card on that
+//                               day, after a note of the first kind.
+//
 // The first payment is only ever paid in checkout or by a link, never by an
 // automatic charge.
 import {
@@ -42,7 +51,9 @@ import {
   PLAN_CONTACT_PERIOD_DAYS,
   PLAN_DATE_MOVE_MAX_DAYS,
   PLAN_PENDING_HOLD_MINUTES,
-  PLAN_REDATE_WITHIN_DAYS
+  PLAN_REDATE_WITHIN_DAYS,
+  PLAN_NEVER_RETRY_ADVICE_CODES,
+  PLAN_NEVER_RETRY_DECLINE_CODES
 } from "./plan-config.js";
 import { isDate, addDays, todayInUS } from "./timing.js";
 import { applicationFeeCents } from "./fees.js";
@@ -236,25 +247,72 @@ function lastAttemptDay(installment) {
   return installment.last_attempt_at ? todayInUS(new Date(installment.last_attempt_at)) : null;
 }
 
+// Whether the processor's answer to a declined charge says the card must
+// not be tried again for it. `error` is the error the processor returned
+// with the decline, or the payment's last_payment_error.
+export function neverRetryDecline(error) {
+  if (!error || typeof error !== "object") return false;
+  return PLAN_NEVER_RETRY_ADVICE_CODES.includes(error.advice_code) ||
+    PLAN_NEVER_RETRY_DECLINE_CODES.includes(error.decline_code);
+}
+
+const CARD_NOT_RETRIED = "card_not_retried:";
+const CARD_CHANGED = "card_changed:";
+
+// The note kept on a declined payment (in last_error) when its card must
+// not be tried again. It names the saved card, so it stops counting the
+// moment the plan holds a different one.
+export function cardNotRetriedNote(paymentMethod) {
+  return `${CARD_NOT_RETRIED}${paymentMethod || ""}`;
+}
+
+// The note that takes its place when the parent saves a different card.
+export function cardChangedNote(day) {
+  return `${CARD_CHANGED}${day}`;
+}
+
+// Whether automatic retries of a declined payment are stopped: the
+// processor said the card must not be tried again, and the plan still holds
+// that card. A payment through the link is not an automatic retry and is
+// never stopped.
+export function retryStoppedForCard(plan, installment) {
+  if (!plan || !installment || installment.status !== "failed_retrying") return false;
+  const note = typeof installment.last_error === "string" ? installment.last_error : "";
+  if (!note.startsWith(CARD_NOT_RETRIED)) return false;
+  return note.slice(CARD_NOT_RETRIED.length) === (plan.stripe_payment_method || "");
+}
+
+// The day the parent saved a different card after one that must not be
+// tried again, or null.
+function cardChangedDay(installment) {
+  const note = typeof installment.last_error === "string" ? installment.last_error : "";
+  const day = note.startsWith(CARD_CHANGED) ? note.slice(CARD_CHANGED.length) : "";
+  return isDate(day) ? day : null;
+}
+
 // Whether a payment whose card was declined should be tried again today. It
 // is tried once for each retry day that has arrived since the last try, so
-// a day the run was missed is made up the next day.
+// a day the run was missed is made up the next day. A retry day that passed
+// while the card could not be tried is not made up: after the parent saves
+// a different card, only the retry days from that day on count.
 export function retryDue(installment, today) {
   if (!installment || installment.status !== "failed_retrying") return false;
   if (installment.attempt_state === "open" || installment.attempt_state === "error") return false;
   if (isPastGrace(installment, today)) return false;
   const last = lastAttemptDay(installment);
   const from = countFromDay(installment);
+  const changed = cardChangedDay(installment);
   return PLAN_RETRY_DAYS.some((days) => {
     const day = addDays(from, days);
-    return day <= today && (!last || last < day);
+    return day <= today && (!last || last < day) && (!changed || changed <= day);
   });
 }
 
-// The payments to try again today, on an active plan.
+// The payments to try again today, on an active plan. None whose card must
+// not be tried again.
 export function installmentsToRetry(plan, installments, today) {
   if (!plan || plan.status !== "active") return [];
-  return ofPlan(plan, installments).filter((i) => automatic(i) && retryDue(i, today));
+  return ofPlan(plan, installments).filter((i) => automatic(i) && retryDue(i, today) && !retryStoppedForCard(plan, i));
 }
 
 // The payments whose latest charge has no outcome on record, or could not

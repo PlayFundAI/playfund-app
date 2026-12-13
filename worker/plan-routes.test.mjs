@@ -131,6 +131,10 @@ function database(url, method, init) {
     if (value === "is.null") return row[key] == null;
     if (value === "not.is.null") return row[key] != null;
     if (value.startsWith("gte.")) return row[key] != null && String(row[key]) >= value.slice(4);
+    // like.abc*: starts with abc. The only shape the Worker sends.
+    if (value.startsWith("like.") && value.endsWith("*") && !value.slice(5, -1).includes("*")) {
+      return row[key] != null && String(row[key]).startsWith(value.slice(5, -1));
+    }
     throw new Error(`The database stand-in does not know the filter ${key}=${value}`);
   });
   if (method === "GET") {
@@ -3468,4 +3472,224 @@ test("charges come first, then missed payments and pauses, then emails, and a dr
   assert.deepEqual(real.body.actions.map((a) => `${a.plan_id} ${a.type}`), dry.body.actions.map((a) => `${a.plan_id} ${a.type}`));
   assert.ok(Math.abs(real.body.requests.used - dry.body.requests.would_need) <= 3, `used ${real.body.requests.used}`);
   assert.equal(idle.status, "active");
+});
+
+// --- Declines not to be tried again --------------------------------------------
+
+// The processor declines the card with the given reason and advice, and
+// keeps the declined payment.
+const decliningWith = (error) => (call) => {
+  if (call.method === "POST" && call.path === "/payment_intents") {
+    const id = `pi_declined_${Object.keys(held.payments).length + 1}`;
+    held.payments[id] = { id, status: "requires_payment_method", key: call.headers["Idempotency-Key"] };
+    return { status: 402, data: { error: { type: "card_error", code: "card_declined", message: "Your card was declined.", ...error, payment_intent: { id } } } };
+  }
+  return processor(call);
+};
+// Runs the daily run twice on each day from `from` to `to` (days after Mar
+// 15, 2026) and returns the days payment 2 was charged on and the subjects
+// of the emails each day.
+async function dayByDay(from, to) {
+  const tried = {};
+  const written = {};
+  for (let day = from; day <= to; day++) {
+    const before = [charges().length, emails.length];
+    setNow(morning(`2026-03-${String(15 + day).padStart(2, "0")}`));
+    await cron();
+    await cron();
+    const second = charges().slice(before[0]).filter((c) => c.params["metadata[installment]"] === "2");
+    if (second.length) tried[day] = second.length;
+    if (emails.length > before[1]) written[day] = emails.slice(before[1]).map((m) => m.subject);
+  }
+  return { tried, written };
+}
+const DIDNT_GO_THROUGH = "A payment didn't go through on your payment plan with Test Club";
+
+test("a decline that must not be tried again is never retried on that card, and everything else goes on as before", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "stolen_card" });
+  await cron();
+  assert.deepEqual([inst.status, inst.attempts, inst.attempt_state, inst.stripe_payment_intent], ["failed_retrying", 1, "declined", "pi_declined_1"]);
+  assert.equal(inst.last_error, "card_not_retried:pm_card");
+  assert.deepEqual(emails.map((m) => m.subject), [DIDNT_GO_THROUGH]);
+
+  // The same days as any other decline, with no charge on any of them.
+  const { tried, written } = await dayByDay(1, 14);
+  assert.deepEqual(tried, {});
+  assert.equal(charges().length, 1, "the one charge that was declined");
+  assert.equal(inst.attempts, 1);
+  assert.deepEqual(written, { 7: [DIDNT_GO_THROUGH] });
+  assert.equal(plan.status, "active", "not paused until the grace period is over");
+  // Both emails carry the pay link and the link to change the card.
+  for (const mail of emails) {
+    assert.ok(mail.html.includes(`/plan/pay?p=${plan.id}&amp;i=2&amp;sig=`));
+    assert.ok(mail.html.includes(`/plan/card?p=${plan.id}&amp;sig=`));
+  }
+  // The day after the grace period it is missed and the plan paused.
+  setNow(morning("2026-03-30"));
+  await cron();
+  assert.equal(inst.status, "missed");
+  assert.equal(plan.status, "paused");
+  assert.equal(emails[emails.length - 1].subject, "Your payment plan with Test Club is paused");
+  assert.equal(charges().length, 1);
+  assert.equal(staffAlerts().length, 0);
+});
+
+test("the advice not to try again is enough, whatever reason comes with it", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  stripeReply = decliningWith({ decline_code: "generic_decline", advice_code: "do_not_try_again" });
+  await cron();
+  assert.equal(installment(plan, 2).last_error, "card_not_retried:pm_card");
+  assert.deepEqual((await dayByDay(1, 14)).tried, {});
+
+  // Advice to try later, or none, is retried as it always was.
+  for (const advice_code of ["try_again_later", null]) {
+    reset({ now: morning("2026-03-15") });
+    const other = seedPlan();
+    stripeReply = decliningWith({ decline_code: "insufficient_funds", advice_code });
+    await cron();
+    assert.equal(installment(other, 2).last_error, null);
+    assert.deepEqual((await dayByDay(1, 14)).tried, { 3: 1, 7: 1, 10: 1, 14: 1 }, String(advice_code));
+  }
+});
+
+test("when the parent saves a different card, the retry days still to come are tried on it", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "lost_card", advice_code: "do_not_try_again" });
+  await cron();
+  assert.deepEqual((await dayByDay(1, 7)).tried, {});
+
+  // Day 8: a different card is saved through the link.
+  setNow(morning("2026-03-23"));
+  stripeReply = processor;
+  await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  assert.equal(plan.stripe_payment_method, "pm_new");
+  assert.equal(inst.last_error, "card_changed:2026-03-23");
+  // The same card reported saved again changes nothing more.
+  await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  assert.equal(inst.last_error, "card_changed:2026-03-23");
+  // Nothing is charged that day or the next: day 3 and day 7 are not made
+  // up. Day 10 is tried, on the new card.
+  const { tried } = await dayByDay(8, 10);
+  assert.deepEqual(tried, { 10: 1 });
+  const retry = charges()[charges().length - 1];
+  assert.deepEqual([retry.params.customer, retry.params.payment_method], ["cus_new", "pm_new"]);
+  assert.equal(retry.headers["Idempotency-Key"], `plan-${plan.id}-2-2`);
+  assert.equal(inst.status, "paid");
+  assert.equal(inst.last_error, null);
+});
+
+test("a new card that is declined the ordinary way is retried on the days left, and one that must not be tried again is stopped too", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "pickup_card" });
+  await cron();
+  setNow(morning("2026-03-17"));
+  await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  stripeReply = decliningWith({ decline_code: "insufficient_funds" });
+  assert.deepEqual((await dayByDay(2, 9)).tried, { 3: 1, 7: 1 });
+  assert.equal(inst.last_error, null);
+  // Day 10: this card too must not be tried again. Day 14 passes.
+  stripeReply = decliningWith({ decline_code: "revocation_of_authorization" });
+  assert.deepEqual((await dayByDay(10, 14)).tried, { 10: 1 });
+  assert.equal(inst.last_error, "card_not_retried:pm_new");
+  assert.equal(inst.attempts, 4);
+});
+
+test("if the change of card could not be noted on the payment, the old note stops nothing", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "stolen_card" });
+  await cron();
+  setNow(morning("2026-03-23"));
+  dbFails = (table, method) => table === "plan_installments" && method === "PATCH";
+  const saved = await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  dbFails = null;
+  assert.equal(saved.status, 200, "the card itself was saved");
+  assert.equal(inst.last_error, "card_not_retried:pm_card");
+  stripeReply = processor;
+  await cron();
+  assert.equal(charges().length, 2);
+  assert.equal(charges()[1].params.payment_method, "pm_new", "never the card that must not be tried again");
+  assert.equal(inst.status, "paid");
+});
+
+test("a payment through the link still works after a decline that must not be tried again", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "transaction_not_allowed" });
+  await cron();
+  stripeReply = processor;
+  setNow(morning("2026-03-20"));
+  const res = await payLink(plan, 2);
+  assert.equal(res.status, 303);
+  assert.equal(sessions().length, 1);
+  payPage("cs_1", "pi_link");
+  await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_link", customer: "cus_new", payment_method: "pm_new", extra: { plan_source: "link" } }));
+  assert.deepEqual([inst.status, inst.last_error, inst.stripe_payment_intent], ["paid", null, "pi_link"]);
+  assert.deepEqual([plan.status, plan.stripe_payment_method], ["active", "pm_new"]);
+  // Nothing is retried afterwards.
+  assert.deepEqual((await dayByDay(6, 10)).tried, {});
+});
+
+test("the processor's own report of the decline keeps the note, and writes it when the run never heard the outcome", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "stolen_card" });
+  await cron();
+  const report = (error) => planPayment(plan, 2, { id: "pi_declined_1", amount_received: 0, extra: { plan_attempt: "1" }, last_payment_error: error });
+  await webhook("payment_intent.payment_failed", report({ type: "card_error", code: "card_declined", decline_code: "stolen_card", advice_code: "do_not_try_again", payment_method: { id: "pm_card" } }));
+  assert.equal(inst.last_error, "card_not_retried:pm_card");
+
+  // The run made the attempt and never heard how it ended.
+  reset({ now: morning("2026-03-15") });
+  const second = seedPlan();
+  Object.assign(installment(second, 2), { attempts: 1, attempt_state: "open", last_attempt_at: morning("2026-03-15") });
+  held.payments.pi_declined = { id: "pi_declined", status: "requires_payment_method" };
+  await webhook("payment_intent.payment_failed", planPayment(second, 2, {
+    id: "pi_declined", amount_received: 0, extra: { plan_attempt: "1" },
+    last_payment_error: { type: "card_error", code: "card_declined", decline_code: "generic_decline", advice_code: "do_not_try_again" }
+  }));
+  assert.deepEqual([installment(second, 2).status, installment(second, 2).last_error], ["failed_retrying", "card_not_retried:pm_card"]);
+  assert.deepEqual((await dayByDay(1, 14)).tried, {});
+});
+
+test("no email about a declined payment says why it was declined", async () => {
+  const REASONS = [
+    { decline_code: "stolen_card", advice_code: "do_not_try_again", message: "Your card was reported stolen." },
+    { decline_code: "lost_card", message: "Your card was reported lost." },
+    { decline_code: "insufficient_funds", advice_code: "try_again_later", message: "Your card has insufficient funds." },
+    { decline_code: "generic_decline", message: "Your card was declined." }
+  ];
+  const bodies = [];
+  for (const reason of REASONS) {
+    reset({ now: morning("2026-03-15") });
+    const plan = seedPlan();
+    stripeReply = decliningWith(reason);
+    await cron();
+    await webhook("payment_intent.payment_failed", planPayment(plan, 2, { id: "pi_declined_1", amount_received: 0, extra: { plan_attempt: "1" }, last_payment_error: { type: "card_error", code: "card_declined", ...reason } }));
+    setNow(morning("2026-03-22"));
+    await cron();
+    setNow(morning("2026-03-30"));
+    await cron();
+    assert.deepEqual(parentEmails().map((m) => m.subject), [DIDNT_GO_THROUGH, DIDNT_GO_THROUGH, "Your payment plan with Test Club is paused"], reason.decline_code);
+    for (const mail of parentEmails()) {
+      const text = `${mail.subject} ${mail.html}`.toLowerCase();
+      for (const word of [reason.decline_code, reason.advice_code, reason.message, "card_declined", "decline", "stolen", "lost", "insufficient", "funds", "fraud", "issuer", "do not try", "not be tried"]) {
+        if (word) assert.equal(text.includes(String(word).toLowerCase()), false, `${reason.decline_code}: "${word}" in "${mail.subject}"`);
+      }
+    }
+    bodies.push(parentEmails().map((m) => m.html));
+  }
+  // Word for word the same whatever the reason was.
+  for (const other of bodies.slice(1)) assert.deepEqual(other, bodies[0]);
 });

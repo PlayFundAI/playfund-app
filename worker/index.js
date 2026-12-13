@@ -5,7 +5,7 @@ import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE } from "./plan-config.js";
-import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority } from "./plan.js";
+import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote } from "./plan.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -1926,6 +1926,12 @@ function planDestination(plan, club, installment) {
 __name(planDestination, "planDestination");
 // Saves a card as the one a plan charges, with the processor's record of
 // the parent it belongs to.
+//
+// A declined payment whose earlier card must not be tried again (see
+// plan.js) has that note replaced by the day the card changed, so the
+// retry days still to come are tried on the new card. If that write does
+// not happen the old note still names the old card, and so no longer stops
+// anything.
 async function savePlanCard(env, planId, customer, paymentMethod) {
   const pm = processorId(paymentMethod);
   const cus = processorId(customer);
@@ -1934,7 +1940,17 @@ async function savePlanCard(env, planId, customer, paymentMethod) {
     stripe_payment_method: pm,
     stripe_customer: cus
   });
-  return res.ok;
+  if (!res.ok) return false;
+  try {
+    const stopped = `last_error=like.${encodeURIComponent(cardNotRetriedNote("*"))}&last_error=neq.${encodeURIComponent(cardNotRetriedNote(pm))}`;
+    const noted = await supabase(env, "PATCH", `/plan_installments?plan_id=eq.${planId}&status=eq.failed_retrying&${stopped}`, {
+      last_error: cardChangedNote(todayInUS())
+    });
+    if (!noted.ok) console.error(`Plan ${planId}: the card changed, but that could not be noted on its declined payment: http=${noted.status}`);
+  } catch (e) {
+    console.error(`Plan ${planId}: the card changed, but that could not be noted on its declined payment: ${e && e.message}`);
+  }
+  return true;
 }
 __name(savePlanCard, "savePlanCard");
 const PLAN_LINK_CARD_NOTE = "This card will also be used for the remaining payments on your plan.";
@@ -2880,11 +2896,14 @@ async function recordPlanChargeFailed(env, pi, metadata) {
   const loaded = await loadPlan(env, metadata.plan_id);
   const inst = loaded && loaded.installments.find((i) => i.number === number);
   if (!inst || inst.status === "paid" || inst.status === "missed") return;
+  // The card is not tried again when the processor says it must not be.
+  const error = pi.last_payment_error;
+  const card = processorId(error && error.payment_method) || loaded.plan.stripe_payment_method;
   await supabase(env, "PATCH", `/plan_installments?id=eq.${inst.id}&attempts=eq.${attempt}&status=in.(due,failed_retrying)`, {
     status: "failed_retrying",
     attempt_state: "declined",
     stripe_payment_intent: pi.id,
-    last_error: null,
+    last_error: neverRetryDecline(error) ? cardNotRetriedNote(card) : null,
     stuck_runs: 0
   });
 }
@@ -3008,6 +3027,13 @@ __name(reconcilePlanInstallment, "reconcilePlanInstallment");
 //               is the only outcome the family is written to about.
 //   "error"     it could not be made for a reason that is not the family's.
 //               The same attempt is made again another day.
+//
+// A decline the processor says must not be tried again on the same card
+// (PLAN_NEVER_RETRY_ADVICE_CODES and PLAN_NEVER_RETRY_DECLINE_CODES, read
+// from advice_code and decline_code on its error) is recorded with a note
+// naming that card. The retry days then pass without a charge while the
+// plan holds that card. The family is written to in the same words either
+// way, and the reason for a decline is never put in an email.
 async function chargePlanInstallment(env, ctx, inst, attempt) {
   const { plan, athlete, club } = ctx;
   const save = async (fields) => {
@@ -3015,9 +3041,11 @@ async function chargePlanInstallment(env, ctx, inst, attempt) {
     if (!res.ok) console.error(`Plan ${plan.id} payment ${inst.number}: the outcome of attempt ${attempt} could not be stored: http=${res.status}`);
     Object.assign(inst, fields);
   };
-  const declined = async (paymentIntent, why) => {
-    console.error(`Plan charge declined: plan=${plan.id} installment=${inst.number} attempt=${attempt} ${why}`);
-    await save({ status: "failed_retrying", attempt_state: "declined", stripe_payment_intent: paymentIntent || null, last_error: null, stuck_runs: 0 });
+  const charged = plan.stripe_payment_method;
+  const declined = async (paymentIntent, why, error) => {
+    const never = neverRetryDecline(error);
+    console.error(`Plan charge declined: plan=${plan.id} installment=${inst.number} attempt=${attempt} ${why}${never ? " not to be tried again on this card" : ""}`);
+    await save({ status: "failed_retrying", attempt_state: "declined", stripe_payment_intent: paymentIntent || null, last_error: never ? cardNotRetriedNote(charged) : null, stuck_runs: 0 });
     return { result: "declined" };
   };
   const failed = async (why, code) => {
@@ -3060,9 +3088,9 @@ async function chargePlanInstallment(env, ctx, inst, attempt) {
     return { result: "pending" };
   }
   const se = res.data && res.data.error || {};
-  if (res.ok) return declined(processorId(res.data), `status ${res.data?.status}`);
+  if (res.ok) return declined(processorId(res.data), `status ${res.data?.status}`, res.data?.last_payment_error);
   if (se.type === "card_error") {
-    return declined(processorId(se.payment_intent), `http=${res.status} stripe_code=${se.code} decline_code=${se.decline_code}`);
+    return declined(processorId(se.payment_intent), `http=${res.status} stripe_code=${se.code} decline_code=${se.decline_code} advice_code=${se.advice_code}`, se);
   }
   return failed(`http=${res.status} stripe_type=${se.type} stripe_code=${se.code}`, se.type);
 }

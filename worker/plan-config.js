@@ -29,6 +29,28 @@ export const PLAN_REMINDER_LEAD_DAYS = 2;
 // days after the due date.
 export const PLAN_RETRY_DAYS = [3, 7, 10, 14];
 
+// A declined charge is not tried again on the same saved card when the
+// processor's answer says the card must not be used again for it. Its error
+// carries advice_code and decline_code. Either one being listed here is
+// enough. The retry days above then pass without a charge, until the parent
+// saves a different card or pays through the link.
+export const PLAN_NEVER_RETRY_ADVICE_CODES = ["do_not_try_again"];
+export const PLAN_NEVER_RETRY_DECLINE_CODES = [
+  "lost_card",
+  "stolen_card",
+  "pickup_card",
+  "restricted_card",
+  "revocation_of_authorization",
+  "revocation_of_all_authorizations",
+  "stop_payment_order",
+  "transaction_not_allowed",
+  "incorrect_number",
+  "invalid_account",
+  "card_not_supported",
+  // An older spelling of the advice, sent as a decline code.
+  "do_not_try_again"
+];
+
 // A second email about a payment that did not go through is sent on this day
 // after the due date, and on no other.
 export const PLAN_SECOND_NOTICE_DAY = 7;

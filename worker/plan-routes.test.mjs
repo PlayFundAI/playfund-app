@@ -682,7 +682,7 @@ test("payments one to four: active, active, active, then paid in full", async ()
   assert.equal(db.payments[0].installment_number, 1);
   assert.equal(db.payments[0].amount_cents, 16251);
   // A receipt, and the schedule.
-  assert.deepEqual(emails.map((m) => m.subject), ["Receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
+  assert.deepEqual(emails.map((m) => m.subject), ["PlayFund receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
   assert.ok(emails[0].html.includes("This is payment 1 of 4 on your payment plan. The next payment, $162.50, is due on Mar 15, 2026."));
   assert.ok(!emails[0].html.includes("Nothing else is due"));
 
@@ -1711,7 +1711,7 @@ test("a plan payment that cannot be written down in full is answered with an err
   assert.equal(plan.status, "active");
   assert.equal(db.athletes[0].payment_status, "plan_active");
   assert.equal(db.payments.length, 1);
-  assert.deepEqual(emails.map((m) => m.subject), ["Receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
+  assert.deepEqual(emails.map((m) => m.subject), ["PlayFund receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
   // And once more changes nothing and sends nothing.
   const again = await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_first");
   assert.equal(again.body.duplicate, true);
@@ -1735,7 +1735,7 @@ test("a charge that went through but was never written down is found at the proc
   await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_lost" }));
   assert.equal(db.payments.length, 1);
   assert.ok(db.payments[0].stripe_event_id);
-  assert.deepEqual(emails.map((m) => m.subject), ["Receipt: $162.50 for your payment plan with Test Club"]);
+  assert.deepEqual(emails.map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
 });
 
 test("a charge whose reference never came back is looked for at the processor before anything is charged", async () => {
@@ -2174,9 +2174,9 @@ test("no plan email to a family carries the athlete's name in its subject", asyn
   await startPlan();
   await webhook("payment_intent.succeeded", planPayment(db.payment_plans[0], 1));
   // A plan payment's receipt has a subject of its own, without the name.
-  const receipts = [...kept, ...emails].map((m) => m.subject).filter((subject) => subject.startsWith("Receipt:"));
-  assert.deepEqual(receipts, ["Receipt: $162.51 for your payment plan with Test Club"]);
-  const subjects = [...kept, ...emails].map((m) => m.subject).filter((subject) => !subject.startsWith("Receipt:"));
+  const receipts = [...kept, ...emails].map((m) => m.subject).filter((subject) => subject.startsWith("PlayFund receipt:"));
+  assert.deepEqual(receipts, ["PlayFund receipt: $162.51 for your payment plan with Test Club"]);
+  const subjects = [...kept, ...emails].map((m) => m.subject).filter((subject) => !subject.startsWith("PlayFund receipt:"));
   assert.deepEqual(subjects, [
     "Upcoming payment on your payment plan with Test Club",
     "A payment didn't go through on your payment plan with Test Club",
@@ -3072,7 +3072,7 @@ test("the last payment taken by the run is recorded and receipted when the proce
   assert.equal(staffAlerts().length, 0);
   assert.equal(db.payments.length, 1);
   assert.equal(db.payments[0].notes.includes("Not counted"), false);
-  assert.deepEqual(parentEmails().map((m) => m.subject), ["Receipt: $162.50 for your payment plan with Test Club"]);
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
   assert.ok(parentEmails()[0].html.includes("This was the last of your 4 payments. Nothing else is due."));
   // Delivered again: nothing more.
   await webhook("payment_intent.succeeded", planPayment(plan, 4, { id: installment(plan, 4).stripe_payment_intent, extra: { plan_attempt: "1" } }));
@@ -3099,7 +3099,7 @@ test("the last payment found paid on a pay page by the run is receipted when the
   assert.equal(db.payments.length, 1);
   assert.ok(db.payments[0].stripe_event_id);
   assert.equal(parentEmails().length, 1);
-  assert.ok(parentEmails()[0].subject.startsWith("Receipt: "));
+  assert.ok(parentEmails()[0].subject.startsWith("PlayFund receipt: "));
   assert.equal(db.athletes[0].payment_status, "paid_full");
 });
 

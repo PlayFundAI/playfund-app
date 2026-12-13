@@ -399,7 +399,7 @@ function emailKind(subject) {
   if (/^Your payment plan with .* is paused$/i.test(s)) return "Plan paused";
   if (/^ACTION NEEDED: .*\bplan\b/i.test(s)) return "Plan staff alert";
   if (/^Reminder:/i.test(s)) return "Payment reminder";
-  if (/^Receipt:/i.test(s)) return "Receipt";
+  if (/^(PlayFund receipt|Receipt):/i.test(s)) return "Receipt";
   if (/is registered with/i.test(s)) return "Registration confirmed";
   if (/is confirmed/i.test(s)) return "Payment confirmed";
   if (/needs your approval/i.test(s)) return "Approval needed";
@@ -2847,9 +2847,10 @@ async function planPaymentSucceeded(env, pi, metadata, eventId) {
     const clubRes = await supabase(env, "GET", `/clubs?id=eq.${athlete.club_id}&select=id,name,code`);
     const club = clubRes.data?.[0];
     if (club) {
-      // A plan's emails never name the child in the subject.
+      // A plan's emails never name the child in the subject. The receipt's
+      // subject starts with PlayFund's name and says it is a receipt.
       await sendReceiptEmail(env, club, athlete, pi.amount_received, "card", paid.athleteStatus, pi.id, new Date(pi.created * 1e3), paid.note,
-        `Receipt: ${planMoney(pi.amount_received)} for your payment plan with ${club.name}`);
+        `PlayFund receipt: ${planMoney(pi.amount_received)} for your payment plan with ${club.name}`);
       // The first payment of a plan: the parent also gets the schedule,
       // once, however many times this payment is delivered. Like the
       // receipt, it answers a payment the parent has just made, so it goes

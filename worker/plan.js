@@ -23,6 +23,22 @@
 //   "error"     the charge could not be made for a reason that is not the
 //               family's, such as the processor being unreachable
 //
+// last_error is text about the latest automatic charge. Besides the reason a
+// charge could not be made, it holds one of two notes on a declined payment:
+//   "card_not_retried:<card>"   the processor said this saved card must not
+//                               be tried again for the payment. <card> is
+//                               the processor's reference to the saved card,
+//                               the same one the plan row holds.
+//   "card_changed:YYYY-MM-DD"   the parent saved a different card on that
+//                               day, after a note of the first kind.
+// and one of two notes on a payment that was paid and then disputed:
+//   "dispute_open:<dispute>"             the payment is under dispute.
+//   "dispute_closed:<dispute>:<status>"  the dispute is over, with the
+//                                        processor's status for how it ended.
+// <dispute> is the processor's reference to the dispute. While any payment
+// of a plan carries either note the plan is on hold (planHeldForDispute).
+// Staff take the note off to resume it.
+//
 // The first payment is only ever paid in checkout or by a link, never by an
 // automatic charge.
 import {
@@ -42,7 +58,9 @@ import {
   PLAN_CONTACT_PERIOD_DAYS,
   PLAN_DATE_MOVE_MAX_DAYS,
   PLAN_PENDING_HOLD_MINUTES,
-  PLAN_REDATE_WITHIN_DAYS
+  PLAN_REDATE_WITHIN_DAYS,
+  PLAN_NEVER_RETRY_ADVICE_CODES,
+  PLAN_NEVER_RETRY_DECLINE_CODES
 } from "./plan-config.js";
 import { isDate, addDays, todayInUS } from "./timing.js";
 import { applicationFeeCents } from "./fees.js";
@@ -186,6 +204,47 @@ export function heldBack(installment, installments) {
   );
 }
 
+const DISPUTE_OPEN = "dispute_open:";
+const DISPUTE_CLOSED = "dispute_closed:";
+
+// The notes kept on a paid payment (in last_error) while it is under
+// dispute, and after the dispute is over.
+export function disputeOpenNote(disputeId) {
+  return `${DISPUTE_OPEN}${disputeId}`;
+}
+export function disputeClosedNote(disputeId, status) {
+  return `${DISPUTE_CLOSED}${disputeId}:${typeof status === "string" && /^[a-z_]{1,40}$/.test(status) ? status : "closed"}`;
+}
+
+// What a payment's note says about a dispute: { open, id, status }, or null
+// when it carries no such note. status is how a closed dispute ended.
+export function disputeNote(installment) {
+  const note = installment && typeof installment.last_error === "string" ? installment.last_error : "";
+  if (note.startsWith(DISPUTE_OPEN)) return { open: true, id: note.slice(DISPUTE_OPEN.length), status: null };
+  if (!note.startsWith(DISPUTE_CLOSED)) return null;
+  const [id, status = null] = note.slice(DISPUTE_CLOSED.length).split(":");
+  return { open: false, id, status };
+}
+
+// The payments of a plan that carry a dispute note, in order.
+export function disputedInstallments(plan, installments) {
+  return plan ? ofPlan(plan, installments).filter((i) => !!disputeNote(i)).sort((a, b) => a.number - b.number) : [];
+}
+
+// Whether a plan is on hold for a dispute: one of its payments is under
+// dispute, or was and staff have not resumed the plan since. A plan on hold
+// is not reminded, charged, retried or repeated by the daily run. Nothing
+// else about it changes: a payment already being retried still becomes
+// missed on its day, and the parent can still pay through the link.
+export function planHeldForDispute(plan, installments) {
+  return disputedInstallments(plan, installments).length > 0;
+}
+
+// Whether the daily run may remind and charge on a plan at all.
+function chargeable(plan, installments) {
+  return !!plan && plan.status === "active" && !planHeldForDispute(plan, installments);
+}
+
 // The day a payment not yet tried is charged: its due date, or
 // PLAN_REMINDER_LEAD_DAYS after its reminder went out if that is later. A
 // payment is never charged without a reminder that far ahead. Before the
@@ -200,9 +259,10 @@ export function chargeDay(installment, today) {
 
 // The payments to charge automatically today, on an active plan: not yet
 // tried, reminded, and at their charge day or past it. A paused plan is
-// never charged automatically. A day the run was missed is made up.
+// never charged automatically, and neither is one on hold for a dispute. A
+// day the run was missed is made up.
 export function installmentsToCharge(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) =>
     automatic(i) && untried(i) && !heldBack(i, installments) &&
     !!i.reminder_sent_at && chargeDay(i, today) <= today
@@ -219,7 +279,7 @@ export function installmentsToCharge(plan, installments, today) {
 // today and not sent is left alone until tomorrow: another run has it in
 // hand, or there was nobody to send it to.
 export function installmentsToRemind(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) =>
     automatic(i) && untried(i) && !heldBack(i, installments) && !i.reminder_sent_at &&
     !claimedToday(i, today) &&
@@ -236,32 +296,79 @@ function lastAttemptDay(installment) {
   return installment.last_attempt_at ? todayInUS(new Date(installment.last_attempt_at)) : null;
 }
 
+// Whether the processor's answer to a declined charge says the card must
+// not be tried again for it. `error` is the error the processor returned
+// with the decline, or the payment's last_payment_error.
+export function neverRetryDecline(error) {
+  if (!error || typeof error !== "object") return false;
+  return PLAN_NEVER_RETRY_ADVICE_CODES.includes(error.advice_code) ||
+    PLAN_NEVER_RETRY_DECLINE_CODES.includes(error.decline_code);
+}
+
+const CARD_NOT_RETRIED = "card_not_retried:";
+const CARD_CHANGED = "card_changed:";
+
+// The note kept on a declined payment (in last_error) when its card must
+// not be tried again. It names the saved card, so it stops counting the
+// moment the plan holds a different one.
+export function cardNotRetriedNote(paymentMethod) {
+  return `${CARD_NOT_RETRIED}${paymentMethod || ""}`;
+}
+
+// The note that takes its place when the parent saves a different card.
+export function cardChangedNote(day) {
+  return `${CARD_CHANGED}${day}`;
+}
+
+// Whether automatic retries of a declined payment are stopped: the
+// processor said the card must not be tried again, and the plan still holds
+// that card. A payment through the link is not an automatic retry and is
+// never stopped.
+export function retryStoppedForCard(plan, installment) {
+  if (!plan || !installment || installment.status !== "failed_retrying") return false;
+  const note = typeof installment.last_error === "string" ? installment.last_error : "";
+  if (!note.startsWith(CARD_NOT_RETRIED)) return false;
+  return note.slice(CARD_NOT_RETRIED.length) === (plan.stripe_payment_method || "");
+}
+
+// The day the parent saved a different card after one that must not be
+// tried again, or null.
+function cardChangedDay(installment) {
+  const note = typeof installment.last_error === "string" ? installment.last_error : "";
+  const day = note.startsWith(CARD_CHANGED) ? note.slice(CARD_CHANGED.length) : "";
+  return isDate(day) ? day : null;
+}
+
 // Whether a payment whose card was declined should be tried again today. It
 // is tried once for each retry day that has arrived since the last try, so
-// a day the run was missed is made up the next day.
+// a day the run was missed is made up the next day. A retry day that passed
+// while the card could not be tried is not made up: after the parent saves
+// a different card, only the retry days from that day on count.
 export function retryDue(installment, today) {
   if (!installment || installment.status !== "failed_retrying") return false;
   if (installment.attempt_state === "open" || installment.attempt_state === "error") return false;
   if (isPastGrace(installment, today)) return false;
   const last = lastAttemptDay(installment);
   const from = countFromDay(installment);
+  const changed = cardChangedDay(installment);
   return PLAN_RETRY_DAYS.some((days) => {
     const day = addDays(from, days);
-    return day <= today && (!last || last < day);
+    return day <= today && (!last || last < day) && (!changed || changed <= day);
   });
 }
 
-// The payments to try again today, on an active plan.
+// The payments to try again today, on an active plan. None whose card must
+// not be tried again.
 export function installmentsToRetry(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
-  return ofPlan(plan, installments).filter((i) => automatic(i) && retryDue(i, today));
+  if (!chargeable(plan, installments)) return [];
+  return ofPlan(plan, installments).filter((i) => automatic(i) && retryDue(i, today) && !retryStoppedForCard(plan, i));
 }
 
 // The payments whose latest charge has no outcome on record, or could not
 // be made for a reason that is not the family's. The same attempt is made
 // again, on a later day than the last try. It does not use up a retry day.
 export function installmentsToReplay(plan, installments, today) {
-  if (!plan || plan.status !== "active") return [];
+  if (!chargeable(plan, installments)) return [];
   return ofPlan(plan, installments).filter((i) => {
     if (!automatic(i) || i.status === "paid" || i.status === "missed") return false;
     if (i.attempt_state !== "open" && i.attempt_state !== "error") return false;

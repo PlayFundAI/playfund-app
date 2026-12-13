@@ -50,6 +50,11 @@ let stripeReply;
 let held;
 // A database write the test wants to fail: (table, method, sent) => true.
 let dbFails;
+// True once the index of the payments migration "has been applied": one
+// succeeded row per payment at the processor.
+let paymentsIndex;
+// The tables a row was refused in for breaking a unique index.
+let refusedRows;
 let emails;
 // A message the mail service refuses: (message) => true. Refused messages
 // are kept apart.
@@ -98,6 +103,14 @@ function database(url, method, init) {
         }
       }
     }
+    if (table === "payments" && paymentsIndex) {
+      const seen = new Set();
+      for (const r of candidates) {
+        if (r.status !== "succeeded" || r.stripe_payment_intent == null) continue;
+        if (seen.has(r.stripe_payment_intent)) return true;
+        seen.add(r.stripe_payment_intent);
+      }
+    }
     if (table === "plan_installments") {
       const seen = new Set();
       for (const r of candidates) {
@@ -131,6 +144,10 @@ function database(url, method, init) {
     if (value === "is.null") return row[key] == null;
     if (value === "not.is.null") return row[key] != null;
     if (value.startsWith("gte.")) return row[key] != null && String(row[key]) >= value.slice(4);
+    // like.abc*: starts with abc. The only shape the Worker sends.
+    if (value.startsWith("like.") && value.endsWith("*") && !value.slice(5, -1).includes("*")) {
+      return row[key] != null && String(row[key]).startsWith(value.slice(5, -1));
+    }
     throw new Error(`The database stand-in does not know the filter ${key}=${value}`);
   });
   if (method === "GET") {
@@ -148,7 +165,10 @@ function database(url, method, init) {
     const added = (Array.isArray(sent) ? sent : [sent]).map((row) => ({
       id: `${table}_${++seq}`, created_at: new Date().toISOString(), ...(NEW_ROW[table] || {}), ...row
     }));
-    if (breaksUnique([...rows, ...added])) return reply(409, { code: "23505", message: "duplicate key value violates unique constraint" });
+    if (breaksUnique([...rows, ...added])) {
+      refusedRows.push(table);
+      return reply(409, { code: "23505", message: "duplicate key value violates unique constraint" });
+    }
     rows.push(...added);
     return reply(201, added);
   }
@@ -289,6 +309,8 @@ function reset({ now = morning("2026-03-01") } = {}) {
   stripeReply = processor;
   held = { sessions: {}, payments: {} };
   dbFails = null;
+  paymentsIndex = false;
+  refusedRows = [];
   emails = [];
   mailFails = null;
   refusedEmails = [];
@@ -682,7 +704,7 @@ test("payments one to four: active, active, active, then paid in full", async ()
   assert.equal(db.payments[0].installment_number, 1);
   assert.equal(db.payments[0].amount_cents, 16251);
   // A receipt, and the schedule.
-  assert.deepEqual(emails.map((m) => m.subject), ["Receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
+  assert.deepEqual(emails.map((m) => m.subject), ["PlayFund receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
   assert.ok(emails[0].html.includes("This is payment 1 of 4 on your payment plan. The next payment, $162.50, is due on Mar 15, 2026."));
   assert.ok(!emails[0].html.includes("Nothing else is due"));
 
@@ -1348,6 +1370,7 @@ test("the plan routes for staff are for PlayFund staff only", async () => {
     ["GET", "/admin/clubs/club_1/shortfall"],
     ["POST", "/admin/clubs/club_1/shortfall/sent"],
     ["POST", "/admin/plans/plan_1/move-date"],
+    ["POST", "/admin/plans/plan_1/resume-after-dispute"],
     ["POST", "/admin/run-plan-sweep"]
   ];
   for (const [method, path] of routes) {
@@ -1711,7 +1734,7 @@ test("a plan payment that cannot be written down in full is answered with an err
   assert.equal(plan.status, "active");
   assert.equal(db.athletes[0].payment_status, "plan_active");
   assert.equal(db.payments.length, 1);
-  assert.deepEqual(emails.map((m) => m.subject), ["Receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
+  assert.deepEqual(emails.map((m) => m.subject), ["PlayFund receipt: $162.51 for your payment plan with Test Club", "Your payment plan with Test Club is set up"]);
   // And once more changes nothing and sends nothing.
   const again = await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_first");
   assert.equal(again.body.duplicate, true);
@@ -1735,7 +1758,7 @@ test("a charge that went through but was never written down is found at the proc
   await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_lost" }));
   assert.equal(db.payments.length, 1);
   assert.ok(db.payments[0].stripe_event_id);
-  assert.deepEqual(emails.map((m) => m.subject), ["Receipt: $162.50 for your payment plan with Test Club"]);
+  assert.deepEqual(emails.map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
 });
 
 test("a charge whose reference never came back is looked for at the processor before anything is charged", async () => {
@@ -2174,9 +2197,9 @@ test("no plan email to a family carries the athlete's name in its subject", asyn
   await startPlan();
   await webhook("payment_intent.succeeded", planPayment(db.payment_plans[0], 1));
   // A plan payment's receipt has a subject of its own, without the name.
-  const receipts = [...kept, ...emails].map((m) => m.subject).filter((subject) => subject.startsWith("Receipt:"));
-  assert.deepEqual(receipts, ["Receipt: $162.51 for your payment plan with Test Club"]);
-  const subjects = [...kept, ...emails].map((m) => m.subject).filter((subject) => !subject.startsWith("Receipt:"));
+  const receipts = [...kept, ...emails].map((m) => m.subject).filter((subject) => subject.startsWith("PlayFund receipt:"));
+  assert.deepEqual(receipts, ["PlayFund receipt: $162.51 for your payment plan with Test Club"]);
+  const subjects = [...kept, ...emails].map((m) => m.subject).filter((subject) => !subject.startsWith("PlayFund receipt:"));
   assert.deepEqual(subjects, [
     "Upcoming payment on your payment plan with Test Club",
     "A payment didn't go through on your payment plan with Test Club",
@@ -3072,7 +3095,7 @@ test("the last payment taken by the run is recorded and receipted when the proce
   assert.equal(staffAlerts().length, 0);
   assert.equal(db.payments.length, 1);
   assert.equal(db.payments[0].notes.includes("Not counted"), false);
-  assert.deepEqual(parentEmails().map((m) => m.subject), ["Receipt: $162.50 for your payment plan with Test Club"]);
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
   assert.ok(parentEmails()[0].html.includes("This was the last of your 4 payments. Nothing else is due."));
   // Delivered again: nothing more.
   await webhook("payment_intent.succeeded", planPayment(plan, 4, { id: installment(plan, 4).stripe_payment_intent, extra: { plan_attempt: "1" } }));
@@ -3099,7 +3122,7 @@ test("the last payment found paid on a pay page by the run is receipted when the
   assert.equal(db.payments.length, 1);
   assert.ok(db.payments[0].stripe_event_id);
   assert.equal(parentEmails().length, 1);
-  assert.ok(parentEmails()[0].subject.startsWith("Receipt: "));
+  assert.ok(parentEmails()[0].subject.startsWith("PlayFund receipt: "));
   assert.equal(db.athletes[0].payment_status, "paid_full");
 });
 
@@ -3468,4 +3491,826 @@ test("charges come first, then missed payments and pauses, then emails, and a dr
   assert.deepEqual(real.body.actions.map((a) => `${a.plan_id} ${a.type}`), dry.body.actions.map((a) => `${a.plan_id} ${a.type}`));
   assert.ok(Math.abs(real.body.requests.used - dry.body.requests.would_need) <= 3, `used ${real.body.requests.used}`);
   assert.equal(idle.status, "active");
+});
+
+// --- Declines not to be tried again --------------------------------------------
+
+// The processor declines the card with the given reason and advice, and
+// keeps the declined payment.
+const decliningWith = (error) => (call) => {
+  if (call.method === "POST" && call.path === "/payment_intents") {
+    const id = `pi_declined_${Object.keys(held.payments).length + 1}`;
+    held.payments[id] = { id, status: "requires_payment_method", key: call.headers["Idempotency-Key"] };
+    return { status: 402, data: { error: { type: "card_error", code: "card_declined", message: "Your card was declined.", ...error, payment_intent: { id } } } };
+  }
+  return processor(call);
+};
+// Runs the daily run twice on each day from `from` to `to` (days after Mar
+// 15, 2026) and returns the days payment 2 was charged on and the subjects
+// of the emails each day.
+async function dayByDay(from, to) {
+  const tried = {};
+  const written = {};
+  for (let day = from; day <= to; day++) {
+    const before = [charges().length, emails.length];
+    setNow(morning(`2026-03-${String(15 + day).padStart(2, "0")}`));
+    await cron();
+    await cron();
+    const second = charges().slice(before[0]).filter((c) => c.params["metadata[installment]"] === "2");
+    if (second.length) tried[day] = second.length;
+    if (emails.length > before[1]) written[day] = emails.slice(before[1]).map((m) => m.subject);
+  }
+  return { tried, written };
+}
+const DIDNT_GO_THROUGH = "A payment didn't go through on your payment plan with Test Club";
+
+test("a decline that must not be tried again is never retried on that card, and everything else goes on as before", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "stolen_card" });
+  await cron();
+  assert.deepEqual([inst.status, inst.attempts, inst.attempt_state, inst.stripe_payment_intent], ["failed_retrying", 1, "declined", "pi_declined_1"]);
+  assert.equal(inst.last_error, "card_not_retried:pm_card");
+  assert.deepEqual(emails.map((m) => m.subject), [DIDNT_GO_THROUGH]);
+
+  // The same days as any other decline, with no charge on any of them.
+  const { tried, written } = await dayByDay(1, 14);
+  assert.deepEqual(tried, {});
+  assert.equal(charges().length, 1, "the one charge that was declined");
+  assert.equal(inst.attempts, 1);
+  assert.deepEqual(written, { 7: [DIDNT_GO_THROUGH] });
+  assert.equal(plan.status, "active", "not paused until the grace period is over");
+  // Both emails carry the pay link and the link to change the card.
+  for (const mail of emails) {
+    assert.ok(mail.html.includes(`/plan/pay?p=${plan.id}&amp;i=2&amp;sig=`));
+    assert.ok(mail.html.includes(`/plan/card?p=${plan.id}&amp;sig=`));
+  }
+  // The day after the grace period it is missed and the plan paused.
+  setNow(morning("2026-03-30"));
+  await cron();
+  assert.equal(inst.status, "missed");
+  assert.equal(plan.status, "paused");
+  assert.equal(emails[emails.length - 1].subject, "Your payment plan with Test Club is paused");
+  assert.equal(charges().length, 1);
+  assert.equal(staffAlerts().length, 0);
+});
+
+test("the advice not to try again is enough, whatever reason comes with it", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  stripeReply = decliningWith({ decline_code: "generic_decline", advice_code: "do_not_try_again" });
+  await cron();
+  assert.equal(installment(plan, 2).last_error, "card_not_retried:pm_card");
+  assert.deepEqual((await dayByDay(1, 14)).tried, {});
+
+  // Advice to try later, or none, is retried as it always was.
+  for (const advice_code of ["try_again_later", null]) {
+    reset({ now: morning("2026-03-15") });
+    const other = seedPlan();
+    stripeReply = decliningWith({ decline_code: "insufficient_funds", advice_code });
+    await cron();
+    assert.equal(installment(other, 2).last_error, null);
+    assert.deepEqual((await dayByDay(1, 14)).tried, { 3: 1, 7: 1, 10: 1, 14: 1 }, String(advice_code));
+  }
+});
+
+test("when the parent saves a different card, the retry days still to come are tried on it", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "lost_card", advice_code: "do_not_try_again" });
+  await cron();
+  assert.deepEqual((await dayByDay(1, 7)).tried, {});
+
+  // Day 8: a different card is saved through the link.
+  setNow(morning("2026-03-23"));
+  stripeReply = processor;
+  await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  assert.equal(plan.stripe_payment_method, "pm_new");
+  assert.equal(inst.last_error, "card_changed:2026-03-23");
+  // The same card reported saved again changes nothing more.
+  await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  assert.equal(inst.last_error, "card_changed:2026-03-23");
+  // Nothing is charged that day or the next: day 3 and day 7 are not made
+  // up. Day 10 is tried, on the new card.
+  const { tried } = await dayByDay(8, 10);
+  assert.deepEqual(tried, { 10: 1 });
+  const retry = charges()[charges().length - 1];
+  assert.deepEqual([retry.params.customer, retry.params.payment_method], ["cus_new", "pm_new"]);
+  assert.equal(retry.headers["Idempotency-Key"], `plan-${plan.id}-2-2`);
+  assert.equal(inst.status, "paid");
+  assert.equal(inst.last_error, null);
+});
+
+test("a new card that is declined the ordinary way is retried on the days left, and one that must not be tried again is stopped too", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "pickup_card" });
+  await cron();
+  setNow(morning("2026-03-17"));
+  await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  stripeReply = decliningWith({ decline_code: "insufficient_funds" });
+  assert.deepEqual((await dayByDay(2, 9)).tried, { 3: 1, 7: 1 });
+  assert.equal(inst.last_error, null);
+  // Day 10: this card too must not be tried again. Day 14 passes.
+  stripeReply = decliningWith({ decline_code: "revocation_of_authorization" });
+  assert.deepEqual((await dayByDay(10, 14)).tried, { 10: 1 });
+  assert.equal(inst.last_error, "card_not_retried:pm_new");
+  assert.equal(inst.attempts, 4);
+});
+
+test("if the change of card could not be noted on the payment, the old note stops nothing", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "stolen_card" });
+  await cron();
+  setNow(morning("2026-03-23"));
+  dbFails = (table, method) => table === "plan_installments" && method === "PATCH";
+  const saved = await webhook("setup_intent.succeeded", { id: "seti_1", customer: "cus_new", payment_method: "pm_new", metadata: { athlete_id: "ath_1", payment_choice: "plan", plan_id: plan.id } });
+  dbFails = null;
+  assert.equal(saved.status, 200, "the card itself was saved");
+  assert.equal(inst.last_error, "card_not_retried:pm_card");
+  stripeReply = processor;
+  await cron();
+  assert.equal(charges().length, 2);
+  assert.equal(charges()[1].params.payment_method, "pm_new", "never the card that must not be tried again");
+  assert.equal(inst.status, "paid");
+});
+
+test("a payment through the link still works after a decline that must not be tried again", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "transaction_not_allowed" });
+  await cron();
+  stripeReply = processor;
+  setNow(morning("2026-03-20"));
+  const res = await payLink(plan, 2);
+  assert.equal(res.status, 303);
+  assert.equal(sessions().length, 1);
+  payPage("cs_1", "pi_link");
+  await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_link", customer: "cus_new", payment_method: "pm_new", extra: { plan_source: "link" } }));
+  assert.deepEqual([inst.status, inst.last_error, inst.stripe_payment_intent], ["paid", null, "pi_link"]);
+  assert.deepEqual([plan.status, plan.stripe_payment_method], ["active", "pm_new"]);
+  // Nothing is retried afterwards.
+  assert.deepEqual((await dayByDay(6, 10)).tried, {});
+});
+
+test("the processor's own report of the decline keeps the note, and writes it when the run never heard the outcome", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPlan();
+  const inst = installment(plan, 2);
+  stripeReply = decliningWith({ decline_code: "stolen_card" });
+  await cron();
+  const report = (error) => planPayment(plan, 2, { id: "pi_declined_1", amount_received: 0, extra: { plan_attempt: "1" }, last_payment_error: error });
+  await webhook("payment_intent.payment_failed", report({ type: "card_error", code: "card_declined", decline_code: "stolen_card", advice_code: "do_not_try_again", payment_method: { id: "pm_card" } }));
+  assert.equal(inst.last_error, "card_not_retried:pm_card");
+
+  // The run made the attempt and never heard how it ended.
+  reset({ now: morning("2026-03-15") });
+  const second = seedPlan();
+  Object.assign(installment(second, 2), { attempts: 1, attempt_state: "open", last_attempt_at: morning("2026-03-15") });
+  held.payments.pi_declined = { id: "pi_declined", status: "requires_payment_method" };
+  await webhook("payment_intent.payment_failed", planPayment(second, 2, {
+    id: "pi_declined", amount_received: 0, extra: { plan_attempt: "1" },
+    last_payment_error: { type: "card_error", code: "card_declined", decline_code: "generic_decline", advice_code: "do_not_try_again" }
+  }));
+  assert.deepEqual([installment(second, 2).status, installment(second, 2).last_error], ["failed_retrying", "card_not_retried:pm_card"]);
+  assert.deepEqual((await dayByDay(1, 14)).tried, {});
+});
+
+test("no email about a declined payment says why it was declined", async () => {
+  const REASONS = [
+    { decline_code: "stolen_card", advice_code: "do_not_try_again", message: "Your card was reported stolen." },
+    { decline_code: "lost_card", message: "Your card was reported lost." },
+    { decline_code: "insufficient_funds", advice_code: "try_again_later", message: "Your card has insufficient funds." },
+    { decline_code: "generic_decline", message: "Your card was declined." }
+  ];
+  const bodies = [];
+  for (const reason of REASONS) {
+    reset({ now: morning("2026-03-15") });
+    const plan = seedPlan();
+    stripeReply = decliningWith(reason);
+    await cron();
+    await webhook("payment_intent.payment_failed", planPayment(plan, 2, { id: "pi_declined_1", amount_received: 0, extra: { plan_attempt: "1" }, last_payment_error: { type: "card_error", code: "card_declined", ...reason } }));
+    setNow(morning("2026-03-22"));
+    await cron();
+    setNow(morning("2026-03-30"));
+    await cron();
+    assert.deepEqual(parentEmails().map((m) => m.subject), [DIDNT_GO_THROUGH, DIDNT_GO_THROUGH, "Your payment plan with Test Club is paused"], reason.decline_code);
+    for (const mail of parentEmails()) {
+      const text = `${mail.subject} ${mail.html}`.toLowerCase();
+      for (const word of [reason.decline_code, reason.advice_code, reason.message, "card_declined", "decline", "stolen", "lost", "insufficient", "funds", "fraud", "issuer", "do not try", "not be tried"]) {
+        if (word) assert.equal(text.includes(String(word).toLowerCase()), false, `${reason.decline_code}: "${word}" in "${mail.subject}"`);
+      }
+    }
+    bodies.push(parentEmails().map((m) => m.html));
+  }
+  // Word for word the same whatever the reason was, and true whether or
+  // not the card will be tried again.
+  for (const other of bodies.slice(1)) assert.deepEqual(other, bodies[0]);
+  for (const html of bodies[0].slice(0, 2)) {
+    assert.ok(html.includes("You can pay it now with any card, and that card will be used for the payments still to come. We may also try the card we have again."));
+    assert.equal(html.includes("coming days"), false);
+  }
+});
+
+// --- A plan on hold for a dispute ------------------------------------------------
+
+// A dispute as the processor reports it.
+const dispute = (paymentIntent, fields = {}) => ({
+  id: "dp_1", object: "dispute", amount: 16251, charge: "ch_1", payment_intent: paymentIntent, reason: "general", status: "needs_response", metadata: {}, ...fields
+});
+// The processor, with the disputes it holds: { id: status }.
+const withDisputes = (statuses) => (call) => {
+  const found = call.method === "GET" && call.path.match(/^\/disputes\/([^/?]+)$/);
+  if (found && statuses[found[1]]) return { data: { id: found[1], object: "dispute", status: statuses[found[1]] } };
+  return processor(call);
+};
+const disputeLookups = () => stripeCalls.filter((c) => c.path.startsWith("/disputes/"));
+const resume = (plan) => api(`/admin/plans/${plan.id}/resume-after-dispute`, { method: "POST", signedIn: true });
+// A plan whose first payment is on record as pi_1.
+function seedPaidPlan(options) {
+  const plan = seedPlan(options);
+  installment(plan, 1).stripe_payment_intent = "pi_1";
+  return plan;
+}
+
+test("a dispute on a plan payment puts the plan on hold: no reminder, no charge, staff told, the parent not", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  const before = JSON.stringify([plan, db.athletes]);
+  const res = await webhook("charge.dispute.created", dispute("pi_1"));
+  assert.deepEqual([res.status, res.body], [200, { received: true, plan_dispute: "held" }]);
+  assert.equal(installment(plan, 1).last_error, "dispute_open:dp_1");
+  assert.equal(JSON.stringify([plan, db.athletes]), before, "the plan and the athlete are as they were");
+  // Staff are told, with ids and the amount and nobody's name.
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0].to, ["admin@playfundai.com"]);
+  assert.equal(emails[0].subject, "ACTION NEEDED: a payment on a plan is under dispute, and the plan's automatic charges are on hold");
+  for (const part of [`Plan: ${plan.id}, payment 1 of 4`, "Amount disputed: $162.51", "Dispute at the processor: dp_1"]) assert.ok(emails[0].html.includes(part), part);
+  for (const secret of ["Test Athlete", "parent@family.invalid", "Test Club", "cus_parent", "pm_card"]) assert.equal(emails[0].html.includes(secret), false, secret);
+
+  // The reminder day, the due date and the weeks after it: nothing goes
+  // to the parent and nothing is charged.
+  for (const date of ["2026-03-13", "2026-03-15", "2026-03-18", "2026-03-29", "2026-04-12", "2026-04-30"]) {
+    setNow(morning(date));
+    await cron();
+    await cron();
+  }
+  assert.equal(charges().length, 0);
+  assert.equal(stripeCalls.length, 0);
+  assert.equal(parentEmails().length, 0);
+  assert.equal(staffAlerts().length, 1, "told once, not on every run");
+  assert.equal(plan.status, "active");
+  assert.equal(db.athletes[0].payment_status, "plan_active");
+  assert.deepEqual([2, 3, 4].map((n) => [installment(plan, n).status, installment(plan, n).attempts, installment(plan, n).reminder_sent_at]), [["due", 0, null], ["due", 0, null], ["due", 0, null]]);
+});
+
+test("the parent's page is the same while the plan is on hold, and the pay link still works", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  const page = (await api("/athlete/ath_1")).text;
+  await webhook("charge.dispute.created", dispute("pi_1"));
+  assert.equal((await api("/athlete/ath_1")).text, page);
+  const res = await payLink(plan, 2);
+  assert.equal(res.status, 303);
+  payPage("cs_1", "pi_link");
+  await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_link", extra: { plan_source: "link" } }));
+  assert.equal(installment(plan, 2).status, "paid");
+  assert.equal(installment(plan, 1).last_error, "dispute_open:dp_1", "paying another payment does not lift the hold");
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
+});
+
+test("a retry already under way stops while the plan is on hold, and the payment still becomes missed on its day", async () => {
+  reset({ now: morning("2026-03-15") });
+  const plan = seedPaidPlan();
+  stripeReply = declining;
+  await cron();
+  assert.equal(charges().length, 1);
+  await webhook("charge.dispute.created", dispute("pi_1"));
+  const { tried } = await dayByDay(1, 14);
+  assert.deepEqual(tried, {});
+  assert.equal(charges().length, 1);
+  assert.equal(plan.status, "active");
+  setNow(morning("2026-03-30"));
+  await cron();
+  assert.deepEqual([installment(plan, 2).status, plan.status], ["missed", "paused"]);
+});
+
+test("when the dispute is over the plan stays on hold until staff resume it", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  await webhook("charge.dispute.created", dispute("pi_1"));
+  const closed = await webhook("charge.dispute.closed", dispute("pi_1", { status: "won" }));
+  assert.deepEqual(closed.body, { received: true, plan_dispute: "closed" });
+  assert.equal(installment(plan, 1).last_error, "dispute_closed:dp_1:won");
+  assert.equal(staffAlerts().length, 2);
+  assert.equal(staffAlerts()[1].subject, "ACTION NEEDED: a dispute on a plan payment is over, and the plan's automatic charges are still on hold");
+  assert.ok(staffAlerts()[1].html.includes("How it ended, in the processor&#39;s words: won"));
+  assert.ok(staffAlerts()[1].html.includes(`To resume: POST /admin/plans/${plan.id}/resume-after-dispute`));
+  for (const date of ["2026-03-13", "2026-03-15", "2026-03-20"]) {
+    setNow(morning(date));
+    await cron();
+  }
+  assert.equal(charges().length, 0);
+  assert.equal(parentEmails().length, 0);
+
+  // Staff resume it. Nothing is charged by that. The reminder goes on the
+  // next run and the charge two days after it.
+  const res = await resume(plan);
+  assert.deepEqual([res.status, res.body], [200, { resumed: true, plan_id: plan.id, status: "active", reminded_again: [] }]);
+  assert.equal(installment(plan, 1).last_error, null);
+  assert.equal(disputeLookups().length, 0, "a dispute on record as over is not looked up");
+  assert.equal(charges().length, 0);
+  await cron();
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["Upcoming payment on your payment plan with Test Club"]);
+  assert.ok(parentEmails()[0].html.includes("will be charged on Mar 22, 2026."));
+  assert.equal(charges().length, 0);
+  setNow(morning("2026-03-22"));
+  await cron();
+  assert.equal(charges().length, 1);
+  assert.equal(installment(plan, 2).status, "paid");
+});
+
+test("a plan is not resumed while its dispute is open, and one whose closing was never reported is looked up", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  // Not on hold at all.
+  assert.equal((await resume(plan)).status, 409);
+  assert.equal((await api("/admin/plans/no_such_plan/resume-after-dispute", { method: "POST", signedIn: true })).status, 404);
+  await webhook("charge.dispute.created", dispute("pi_1"));
+
+  for (const status of ["needs_response", "under_review", "warning_needs_response", "warning_under_review", "appeal_needs_response", "appeal_under_review"]) {
+    stripeReply = withDisputes({ dp_1: status });
+    const open = await resume(plan);
+    assert.equal(open.status, 409, status);
+    assert.ok(open.body.error.includes("still open at the processor"));
+    assert.equal(installment(plan, 1).last_error, "dispute_open:dp_1");
+  }
+  // The processor cannot say: nothing changes.
+  stripeReply = processor;
+  assert.equal((await resume(plan)).status, 502);
+  assert.equal(installment(plan, 1).last_error, "dispute_open:dp_1");
+
+  for (const status of ["won", "lost", "warning_closed", "prevented"]) {
+    installment(plan, 1).last_error = "dispute_open:dp_1";
+    stripeReply = withDisputes({ dp_1: status });
+    const done = await resume(plan);
+    assert.equal(done.status, 200, status);
+    assert.equal(installment(plan, 1).last_error, null);
+  }
+  assert.deepEqual(disputeLookups().map((c) => [c.method, c.path]).filter(([method]) => method !== "GET"), [], "disputes are only ever read");
+  assert.equal(charges().length, 0);
+  assert.equal(parentEmails().length, 0);
+});
+
+test("a payment whose charge day passed during the hold is reminded again before it is charged", async () => {
+  reset({ now: morning("2026-03-14") });
+  const plan = seedPaidPlan();
+  assert.ok(installment(plan, 2).reminder_sent_at, "reminded on Mar 13, before the dispute");
+  await webhook("charge.dispute.created", dispute("pi_1"));
+  setNow(morning("2026-03-15"));
+  await cron();
+  assert.equal(charges().length, 0);
+  await webhook("charge.dispute.closed", dispute("pi_1", { status: "won" }));
+  setNow(morning("2026-03-25"));
+  const res = await resume(plan);
+  assert.deepEqual(res.body.reminded_again, [2]);
+  assert.equal(installment(plan, 2).reminder_sent_at, null);
+  await cron();
+  assert.equal(charges().length, 0, "not charged the moment it is resumed");
+  assert.ok(parentEmails()[0].html.includes("will be charged on Mar 27, 2026."));
+  setNow(morning("2026-03-27"));
+  await cron();
+  assert.equal(charges().length, 1);
+
+  // Resumed before the charge day: the reminder already sent still stands.
+  reset({ now: morning("2026-03-14") });
+  const second = seedPaidPlan();
+  await webhook("charge.dispute.created", dispute("pi_1", { status: "warning_needs_response" }));
+  await webhook("charge.dispute.closed", dispute("pi_1", { status: "warning_closed" }));
+  assert.deepEqual((await resume(second)).body.reminded_again, []);
+  setNow(morning("2026-03-15"));
+  await cron();
+  assert.equal(charges().length, 1);
+  assert.equal(parentEmails().length, 0);
+});
+
+test("a dispute reported twice, out of order, or already over is recorded once", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  await webhook("charge.dispute.created", dispute("pi_1"), "evt_d1");
+  const again = await webhook("charge.dispute.created", dispute("pi_1"), "evt_d1");
+  assert.equal(again.body.plan_dispute, "duplicate");
+  assert.equal(staffAlerts().length, 1);
+  await webhook("charge.dispute.closed", dispute("pi_1", { status: "lost" }));
+  assert.equal((await webhook("charge.dispute.closed", dispute("pi_1", { status: "lost" }))).body.plan_dispute, "duplicate");
+  // The report that it began, arriving after the report that it is over.
+  assert.equal((await webhook("charge.dispute.created", dispute("pi_1"))).body.plan_dispute, "duplicate");
+  assert.equal(installment(plan, 1).last_error, "dispute_closed:dp_1:lost");
+  assert.equal(staffAlerts().length, 2);
+
+  // Over before it was ever reported as open: still on hold for staff.
+  reset({ now: morning("2026-03-12") });
+  const second = seedPaidPlan();
+  assert.equal((await webhook("charge.dispute.closed", dispute("pi_1", { status: "lost" }))).body.plan_dispute, "closed");
+  assert.equal(installment(second, 1).last_error, "dispute_closed:dp_1:lost");
+  reset({ now: morning("2026-03-12") });
+  const third = seedPaidPlan();
+  assert.equal((await webhook("charge.dispute.created", dispute("pi_1", { status: "prevented" }))).body.plan_dispute, "closed");
+  assert.equal(installment(third, 1).last_error, "dispute_closed:dp_1:prevented");
+  // A second dispute on the same payment takes the place of the first.
+  await webhook("charge.dispute.created", dispute("pi_1", { id: "dp_2" }));
+  assert.equal(installment(third, 1).last_error, "dispute_open:dp_2");
+});
+
+test("a dispute on a payment that is not a plan's changes nothing, and one that cannot be recorded is asked for again", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  const before = JSON.stringify(db);
+  for (const object of [dispute("pi_other"), dispute(null), dispute("pi_1", { id: "not a reference" }), {}]) {
+    const res = await webhook("charge.dispute.created", object);
+    assert.deepEqual([res.status, res.body], [200, { received: true, plan_dispute: "none" }]);
+  }
+  assert.equal(JSON.stringify(db), before);
+  assert.equal(emails.length, 0);
+  // The payment is given expanded: its reference is still read.
+  dbFails = (table, method) => table === "plan_installments" && method === "PATCH";
+  assert.equal((await webhook("charge.dispute.created", dispute({ id: "pi_1", object: "payment_intent" }))).status, 500);
+  assert.equal(emails.length, 0, "staff are told once it is on record");
+  dbFails = (table, method) => table === "plan_installments" && method === "GET";
+  assert.equal((await webhook("charge.dispute.created", dispute("pi_1"))).status, 500);
+  dbFails = null;
+  assert.equal((await webhook("charge.dispute.created", dispute({ id: "pi_1", object: "payment_intent" }))).body.plan_dispute, "held");
+  assert.equal(installment(plan, 1).last_error, "dispute_open:dp_1");
+  assert.equal(staffAlerts().length, 1);
+  // A dispute event with a bad signature is refused like any other.
+  const unsigned = await api("/webhook/stripe", { method: "POST", raw: JSON.stringify({ id: "evt_x", type: "charge.dispute.created", data: { object: dispute("pi_1") } }), headers: { "stripe-signature": "t=1,v1=00" } });
+  assert.equal(unsigned.status, 401);
+});
+
+test("the run's report, dry or not, and the staff list show the plans on hold for a dispute", async () => {
+  reset({ now: morning("2026-03-15") });
+  const held = seedPaidPlan({ id: "plan_held" });
+  db.athletes.push({ id: "ath_2", name: "Second Athlete", team_id: "team_1", club_id: "club_1", parent_email: "two@family.invalid" });
+  const free = seedPlan({ athlete: "ath_2", email: "two@family.invalid", id: "plan_free" });
+  installment(held, 2).status = "paid";
+  installment(held, 2).stripe_payment_intent = "pi_2";
+  installment(held, 2).last_error = "dispute_closed:dp_9:won";
+  await webhook("charge.dispute.created", dispute("pi_1"));
+  emails = [];
+  const before = JSON.stringify(db);
+  const dry = await sweep("?dry=1");
+  assert.deepEqual(dry.body.held_for_dispute, [{ plan_id: "plan_held", status: "active", installments: [1, 2] }]);
+  assert.deepEqual(dry.body.actions, [{ type: "charge", plan_id: "plan_free", installment: 2, amount_cents: 16250, attempt: 1 }]);
+  assert.equal(JSON.stringify(db), before);
+  const real = await sweep();
+  assert.deepEqual(real.body.held_for_dispute, dry.body.held_for_dispute);
+  assert.deepEqual(real.body.actions.map((a) => `${a.plan_id} ${a.type}`), ["plan_free charge"]);
+  assert.equal(charges().length, 1);
+  assert.equal(charges()[0].params["metadata[plan_id]"], "plan_free");
+  const list = await api("/admin/plans", { signedIn: true });
+  assert.deepEqual(Object.fromEntries(list.body.plans.map((p) => [p.id, p.held_for_dispute])), { plan_held: true, plan_free: false });
+  // Both disputes must be over before the plan is resumed.
+  stripeReply = withDisputes({ dp_1: "under_review" });
+  assert.equal((await resume(held)).status, 409);
+  assert.equal(installment(held, 2).last_error, "dispute_closed:dp_9:won", "nothing is lifted unless all of it can be");
+  stripeReply = withDisputes({ dp_1: "lost" });
+  assert.equal((await resume(held)).status, 200);
+  // A run with no plan on hold says so with an empty list.
+  assert.deepEqual((await sweep("?dry=1")).body.held_for_dispute, []);
+  assert.equal(emails.length, 0);
+});
+
+test("the dispute routes create nothing at the processor and move no money", async () => {
+  reset({ now: morning("2026-03-12") });
+  const plan = seedPaidPlan();
+  stripeReply = withDisputes({ dp_1: "won" });
+  await webhook("charge.dispute.created", dispute("pi_1"));
+  await webhook("charge.dispute.closed", dispute("pi_1", { status: "won" }));
+  installment(plan, 1).last_error = "dispute_open:dp_1";
+  await resume(plan);
+  assert.deepEqual(stripeCalls.map((c) => `${c.method} ${c.path}`), ["GET /disputes/dp_1"]);
+  assert.equal(parentEmails().length, 0);
+});
+
+// --- What the parent has in writing, and the page for a missed payment -----------
+
+test("the email that the plan is set up names the card and says how charges change and stop", async () => {
+  reset();
+  await startPlan();
+  const plan = db.payment_plans[0];
+  await webhook("payment_intent.succeeded", planPayment(plan, 1));
+  const mail = emails.find((m) => m.subject === "Your payment plan with Test Club is set up");
+  for (const part of [
+    "The other three payments will be charged automatically to your Visa card ending in 4242, on the dates below.",
+    "Your card issuer may update your card details automatically, for example when a card is replaced. The updated details are then used for these payments.",
+    "If anything about your plan changes, we email you before the next payment.",
+    "To stop the automatic charges, email admin@playfundai.com at least 3 days before a payment is due. The payments are still owed to your club on their dates.",
+    "These payments are owed to Test Club.",
+    "mailto:admin@playfundai.com"
+  ]) assert.ok(mail.html.includes(part), part);
+  for (const date of ["Mar 15, 2026", "Mar 29, 2026", "Apr 12, 2026"]) assert.ok(mail.html.includes(date), date);
+  // The card is read for the email and never kept.
+  assert.equal(JSON.stringify(db).includes("4242"), false);
+
+  // When the card cannot be read, the email goes without naming it.
+  reset();
+  await startPlan();
+  stripeReply = (call) => (call.path.startsWith("/payment_methods/") ? { status: 500, data: { error: { type: "api_error" } } } : processor(call));
+  await webhook("payment_intent.succeeded", planPayment(db.payment_plans[0], 1));
+  const plain = emails.find((m) => m.subject === "Your payment plan with Test Club is set up");
+  assert.ok(plain.html.includes("charged automatically to the card you used, on the dates below."));
+  assert.equal(plain.html.includes("ending in"), false);
+  assert.ok(plain.html.includes("To stop the automatic charges, email admin@playfundai.com at least 3 days before a payment is due."));
+});
+
+test("the pay page for a missed payment does not take American Express, and every other pay page is as it was", async () => {
+  const BLOCKED = "payment_method_options[card][restrictions][brands_blocked]";
+  const blocked = (params) => Object.entries(params).filter(([key]) => key.startsWith("payment_method_options"));
+  reset({ now: morning("2026-04-02") });
+  const paused = seedPlan({ status: "paused" });
+  installment(paused, 2).status = "missed";
+  assert.equal((await payLink(paused, 2)).status, 303);
+  assert.deepEqual(blocked(sessions()[0].params), [[`${BLOCKED}[0]`, "american_express"]]);
+  assert.equal(sessions()[0].params.mode, "payment");
+  assert.equal("ui_mode" in sessions()[0].params, false, "the processor's own page, where the restriction is allowed");
+  // Everything else on the page is what the page for a payment that is
+  // due has.
+  const { [`${BLOCKED}[0]`]: brand, ...rest } = sessions()[0].params;
+  reset({ now: morning("2026-04-02") });
+  const other = seedPlan({ id: paused.id });
+  await payLink(other, 2);
+  assert.deepEqual(blocked(sessions()[0].params), [], "a payment that is due");
+  assert.deepEqual(rest, sessions()[0].params);
+
+  for (const status of ["due", "failed_retrying"]) {
+    reset({ now: morning("2026-03-20") });
+    const plan = seedPlan();
+    Object.assign(installment(plan, 2), status === "due" ? {} : { status, attempts: 1, attempt_state: "declined", last_attempt_at: morning("2026-03-15") });
+    assert.equal((await payLink(plan, 2)).status, 303);
+    assert.deepEqual(blocked(sessions()[0].params), [], status);
+  }
+  // The first checkout and the page that saves a card carry no restriction.
+  reset();
+  await startPlan();
+  assert.deepEqual(blocked(sessions()[0].params), []);
+  reset();
+  await cardLink(seedPlan());
+  assert.deepEqual(blocked(sessions()[0].params), []);
+});
+
+// --- One row per payment ---------------------------------------------------------
+
+// Another report of the same payment writes its row in the moment between
+// this report looking for one and adding its own.
+const otherReportFirst = (row) => once((table, method) => table === "payments" && method === "POST", () => {
+  db.payments.push({ id: "payments_other", athlete_id: "ath_1", stripe_event_id: "evt_other", status: "succeeded", payment_method: "card", ...row });
+});
+
+test("two reports of one plan payment at the same moment leave one row, once the index is there", async () => {
+  reset();
+  paymentsIndex = true;
+  await startPlan();
+  const plan = db.payment_plans[0];
+  otherReportFirst({ stripe_payment_intent: "pi_1", amount_cents: 16251, installment_number: 1 });
+  const res = await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_mine");
+  assert.deepEqual([res.status, res.body], [200, { received: true, duplicate: true }]);
+  assert.deepEqual(refusedRows, ["payments"], "it looked, found no row, and tried to add one");
+  assert.deepEqual(db.payments.map((p) => p.stripe_event_id), ["evt_other"]);
+  // The other report does the rest: this one writes nothing and sends
+  // nothing, so there is one receipt and not two.
+  assert.equal(emails.length, 0);
+  assert.equal(installment(plan, 1).status, "due");
+  assert.equal(staffAlerts().length, 0);
+  // The other report, sent again, finishes it.
+  dbFails = null;
+  const other = await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_other");
+  assert.equal(other.status, 200);
+  assert.deepEqual([plan.status, installment(plan, 1).status, db.payments.length], ["active", "paid", 1]);
+});
+
+test("two reports of one ordinary payment at the same moment leave one row and one receipt, once the index is there", async () => {
+  reset();
+  paymentsIndex = true;
+  otherReportFirst({ stripe_payment_intent: "pi_plain", amount_cents: 65001 });
+  const res = await webhook("payment_intent.succeeded", plainPayment(65001), "evt_mine");
+  assert.deepEqual([res.status, res.body], [200, { received: true, duplicate: true }]);
+  assert.deepEqual(refusedRows, ["payments"], "it looked, found no row, and tried to add one");
+  assert.equal(db.payments.length, 1);
+  assert.equal(emails.length, 0, "the receipt is the other report's to send");
+  assert.equal(db.athletes[0].payment_status, "unpaid", "and so is the athlete's status");
+  // A declined payment may still be reported any number of times over.
+  dbFails = null;
+  const failed = { id: "pi_plain", amount: 65001, payment_method_types: ["card"], metadata: { athlete_id: "ath_1" } };
+  await webhook("payment_intent.payment_failed", failed, "evt_f1");
+  await webhook("payment_intent.payment_failed", failed, "evt_f2");
+  assert.deepEqual(db.payments.map((p) => p.status), ["succeeded", "failed", "failed"]);
+});
+
+test("a row the daily run added while the report was arriving is taken by the report, which still sends the receipt", async () => {
+  reset({ now: morning("2026-03-15") });
+  paymentsIndex = true;
+  const plan = seedPlan();
+  await cron();
+  assert.equal(installment(plan, 2).stripe_payment_intent, "pi_auto_1");
+  // The report looks for the row and finds none. Before it writes its own,
+  // the run puts one on record.
+  once((table, method) => table === "payments" && method === "POST", () => {
+    db.payments.push({ id: "payments_run", athlete_id: "ath_1", stripe_payment_intent: "pi_auto_1", amount_cents: 16250, status: "succeeded", payment_method: "card", installment_number: 2 });
+  });
+  const res = await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_auto_1", extra: { plan_attempt: "1" } }), "evt_report");
+  assert.deepEqual(res.body, { received: true });
+  assert.equal(db.payments.length, 1);
+  assert.equal(db.payments[0].stripe_event_id, "evt_report");
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
+});
+
+test("the run's own row for a payment the report has just recorded is not an error", async () => {
+  reset({ now: morning("2026-03-15") });
+  paymentsIndex = true;
+  const plan = seedPlan();
+  Object.assign(installment(plan, 2), { attempts: 1, attempt_state: "open", last_attempt_at: morning("2026-03-14"), first_attempt_at: morning("2026-03-14"), stripe_payment_intent: "pi_found" });
+  held.payments.pi_found = { id: "pi_found", status: "succeeded" };
+  once((table, method) => table === "payments" && method === "POST", () => {
+    db.payments.push({ id: "payments_report", athlete_id: "ath_1", stripe_payment_intent: "pi_found", stripe_event_id: "evt_report", amount_cents: 16250, status: "succeeded", payment_method: "card", installment_number: 2 });
+  });
+  const run = await sweep();
+  assert.deepEqual(run.body.errors, []);
+  assert.equal(installment(plan, 2).status, "paid");
+  assert.equal(db.payments.length, 1);
+});
+
+test("before the index is there, payments are recorded exactly as they were", async () => {
+  reset();
+  await startPlan();
+  const plan = db.payment_plans[0];
+  await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_a");
+  assert.equal((await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_b")).body.duplicate, true);
+  assert.equal(db.payments.length, 1);
+  assert.equal(emails.length, 2);
+  // Any other refusal of the row is still an error, so it is sent again.
+  reset();
+  await startPlan();
+  dbFails = (table, method) => table === "payments" && method === "POST";
+  assert.equal((await webhook("payment_intent.succeeded", planPayment(db.payment_plans[0], 1))).status, 500);
+});
+
+test("the payments migration adds the index in one transaction, stops on rows that repeat, and removes nothing", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../migrations/2026-12-13-payments-one-succeeded-per-intent.sql", import.meta.url), "utf8");
+  const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+  assert.match(code, /^\s*begin;/);
+  assert.match(code, /commit;\s*$/);
+  assert.match(code, /create unique index if not exists payments_one_succeeded_per_intent\s+on payments \(stripe_payment_intent\) where status = 'succeeded';/);
+  assert.match(code, /raise exception/);
+  assert.ok(code.indexOf("raise exception") < code.indexOf("create unique index"), "it looks for repeats before it adds the index");
+  for (const word of ["delete", "update ", "drop ", "truncate"]) assert.equal(code.toLowerCase().includes(word), false, word);
+});
+
+// --- Two at the same moment ----------------------------------------------------
+
+test("a plan that passed the ceiling at the same moment as another is backed out before any checkout is opened", async () => {
+  reset();
+  for (const n of [1, 2, 3]) seedPlan({ athlete: `other_${n}`, email: `other${n}@family.invalid`, total: 200000 });
+  // $4,500 outstanding. A $666.67 plan adds $499.98: one fits, two do not.
+  db.teams[0].dues_cents = 66667;
+  // Another family's plan is written after this one passed the first check.
+  once((table, method) => table === "plan_installments" && method === "POST", () => {
+    seedPlan({ athlete: "rival", email: "rival@family.invalid", total: 66667, status: "pending", paid: 0, id: "plan_rival" }).checkout_started_at = new Date().toISOString();
+  });
+  const res = await startPlan();
+  assert.deepEqual([res.status, res.body.reason], [409, "plan_capacity"]);
+  const mine = db.payment_plans.find((p) => p.athlete_id === "ath_1");
+  assert.equal(mine.status, "cancelled");
+  assert.equal(sessions().length, 0, "no checkout was opened, so nothing can have been charged");
+  assert.equal(stripeCalls.length, 0);
+  assert.equal(db.athletes[0].payment_status, "unpaid");
+  assert.equal(emails.length, 0);
+  // Once the other plan's page has closed unpaid, this family can start.
+  dbFails = null;
+  db.payment_plans.find((p) => p.id === "plan_rival").status = "cancelled";
+  assert.equal((await startPlan()).status, 200);
+  assert.equal(sessions().length, 1);
+});
+
+test("two families starting at the very same moment never both get a plan that takes the total over the ceiling", async () => {
+  reset();
+  for (const n of [1, 2, 3]) seedPlan({ athlete: `other_${n}`, email: `other${n}@family.invalid`, total: 200000 });
+  db.teams[0].dues_cents = 66667;
+  db.athletes.push({ id: "ath_2", name: "Second Athlete", team_id: "team_1", club_id: "club_1", approval_status: "approved", payment_status: "unpaid", parent_email: "two@family.invalid" });
+  const both = await Promise.all([startPlan(AGREE, "ath_1"), startPlan(AGREE, "ath_2")]);
+  const started = both.filter((r) => r.status === 200).length;
+  assert.ok(started <= 1, `${started} started`);
+  assert.equal(sessions().length, started);
+  assert.equal(db.payment_plans.filter((p) => p.status === "pending").length, started);
+  for (const r of both.filter((x) => x.status !== 200)) assert.equal(r.body.reason, "plan_capacity");
+  // Whoever was turned away can ask again and is treated on what is there.
+  const again = await Promise.all([startPlan(AGREE, "ath_1"), startPlan(AGREE, "ath_2")]);
+  assert.ok(db.payment_plans.filter((p) => p.status === "pending").length <= 1);
+  assert.ok(again.every((r) => r.status === 200 || r.body.reason === "plan_capacity"));
+});
+
+test("when the ceiling cannot be checked again the plan is not started, and a plan well under it starts as before", async () => {
+  reset();
+  let plansRead = 0;
+  dbFails = (table, method) => table === "payment_plans" && method === "GET" && ++plansRead === 2;
+  const res = await startPlan();
+  assert.equal(res.status, 502);
+  assert.equal(sessions().length, 0);
+  assert.deepEqual(db.payment_plans.map((p) => p.status), ["cancelled"]);
+  dbFails = null;
+  assert.equal((await startPlan()).status, 200);
+  assert.deepEqual(db.payment_plans.map((p) => p.status), ["cancelled", "pending"]);
+});
+
+test("a shortfall marked at the same moment as another, taking the club over its cap, is taken off again", async () => {
+  reset({ now: morning("2026-04-20") });
+  const plan = seedPlan({ status: "paused" });
+  installment(plan, 2).status = "missed";
+  // The club has been sent all but $146.25 of its cap for other payments.
+  db.athletes.push({ id: "ath_2", name: "Second Athlete", team_id: "team_1", club_id: "club_1", parent_email: "two@family.invalid" });
+  const other = seedPlan({ athlete: "ath_2", email: "two@family.invalid", status: "paused" });
+  Object.assign(installment(other, 2), { status: "missed", shortfall_sent_cents: 14625, shortfall_transfer_id: "tr_before" });
+  Object.assign(installment(other, 3), { status: "missed" });
+  const filler = seedPlan({ athlete: "ath_3", email: "three@family.invalid", status: "paused", total: 2000000 });
+  Object.assign(installment(filler, 2), { status: "missed", shortfall_sent_cents: 250000 - 2 * 14625, shortfall_transfer_id: "tr_filler" });
+  const transfer = { id: "tr_shortfall", amount: 14625, destination: "acct_club", metadata: {} };
+  stripeReply = (call) => (call.path === "/transfers/tr_shortfall" ? { data: transfer } : processor(call));
+  const mark = () => api("/admin/clubs/club_1/shortfall/sent", { method: "POST", signedIn: true, body: { installment_id: installment(plan, 2).id, amount_cents: 14625, reference: "tr_shortfall" } });
+  // Another payment of the club's is marked in the moment this one is.
+  once((table, method, sent) => table === "plan_installments" && method === "PATCH" && sent && sent.shortfall_transfer_id === "tr_shortfall", () => {
+    Object.assign(installment(other, 3), { shortfall_sent_cents: 14625, shortfall_transfer_id: "tr_rival" });
+  });
+  const res = await mark();
+  assert.equal(res.status, 409);
+  assert.ok(res.body.error.includes("over the club's cap"));
+  assert.deepEqual([installment(plan, 2).shortfall_sent_cents, installment(plan, 2).shortfall_transfer_id], [0, null]);
+  assert.deepEqual(stripeCalls.filter((c) => c.method === "POST"), [], "nothing was labelled at the processor");
+  // The other mark stands, and the club is at its cap.
+  assert.equal(installment(other, 3).shortfall_sent_cents, 14625);
+  const owed = await api("/admin/clubs/club_1/shortfall", { signedIn: true });
+  assert.deepEqual([owed.body.sent_cents, owed.body.left_cents], [250000, 0]);
+});
+
+test("if the processor refuses the brand restriction, the missed payment's page is made once more without it and staff are told", async () => {
+  const restricted = (call) => Object.keys(call.params).some((key) => key.startsWith("payment_method_options"));
+  const arrange = () => {
+    reset({ now: morning("2026-04-02") });
+    const plan = seedPlan({ status: "paused" });
+    installment(plan, 2).status = "missed";
+    return plan;
+  };
+  const refusing = (status, error, when = restricted) => (call) => (
+    call.method === "POST" && call.path === "/checkout/sessions" && when(call) ? { status, data: { error } } : processor(call)
+  );
+
+  // Accepted with the restriction: one page, nobody told.
+  let plan = arrange();
+  assert.equal((await payLink(plan, 2)).status, 303);
+  assert.deepEqual(sessions().map(restricted), [true]);
+  assert.equal(emails.length, 0);
+
+  // Refused as an invalid request: made again without it.
+  plan = arrange();
+  stripeReply = refusing(400, { type: "invalid_request_error", param: "payment_method_options", message: "placeholder processor detail" });
+  const res = await payLink(plan, 2);
+  assert.equal(res.status, 303);
+  assert.equal(res.location, "https://checkout.invalid/pay/cs_1");
+  assert.deepEqual(sessions().map(restricted), [true, false]);
+  const { "payment_method_options[card][restrictions][brands_blocked][0]": brand, ...rest } = sessions()[0].params;
+  assert.deepEqual(sessions()[1].params, rest, "the same page in every other way");
+  assert.equal(installment(plan, 2).checkout_session, "cs_1");
+  assert.equal(emails.length, 1);
+  assert.deepEqual(emails[0].to, ["admin@playfundai.com"]);
+  assert.equal(emails[0].subject, "ACTION NEEDED: the card brand restriction was not accepted for a missed payment's page on a plan");
+  assert.ok(emails[0].html.includes(`Plan: ${plan.id}`));
+  for (const secret of ["Test Athlete", "parent@family.invalid", "Test Club", "placeholder processor detail", "cus_parent"]) assert.equal(emails[0].html.includes(secret), false, secret);
+
+  // Refused for any other reason: no second try, and the parent is told
+  // nothing was charged, as before.
+  for (const [status, error] of [[402, { type: "card_error" }], [500, { type: "api_error" }], [429, { type: "invalid_request_error" }], [400, { type: "idempotency_error" }]]) {
+    plan = arrange();
+    stripeReply = refusing(status, error);
+    assert.equal((await payLink(plan, 2)).status, 502, `${status} ${error.type}`);
+    assert.equal(sessions().length, 1, `${status} ${error.type}`);
+    assert.equal(emails.length, 0);
+    assert.equal(installment(plan, 2).checkout_session, null);
+  }
+  // Refused both times: an error, and staff are not told a page was opened.
+  plan = arrange();
+  stripeReply = refusing(400, { type: "invalid_request_error" }, () => true);
+  assert.equal((await payLink(plan, 2)).status, 502);
+  assert.equal(sessions().length, 2);
+  assert.equal(emails.length, 0);
+  // A page for a payment that is due is never made a second time.
+  reset({ now: morning("2026-03-20") });
+  plan = seedPlan();
+  stripeReply = refusing(400, { type: "invalid_request_error" }, () => true);
+  assert.equal((await payLink(plan, 2)).status, 502);
+  assert.equal(sessions().length, 1);
 });

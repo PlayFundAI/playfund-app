@@ -14,13 +14,16 @@ import {
   installmentsToReplay, installmentsToMarkMissed, redatedInstallments,
   pendingHoldCents, secondNoticeDue, planStatusAfterPayment,
   clubShortfall, familyBlocked, inContactWindow, planContactTimes,
-  familyContactTimes, contactAllowed, dateMoveCheck, planRunPriority
+  familyContactTimes, contactAllowed, dateMoveCheck, planRunPriority,
+  neverRetryDecline, cardNotRetriedNote, cardChangedNote, retryStoppedForCard,
+  disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute
 } from "./plan.js";
 import {
   PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_RETRY_DAYS, PLAN_REMINDER_LEAD_DAYS,
   PLAN_GRACE_DAYS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS,
   PLAN_SHORTFALL_CAP_PER_CLUB_CENTS, PLAN_MAX_AMOUNT_CENTS,
-  PLAN_CONTACT_START_HOUR, PLAN_CONTACT_END_HOUR, PLAN_TERMS_VERSION
+  PLAN_CONTACT_START_HOUR, PLAN_CONTACT_END_HOUR, PLAN_TERMS_VERSION,
+  PLAN_NEVER_RETRY_ADVICE_CODES, PLAN_NEVER_RETRY_DECLINE_CODES, PLAN_DISPUTE_CLOSED_STATUSES
 } from "./plan-config.js";
 import { KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
 import { addDays } from "./timing.js";
@@ -616,4 +619,139 @@ test("the order plans are taken in: charges, then missed payments and pauses, th
   assert.equal(planRunPriority(plan(), [inst(2, { due_date: "2026-04-01" })], today, false), 0);
   assert.equal(planRunPriority(plan({ status: "paused", paused_email_sent_at: noonEastern("2026-03-10") }), [inst(2, { status: "missed" })], today, false), 0);
   assert.equal(planRunPriority(plan({ status: "complete" }), [inst(2, { due_date: today, ...reminded })], today, false), 0);
+});
+
+// --- Declines not to be tried again ------------------------------------------
+
+test("the declines that are never tried again on the same card", () => {
+  assert.deepEqual(PLAN_NEVER_RETRY_ADVICE_CODES, ["do_not_try_again"]);
+  assert.deepEqual([...PLAN_NEVER_RETRY_DECLINE_CODES].sort(), [
+    "card_not_supported", "do_not_try_again", "expired_card", "incorrect_number", "invalid_account", "invalid_number",
+    "lost_card", "pickup_card", "pin_try_exceeded", "restricted_card", "revocation_of_all_authorizations", "revocation_of_authorization", "stolen_card",
+    "stop_payment_order", "transaction_not_allowed"
+  ]);
+  for (const decline_code of PLAN_NEVER_RETRY_DECLINE_CODES) {
+    assert.equal(neverRetryDecline({ type: "card_error", code: "card_declined", decline_code }), true, decline_code);
+  }
+  // The advice alone is enough, whatever the reason given with it.
+  assert.equal(neverRetryDecline({ decline_code: "generic_decline", advice_code: "do_not_try_again" }), true);
+  assert.equal(neverRetryDecline({ advice_code: "do_not_try_again" }), true);
+  // Every other decline is retried as before.
+  for (const decline_code of ["generic_decline", "insufficient_funds", "do_not_honor", "withdrawal_count_limit_exceeded", "processing_error", "issuer_not_available", undefined, null]) {
+    assert.equal(neverRetryDecline({ decline_code }), false, String(decline_code));
+  }
+  for (const advice_code of ["try_again_later", "confirm_card_data", null]) {
+    assert.equal(neverRetryDecline({ decline_code: "generic_decline", advice_code }), false, String(advice_code));
+  }
+  for (const nothing of [null, undefined, "lost_card", {}]) assert.equal(neverRetryDecline(nothing), false);
+});
+
+test("a card that must not be tried again is not retried while the plan holds it", () => {
+  const card = { stripe_payment_method: "pm_card" };
+  const stopped = (over = {}) => inst(2, {
+    due_date: "2026-03-01", status: "failed_retrying", attempts: 1, attempt_state: "declined",
+    last_attempt_at: noonEastern("2026-03-01"), last_error: cardNotRetriedNote("pm_card"), ...over
+  });
+  assert.equal(cardNotRetriedNote("pm_card"), "card_not_retried:pm_card");
+  assert.equal(retryStoppedForCard(plan(card), stopped()), true);
+  for (const day of ["2026-03-04", "2026-03-08", "2026-03-11", "2026-03-15"]) {
+    assert.deepEqual(installmentsToRetry(plan(card), [stopped()], day), [], day);
+  }
+  // Nothing else about the payment changes: it is still past grace on the
+  // same day, and the second email is due on the same day.
+  assert.deepEqual(installmentsToMarkMissed(plan(card), [stopped()], "2026-03-15"), []);
+  assert.deepEqual(installmentsToMarkMissed(plan(card), [stopped()], "2026-03-16").map((i) => i.number), [2]);
+  assert.equal(secondNoticeDue(stopped({ failed_email_sent_at: noonEastern("2026-03-01") }), "2026-03-08"), true);
+  // With nothing to charge, the plan is taken for its email, or not at all.
+  assert.equal(planRunPriority(plan(card), [stopped()], "2026-03-04", false), 3);
+  assert.equal(planRunPriority(plan(card), [stopped({ failed_email_sent_at: noonEastern("2026-03-01") })], "2026-03-04", false), 0);
+  // The note names the card. A plan that holds another card is not stopped.
+  assert.equal(retryStoppedForCard(plan({ stripe_payment_method: "pm_new" }), stopped()), false);
+  assert.deepEqual(installmentsToRetry(plan({ stripe_payment_method: "pm_new" }), [stopped()], "2026-03-04").map((i) => i.number), [2]);
+  // Any other text in last_error stops nothing.
+  for (const last_error of [null, "", "http=500 stripe_type=api_error", cardChangedNote("2026-03-02")]) {
+    assert.equal(retryStoppedForCard(plan(card), stopped({ last_error })), false, String(last_error));
+  }
+  // Only a payment being retried can be stopped.
+  assert.equal(retryStoppedForCard(plan(card), stopped({ status: "missed" })), false);
+});
+
+test("after the card changes, the retry days still to come are tried and the ones that passed are not made up", () => {
+  const changed = (day) => inst(2, {
+    due_date: "2026-03-01", status: "failed_retrying", attempts: 1, attempt_state: "declined",
+    last_attempt_at: noonEastern("2026-03-01"), last_error: cardChangedNote(day)
+  });
+  assert.equal(cardChangedNote("2026-03-09"), "card_changed:2026-03-09");
+  // Changed on day 8, after day 3 and day 7 passed without a charge.
+  assert.equal(retryDue(changed("2026-03-09"), "2026-03-09"), false, "day 3 and day 7 are not made up");
+  assert.equal(retryDue(changed("2026-03-09"), "2026-03-10"), false);
+  assert.equal(retryDue(changed("2026-03-09"), "2026-03-11"), true, "day 10");
+  assert.equal(retryDue(changed("2026-03-09"), "2026-03-15"), true, "day 14");
+  assert.equal(retryDue(changed("2026-03-09"), "2026-03-16"), false, "past the grace period");
+  // Changed on a retry day itself: that day's retry is still to come.
+  assert.equal(retryDue(changed("2026-03-08"), "2026-03-08"), true, "day 7");
+  // Changed before any retry day: the schedule is as it always was.
+  assert.equal(retryDue(changed("2026-03-02"), "2026-03-03"), false);
+  assert.equal(retryDue(changed("2026-03-02"), "2026-03-04"), true, "day 3");
+  // A note that is not a date changes nothing.
+  assert.equal(retryDue(inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 1, last_attempt_at: noonEastern("2026-03-01"), last_error: "card_changed:soon" }), "2026-03-05"), true);
+});
+
+// --- A plan on hold for a dispute ----------------------------------------------
+
+test("the notes a disputed payment carries", () => {
+  assert.deepEqual(PLAN_DISPUTE_CLOSED_STATUSES, ["won", "lost", "warning_closed", "prevented"]);
+  assert.equal(disputeOpenNote("dp_1"), "dispute_open:dp_1");
+  assert.equal(disputeClosedNote("dp_1", "lost"), "dispute_closed:dp_1:lost");
+  assert.equal(disputeClosedNote("dp_1", "Not A Status"), "dispute_closed:dp_1:closed");
+  assert.equal(disputeClosedNote("dp_1", undefined), "dispute_closed:dp_1:closed");
+  assert.deepEqual(disputeNote({ last_error: "dispute_open:dp_1" }), { open: true, id: "dp_1", status: null });
+  assert.deepEqual(disputeNote({ last_error: "dispute_closed:dp_1:warning_closed" }), { open: false, id: "dp_1", status: "warning_closed" });
+  for (const last_error of [null, undefined, "", "card_not_retried:pm_card", "card_changed:2026-03-02", "http=500 stripe_type=api_error"]) {
+    assert.equal(disputeNote({ last_error }), null, String(last_error));
+  }
+  assert.equal(disputeNote(null), null);
+});
+
+test("a plan with a disputed payment is not reminded, charged, retried or repeated, whether the dispute is open or over", () => {
+  const today = "2026-03-15";
+  for (const note of [disputeOpenNote("dp_1"), disputeClosedNote("dp_1", "won"), disputeClosedNote("dp_1", "lost")]) {
+    const paid = inst(1, { status: "paid", last_error: note });
+    const due = inst(2, { due_date: today, reminder_sent_at: noonEastern("2026-03-13") });
+    const soon = inst(2, { due_date: "2026-03-17" });
+    const retry = inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-01"), failed_email_sent_at: noonEastern("2026-03-01") });
+    const open = inst(2, { due_date: "2026-03-14", attempts: 1, attempt_state: "open", last_attempt_at: noonEastern("2026-03-14") });
+    assert.equal(planHeldForDispute(plan(), [paid, due]), true, note);
+    assert.deepEqual(disputedInstallments(plan(), [due, paid]).map((i) => i.number), [1]);
+    assert.deepEqual(installmentsToCharge(plan(), [paid, due], today), [], note);
+    assert.deepEqual(installmentsToRemind(plan(), [paid, soon], today), [], note);
+    assert.deepEqual(installmentsToRetry(plan(), [paid, retry], "2026-03-04"), [], note);
+    assert.deepEqual(installmentsToReplay(plan(), [paid, open], today), [], note);
+    // With nothing to charge or remind, the run has nothing to do for it.
+    assert.equal(planRunPriority(plan(), [paid, due], today, false), 0);
+    assert.equal(planRunPriority(plan(), [paid, soon], today, false), 0);
+    assert.equal(planRunPriority(plan(), [paid, retry], "2026-03-04", false), 0);
+    // The same payments on a plan with no dispute.
+    const clear = inst(1, { status: "paid" });
+    assert.deepEqual(installmentsToCharge(plan(), [clear, due], today).map((i) => i.number), [2]);
+    assert.deepEqual(installmentsToRemind(plan(), [clear, soon], today).map((i) => i.number), [2]);
+    assert.deepEqual(installmentsToRetry(plan(), [clear, retry], "2026-03-04").map((i) => i.number), [2]);
+    assert.deepEqual(installmentsToReplay(plan(), [clear, open], today).map((i) => i.number), [2]);
+  }
+});
+
+test("a hold for a dispute is for that plan only, and changes nothing else about it", () => {
+  const paid = inst(1, { status: "paid", last_error: disputeOpenNote("dp_1") });
+  // Another plan's dispute does not hold this one.
+  const elsewhere = { ...paid, id: "other_1", plan_id: "plan_2" };
+  assert.equal(planHeldForDispute(plan(), [elsewhere, inst(2)]), false);
+  assert.equal(planHeldForDispute(plan(), [inst(1, { status: "paid" }), inst(2)]), false);
+  assert.equal(planHeldForDispute(null, [paid]), false);
+  // A payment that was already being retried still becomes missed on its
+  // day, and the plan's status after a payment is worked out as ever.
+  const late = inst(2, { due_date: "2026-03-01", status: "failed_retrying", attempts: 1, attempt_state: "declined", last_attempt_at: noonEastern("2026-03-01") });
+  assert.deepEqual(installmentsToMarkMissed(plan(), [paid, late], "2026-03-16").map((i) => i.number), [2]);
+  assert.equal(planRunPriority(plan(), [paid, late], "2026-03-16", false), 2);
+  assert.equal(planStatusAfterPayment(plan(), [paid, inst(2, { status: "paid" }), inst(3, { status: "paid" }), inst(4, { status: "paid" })]), "complete");
+  assert.equal(planOutstandingCents(plan(), [paid, inst(2), inst(3), inst(4)]), 48750);
 });

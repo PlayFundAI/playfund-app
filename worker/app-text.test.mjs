@@ -886,8 +886,9 @@ test("plan terms: the schedule, and the button waits for the box and an email", 
     assert.ok(shown.some((s) => s.includes(text)), `the schedule shows ${text}`);
   }
   assert.ok(!shown.some((s) => /klarna/i.test(s)), "the plan's schedule does not name the installment provider");
-  assert.equal(p.byId("planTermsOwed").textContent, `These payments are owed to ${typed("club_name")}. PlayFund collects them for the club.`);
+  assert.equal(p.byId("planTermsOwed").textContent, `${typed("club_name")} provides the registration and the season. These payments are owed to ${typed("club_name")}. PlayFund collects them for the club, and each one appears on your card statement as PlayFund.`);
   assert.ok(p.byId("planTermsSub").textContent.includes(typed("athlete_name")));
+  assert.ok(p.byId("planTermsSub").textContent.endsWith(": $650.00 in total, in four payments."), "the total price is shown");
   assert.equal(p.byId("planEmailWrap").style.display, "none", "no email is asked for when one is on record");
 
   const button = p.byId("planStartBtn");
@@ -1222,7 +1223,7 @@ test("a signed-in parent reaches the plan from their dashboard, under the same c
   assert.equal(p.byId("declinePlanToday").textContent, "$162.50 today");
   p.app.openPlanTerms();
   await p.settle();
-  assert.equal(p.byId("planTermsOwed").textContent, "These payments are owed to Riverside FC. PlayFund collects them for the club.");
+  assert.equal(p.byId("planTermsOwed").textContent, "Riverside FC provides the registration and the season. These payments are owed to Riverside FC. PlayFund collects them for the club, and each one appears on your card statement as PlayFund.");
   const made = fakeCheckout(p);
   p.byId("planAgreeBox").checked = true;
   await p.app.submitPlanTerms();
@@ -1634,7 +1635,7 @@ test("the plan's copy keeps to the writing rules", () => {
     from("// ---------- staff: the 4-payment plan ----------", "function exportAdminClubPaymentsCSV"),
     ...page.split('<div class="faq-item"').slice(1).map((item) => item.slice(0, item.indexOf("</div>\n    </div>"))).filter((item) => item.includes("4-payment plan") || item.includes("misses a plan payment"))
   ];
-  assert.equal(parts.length, 8, "the plan's four blocks and four FAQ entries were found");
+  assert.equal(parts.length, 9, "the plan's four blocks and five FAQ entries were found");
   for (const part of parts) {
     assert.ok(part.length > 200);
     const copy = part.replace(/\/\/[^\n]*/g, "").replace(/<!--[\s\S]*?-->/g, "");
@@ -1648,6 +1649,55 @@ test("the plan's copy keeps to the writing rules", () => {
     assert.ok(!/\bfees?\b/i.test(copy.replace(/No fees or interest/g, "").replace(/fee_bps|feeBps/g, "")), "no fee is mentioned to anyone");
   }
   assert.equal(page.split("No fees or interest").length - 1, 1, "said once, on the plan terms");
+});
+
+test("the refund rule is on the plan agreement, at checkout and in the FAQ", () => {
+  const from = (start, end) => page.slice(page.indexOf(start), page.indexOf(end, page.indexOf(start)));
+  const text = (html) => html.replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  const POLICY = "follows your club's cancellation and refund policy";
+
+  // What a parent reads before ticking the plan's own box.
+  const agreement = from('id="screen-plan-terms"', 'id="screen-plan-view"');
+  for (const said of [
+    `Whether you get a refund, and how much, ${POLICY}. Your club decides.`,
+    "To cancel or ask for a refund, contact your club or email admin@playfundai.com.",
+    "Cancelling stops the charges still to come.",
+    "We use this card only for these payments and the retries described below.",
+    "Your card issuer may update the card's details automatically.",
+    "If anything about your plan changes, we email you before the next payment.",
+    "To stop automatic charges, email admin@playfundai.com at least three days before a payment is due.",
+    "I agree to this payment plan and to automatic charges on these dates"
+  ]) assert.ok(text(agreement).includes(said), `the plan agreement says: ${said}`);
+  assert.ok(agreement.includes('href="../terms-of-service.html#payment-plan"'), "the plan agreement links to the plan's terms");
+  // The plan has a box of its own, and it is the only one on the screen.
+  assert.equal(agreement.split('type="checkbox"').length - 1, 1);
+
+  // Every way of paying goes through the checkout screen.
+  const checkout = from('id="screen-embedded-checkout"', "<!-- SCREEN: club Stripe onboarding");
+  assert.ok(text(checkout).includes("Refunds follow your club's cancellation and refund policy, and your club decides. To ask for one, contact your club or email admin@playfundai.com."));
+  assert.ok(checkout.includes('href="../terms-of-service.html"'));
+
+  // One entry for families and one for clubs.
+  const answer = (question) => {
+    const at = page.indexOf(`<div class="faq-question-text">${question}</div>`);
+    assert.ok(at > 0, `the FAQ asks: ${question}`);
+    return text(page.slice(at, page.indexOf("</div>\n    </div>", at)));
+  };
+  const family = answer("Can I get a refund?");
+  assert.ok(family.includes("follows your club's own cancellation and refund policy"));
+  assert.ok(family.includes("email admin@playfundai.com and we pass your request to your club"));
+  assert.ok(family.includes("A refund goes back to the payment method you used."));
+  const club = answer("How do refunds work?");
+  assert.ok(club.includes("If the family cancels before the team's season start date, PlayFund returns its fee on the refunded amount"));
+  assert.ok(club.includes("If the family cancels on or after the season start date, PlayFund keeps its fee"));
+  assert.ok(club.includes("comes out of your club's share"));
+
+  // Nothing here takes away a family's right to dispute a charge, and
+  // nothing is left to be worked out later.
+  for (const part of [agreement, checkout, family, club]) {
+    assert.ok(!/waive|cannot dispute|may not dispute|no chargebacks?|case by case/i.test(part));
+    assert.ok(!part.includes("—"));
+  }
 });
 
 // ---------------------------------------------------------------------------

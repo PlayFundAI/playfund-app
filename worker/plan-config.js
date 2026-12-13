@@ -29,6 +29,43 @@ export const PLAN_REMINDER_LEAD_DAYS = 2;
 // days after the due date.
 export const PLAN_RETRY_DAYS = [3, 7, 10, 14];
 
+// A declined charge is not tried again on the same saved card when the
+// processor's answer says the card must not be used again for it. Its error
+// carries advice_code and decline_code. Either one being listed here is
+// enough. The retry days above then pass without a charge, until the parent
+// saves a different card or pays through the link.
+export const PLAN_NEVER_RETRY_ADVICE_CODES = ["do_not_try_again"];
+export const PLAN_NEVER_RETRY_DECLINE_CODES = [
+  "lost_card",
+  "stolen_card",
+  "pickup_card",
+  "restricted_card",
+  "revocation_of_authorization",
+  "revocation_of_all_authorizations",
+  "stop_payment_order",
+  "transaction_not_allowed",
+  "incorrect_number",
+  "invalid_account",
+  "card_not_supported",
+  // The same card number and expiry cannot succeed later.
+  "expired_card",
+  "invalid_number",
+  // The processor's own next step for this one is another card.
+  "pin_try_exceeded",
+  // An older spelling of the advice, sent as a decline code.
+  "do_not_try_again"
+];
+
+// While a payment of a plan is under dispute at the processor, the plan is
+// on hold: no reminder goes out and nothing is charged or retried on it
+// automatically. A dispute with one of these statuses is over. The hold
+// outlasts it, until staff resume the plan.
+export const PLAN_DISPUTE_CLOSED_STATUSES = ["won", "lost", "warning_closed", "prevented"];
+
+// The card brands the pay link's checkout page does not take for a payment
+// that is missed. The names are the processor's.
+export const PLAN_MISSED_PAYMENT_BRANDS_BLOCKED = ["american_express"];
+
 // A second email about a payment that did not go through is sent on this day
 // after the due date, and on no other.
 export const PLAN_SECOND_NOTICE_DAY = 7;
@@ -88,7 +125,7 @@ export const PLAN_DATE_MOVE_MAX_DAYS = 14;
 
 // Which wording of the plan terms a parent agreed to. It is stored on the
 // plan. Change the published terms and this together.
-export const PLAN_TERMS_VERSION = "2026-12-12";
+export const PLAN_TERMS_VERSION = "2026-12-13";
 
 // The label put on a transfer at the processor once a person has sent it to
 // a club to make up for a missed payment.

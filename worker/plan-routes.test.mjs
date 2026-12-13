@@ -50,6 +50,11 @@ let stripeReply;
 let held;
 // A database write the test wants to fail: (table, method, sent) => true.
 let dbFails;
+// True once the index of the payments migration "has been applied": one
+// succeeded row per payment at the processor.
+let paymentsIndex;
+// The tables a row was refused in for breaking a unique index.
+let refusedRows;
 let emails;
 // A message the mail service refuses: (message) => true. Refused messages
 // are kept apart.
@@ -96,6 +101,14 @@ function database(url, method, init) {
           if (seen.has(r.athlete_id)) return true;
           seen.add(r.athlete_id);
         }
+      }
+    }
+    if (table === "payments" && paymentsIndex) {
+      const seen = new Set();
+      for (const r of candidates) {
+        if (r.status !== "succeeded" || r.stripe_payment_intent == null) continue;
+        if (seen.has(r.stripe_payment_intent)) return true;
+        seen.add(r.stripe_payment_intent);
       }
     }
     if (table === "plan_installments") {
@@ -152,7 +165,10 @@ function database(url, method, init) {
     const added = (Array.isArray(sent) ? sent : [sent]).map((row) => ({
       id: `${table}_${++seq}`, created_at: new Date().toISOString(), ...(NEW_ROW[table] || {}), ...row
     }));
-    if (breaksUnique([...rows, ...added])) return reply(409, { code: "23505", message: "duplicate key value violates unique constraint" });
+    if (breaksUnique([...rows, ...added])) {
+      refusedRows.push(table);
+      return reply(409, { code: "23505", message: "duplicate key value violates unique constraint" });
+    }
     rows.push(...added);
     return reply(201, added);
   }
@@ -293,6 +309,8 @@ function reset({ now = morning("2026-03-01") } = {}) {
   stripeReply = processor;
   held = { sessions: {}, payments: {} };
   dbFails = null;
+  paymentsIndex = false;
+  refusedRows = [];
   emails = [];
   mailFails = null;
   refusedEmails = [];
@@ -4044,4 +4062,112 @@ test("the pay page for a missed payment does not take American Express, and ever
   reset();
   await cardLink(seedPlan());
   assert.deepEqual(blocked(sessions()[0].params), []);
+});
+
+// --- One row per payment ---------------------------------------------------------
+
+// Another report of the same payment writes its row in the moment between
+// this report looking for one and adding its own.
+const otherReportFirst = (row) => once((table, method) => table === "payments" && method === "POST", () => {
+  db.payments.push({ id: "payments_other", athlete_id: "ath_1", stripe_event_id: "evt_other", status: "succeeded", payment_method: "card", ...row });
+});
+
+test("two reports of one plan payment at the same moment leave one row, once the index is there", async () => {
+  reset();
+  paymentsIndex = true;
+  await startPlan();
+  const plan = db.payment_plans[0];
+  otherReportFirst({ stripe_payment_intent: "pi_1", amount_cents: 16251, installment_number: 1 });
+  const res = await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_mine");
+  assert.deepEqual([res.status, res.body], [200, { received: true, duplicate: true }]);
+  assert.deepEqual(refusedRows, ["payments"], "it looked, found no row, and tried to add one");
+  assert.deepEqual(db.payments.map((p) => p.stripe_event_id), ["evt_other"]);
+  // The other report does the rest: this one writes nothing and sends
+  // nothing, so there is one receipt and not two.
+  assert.equal(emails.length, 0);
+  assert.equal(installment(plan, 1).status, "due");
+  assert.equal(staffAlerts().length, 0);
+  // The other report, sent again, finishes it.
+  dbFails = null;
+  const other = await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_other");
+  assert.equal(other.status, 200);
+  assert.deepEqual([plan.status, installment(plan, 1).status, db.payments.length], ["active", "paid", 1]);
+});
+
+test("two reports of one ordinary payment at the same moment leave one row and one receipt, once the index is there", async () => {
+  reset();
+  paymentsIndex = true;
+  otherReportFirst({ stripe_payment_intent: "pi_plain", amount_cents: 65001 });
+  const res = await webhook("payment_intent.succeeded", plainPayment(65001), "evt_mine");
+  assert.deepEqual([res.status, res.body], [200, { received: true, duplicate: true }]);
+  assert.deepEqual(refusedRows, ["payments"], "it looked, found no row, and tried to add one");
+  assert.equal(db.payments.length, 1);
+  assert.equal(emails.length, 0, "the receipt is the other report's to send");
+  assert.equal(db.athletes[0].payment_status, "unpaid", "and so is the athlete's status");
+  // A declined payment may still be reported any number of times over.
+  dbFails = null;
+  const failed = { id: "pi_plain", amount: 65001, payment_method_types: ["card"], metadata: { athlete_id: "ath_1" } };
+  await webhook("payment_intent.payment_failed", failed, "evt_f1");
+  await webhook("payment_intent.payment_failed", failed, "evt_f2");
+  assert.deepEqual(db.payments.map((p) => p.status), ["succeeded", "failed", "failed"]);
+});
+
+test("a row the daily run added while the report was arriving is taken by the report, which still sends the receipt", async () => {
+  reset({ now: morning("2026-03-15") });
+  paymentsIndex = true;
+  const plan = seedPlan();
+  await cron();
+  assert.equal(installment(plan, 2).stripe_payment_intent, "pi_auto_1");
+  // The report looks for the row and finds none. Before it writes its own,
+  // the run puts one on record.
+  once((table, method) => table === "payments" && method === "POST", () => {
+    db.payments.push({ id: "payments_run", athlete_id: "ath_1", stripe_payment_intent: "pi_auto_1", amount_cents: 16250, status: "succeeded", payment_method: "card", installment_number: 2 });
+  });
+  const res = await webhook("payment_intent.succeeded", planPayment(plan, 2, { id: "pi_auto_1", extra: { plan_attempt: "1" } }), "evt_report");
+  assert.deepEqual(res.body, { received: true });
+  assert.equal(db.payments.length, 1);
+  assert.equal(db.payments[0].stripe_event_id, "evt_report");
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["PlayFund receipt: $162.50 for your payment plan with Test Club"]);
+});
+
+test("the run's own row for a payment the report has just recorded is not an error", async () => {
+  reset({ now: morning("2026-03-15") });
+  paymentsIndex = true;
+  const plan = seedPlan();
+  Object.assign(installment(plan, 2), { attempts: 1, attempt_state: "open", last_attempt_at: morning("2026-03-14"), first_attempt_at: morning("2026-03-14"), stripe_payment_intent: "pi_found" });
+  held.payments.pi_found = { id: "pi_found", status: "succeeded" };
+  once((table, method) => table === "payments" && method === "POST", () => {
+    db.payments.push({ id: "payments_report", athlete_id: "ath_1", stripe_payment_intent: "pi_found", stripe_event_id: "evt_report", amount_cents: 16250, status: "succeeded", payment_method: "card", installment_number: 2 });
+  });
+  const run = await sweep();
+  assert.deepEqual(run.body.errors, []);
+  assert.equal(installment(plan, 2).status, "paid");
+  assert.equal(db.payments.length, 1);
+});
+
+test("before the index is there, payments are recorded exactly as they were", async () => {
+  reset();
+  await startPlan();
+  const plan = db.payment_plans[0];
+  await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_a");
+  assert.equal((await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_b")).body.duplicate, true);
+  assert.equal(db.payments.length, 1);
+  assert.equal(emails.length, 2);
+  // Any other refusal of the row is still an error, so it is sent again.
+  reset();
+  await startPlan();
+  dbFails = (table, method) => table === "payments" && method === "POST";
+  assert.equal((await webhook("payment_intent.succeeded", planPayment(db.payment_plans[0], 1))).status, 500);
+});
+
+test("the payments migration adds the index in one transaction, stops on rows that repeat, and removes nothing", async () => {
+  const { readFileSync } = await import("node:fs");
+  const sql = readFileSync(new URL("../migrations/2026-12-13-payments-one-succeeded-per-intent.sql", import.meta.url), "utf8");
+  const code = sql.split("\n").filter((line) => !line.trim().startsWith("--")).join("\n");
+  assert.match(code, /^\s*begin;/);
+  assert.match(code, /commit;\s*$/);
+  assert.match(code, /create unique index if not exists payments_one_succeeded_per_intent\s+on payments \(stripe_payment_intent\) where status = 'succeeded';/);
+  assert.match(code, /raise exception/);
+  assert.ok(code.indexOf("raise exception") < code.indexOf("create unique index"), "it looks for repeats before it adds the index");
+  for (const word of ["delete", "update ", "drop ", "truncate"]) assert.equal(code.toLowerCase().includes(word), false, word);
 });

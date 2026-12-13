@@ -1462,6 +1462,18 @@ const PLAN_MAX_PAGES = 40;
 // A plan write that did not happen. Whoever catches it must not carry on as
 // though it had.
 class PlanWriteError extends Error {}
+// A payment that another report of the same payment has already put on
+// record, or is putting on record this moment.
+class PlanAlreadyRecorded extends Error {}
+// Whether the database refused a write because the row would be a second
+// one where only one is allowed. Once the index of
+// migrations/2026-12-13-payments-one-succeeded-per-intent.sql is there,
+// that is how a second succeeded row for one payment is answered. Before
+// it is, this is never true for the payments table.
+function uniqueRefusal(res) {
+  return !!res && res.status === 409 && !!res.data && res.data.code === "23505";
+}
+__name(uniqueRefusal, "uniqueRefusal");
 function planMust(res, what) {
   if (!res || !res.ok) throw new PlanWriteError(`${what}: http=${res ? res.status : "none"}`);
   return res;
@@ -2841,21 +2853,36 @@ async function planPaymentSucceeded(env, pi, metadata, eventId) {
       if (delivered) return false;
       if (rows.length) {
         planMust(await supabase(env, "PATCH", `/payments?id=eq.${rows[0].id}`, { stripe_event_id: eventId }), "payment row");
-      } else {
-        planMust(await supabase(env, "POST", "/payments", {
-          athlete_id: athleteId,
-          stripe_payment_intent: pi.id,
-          stripe_event_id: eventId,
-          amount_cents: pi.amount_received,
-          status: "succeeded",
-          // A plan payment is always a card. The processor lists every
-          // method an automatic charge could have used, so the first is
-          // not to be relied on.
-          payment_method: "card",
-          installment_number: number,
-          notes: note || `Stripe event ${eventId}`
-        }), "payment row");
+        return true;
       }
+      const added = await supabase(env, "POST", "/payments", {
+        athlete_id: athleteId,
+        stripe_payment_intent: pi.id,
+        stripe_event_id: eventId,
+        amount_cents: pi.amount_received,
+        status: "succeeded",
+        // A plan payment is always a card. The processor lists every
+        // method an automatic charge could have used, so the first is
+        // not to be relied on.
+        payment_method: "card",
+        installment_number: number,
+        notes: note || `Stripe event ${eventId}`
+      });
+      if (!uniqueRefusal(added)) {
+        planMust(added, "payment row");
+        return true;
+      }
+      // A row for this payment appeared since it was looked for. If
+      // another report of the payment wrote it, that report does the rest.
+      // If the daily run wrote it, it has no report on it yet, and this
+      // one takes it, with an update that only one report can make.
+      const now = planMust(await supabase(env, "GET", `/payments?stripe_payment_intent=eq.${encodeURIComponent(pi.id)}&status=eq.succeeded&select=id,stripe_event_id`), "payments");
+      const row = Array.isArray(now.data) ? now.data[0] : null;
+      if (!row) throw new PlanWriteError("payment row");
+      if (row.stripe_event_id) throw new PlanAlreadyRecorded();
+      const taken = await supabaseReturning(env, "PATCH", `/payments?id=eq.${row.id}&stripe_event_id=is.null`, { stripe_event_id: eventId });
+      if (!taken) throw new PlanWriteError("payment row");
+      if (!taken.length) throw new PlanAlreadyRecorded();
       return true;
     };
     const paid = await recordPlanPayment(env, pi, metadata, athlete, writeRow);
@@ -2887,6 +2914,7 @@ async function planPaymentSucceeded(env, pi, metadata, eventId) {
     }
     return json({ received: true });
   } catch (e) {
+    if (e instanceof PlanAlreadyRecorded) return json({ received: true, duplicate: true });
     console.error(`Plan payment could not be recorded in full: payment=${pi.id} plan=${metadata.plan_id} installment=${number} ${e && e.message}`);
     return err("The payment could not be recorded in full. Send it again.", 500);
   }
@@ -2993,6 +3021,8 @@ async function ensurePlanPaymentRow(env, plan, inst, paymentIntent) {
     installment_number: inst.number,
     notes: "Found at the processor by the plan's daily run"
   });
+  // Refused as a second row: the processor's report put it on record first.
+  if (uniqueRefusal(added)) return;
   if (!added.ok) console.error(`Plan ${plan.id} payment ${inst.number} (${paymentIntent}) is paid but has no payments row: http=${added.status}`);
 }
 __name(ensurePlanPaymentRow, "ensurePlanPaymentRow");
@@ -6237,7 +6267,7 @@ var index_default = {
         if (existing.data?.length) {
           return json({ received: true, duplicate: true });
         }
-        await supabase(env, "POST", "/payments", {
+        const added = await supabase(env, "POST", "/payments", {
           athlete_id: athleteId,
           stripe_payment_intent: pi.id,
           stripe_event_id: eventId,
@@ -6246,6 +6276,11 @@ var index_default = {
           payment_method: paymentMethod,
           notes: `Stripe event ${eventId}`
         });
+        // Refused as a second row for this payment: another report of it
+        // is recording it this moment, and does the rest.
+        if (uniqueRefusal(added)) {
+          return json({ received: true, duplicate: true });
+        }
         const athleteRes = await supabase(
           env,
           "GET",

@@ -2516,6 +2516,31 @@ async function startPlan(request, env, athleteId) {
       await supabase(env, "PATCH", `/payment_plans?id=eq.${plan.id}`, { status: "cancelled" });
       return failed();
     }
+    // The ceiling again, now that this plan is on record. Two plans started
+    // at the same moment can each pass the first check without seeing the
+    // other. Each sees the other here, because each looks after its own
+    // plan is written. A plan that no longer fits is cancelled before any
+    // checkout is opened for it, so nothing has been charged. When both
+    // are over, both are turned away, and either can be started again.
+    let fits = null;
+    try {
+      const openNow = await selectAll(env, "/payment_plans?status=in.(pending,active,paused)&select=id,status,athlete_id,total_cents,created_at,checkout_started_at");
+      const unpaidNow = openNow ? await selectIn(env, "plan_installments", "plan_id", openNow.map((p) => p.id), "id,plan_id,number,amount_cents,status", "&status=neq.paid") : null;
+      if (openNow && unpaidNow) {
+        const committedNow = totalOutstandingCents(openNow.filter((p) => p.status !== "pending"), unpaidNow) +
+          pendingHoldCents(openNow.filter((p) => p.status === "pending" && p.id !== plan.id), unpaidNow, new Date());
+        fits = planFitsUnderCeiling(duesCents, committedNow);
+      }
+    } catch (e) {
+      console.error(`Plan ${plan.id}: the ceiling could not be checked again: ${e && e.message}`);
+    }
+    if (!fits) {
+      const backedOut = await cancelPlan(env, plan, installments, { pages: false });
+      if (!backedOut.ok) console.error(`Plan ${plan.id} could not be cancelled after the ceiling was checked again. No checkout was opened for it.`);
+      // The plans could not be read again: not a refusal, try again.
+      if (fits === null) return failed();
+      return refuse("The payment plan isn't available right now. You can still pay in full, or ask your club about other options.", "plan_capacity");
+    }
   } else {
     const restarted = await supabase(env, "PATCH", `/payment_plans?id=eq.${plan.id}&status=eq.pending`, { checkout_started_at: now.toISOString() });
     if (!restarted.ok) return failed();
@@ -3977,6 +4002,20 @@ async function handlePlanStaffRoute(request, env, url, method, path) {
       { shortfall_sent_cents: body.amount_cents, shortfall_transfer_id: reference }
     );
   if (!marked || !marked.length) return err("That payment could not be marked. Nothing was changed.", 409);
+  // The cap again, now that this one is on record. Two payments of one
+  // club marked at the same moment can each fit under the cap without
+  // seeing the other. Each sees the other here, and a mark that takes the
+  // club over the cap is taken off again before anything is labelled. What
+  // is sent after a late payment is not held to the cap.
+  if (!late) {
+    const after = await clubShortfallState(env, id);
+    if (!after || after.shortfall.sent_cents > after.shortfall.cap_cents) {
+      await supabase(env, "PATCH", `/plan_installments?id=eq.${row.installment_id}`, { shortfall_sent_cents: 0, shortfall_transfer_id: null });
+      return err(after
+        ? "Another payment of this club's was marked at the same moment, and together they are over the club's cap. Nothing was marked. Look at what the club is owed again."
+        : "What the club has been sent could not be read again. Nothing was marked. Try again.", after ? 409 : 502);
+    }
+  }
   const saved = await stripe(env, "POST", `/transfers/${encodeURIComponent(reference)}`, {
     metadata: {
       [PLAN_SHORTFALL_LABEL]: row.installment_id,

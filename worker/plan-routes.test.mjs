@@ -4171,3 +4171,88 @@ test("the payments migration adds the index in one transaction, stops on rows th
   assert.ok(code.indexOf("raise exception") < code.indexOf("create unique index"), "it looks for repeats before it adds the index");
   for (const word of ["delete", "update ", "drop ", "truncate"]) assert.equal(code.toLowerCase().includes(word), false, word);
 });
+
+// --- Two at the same moment ----------------------------------------------------
+
+test("a plan that passed the ceiling at the same moment as another is backed out before any checkout is opened", async () => {
+  reset();
+  for (const n of [1, 2, 3]) seedPlan({ athlete: `other_${n}`, email: `other${n}@family.invalid`, total: 200000 });
+  // $4,500 outstanding. A $666.67 plan adds $499.98: one fits, two do not.
+  db.teams[0].dues_cents = 66667;
+  // Another family's plan is written after this one passed the first check.
+  once((table, method) => table === "plan_installments" && method === "POST", () => {
+    seedPlan({ athlete: "rival", email: "rival@family.invalid", total: 66667, status: "pending", paid: 0, id: "plan_rival" }).checkout_started_at = new Date().toISOString();
+  });
+  const res = await startPlan();
+  assert.deepEqual([res.status, res.body.reason], [409, "plan_capacity"]);
+  const mine = db.payment_plans.find((p) => p.athlete_id === "ath_1");
+  assert.equal(mine.status, "cancelled");
+  assert.equal(sessions().length, 0, "no checkout was opened, so nothing can have been charged");
+  assert.equal(stripeCalls.length, 0);
+  assert.equal(db.athletes[0].payment_status, "unpaid");
+  assert.equal(emails.length, 0);
+  // Once the other plan's page has closed unpaid, this family can start.
+  dbFails = null;
+  db.payment_plans.find((p) => p.id === "plan_rival").status = "cancelled";
+  assert.equal((await startPlan()).status, 200);
+  assert.equal(sessions().length, 1);
+});
+
+test("two families starting at the very same moment never both get a plan that takes the total over the ceiling", async () => {
+  reset();
+  for (const n of [1, 2, 3]) seedPlan({ athlete: `other_${n}`, email: `other${n}@family.invalid`, total: 200000 });
+  db.teams[0].dues_cents = 66667;
+  db.athletes.push({ id: "ath_2", name: "Second Athlete", team_id: "team_1", club_id: "club_1", approval_status: "approved", payment_status: "unpaid", parent_email: "two@family.invalid" });
+  const both = await Promise.all([startPlan(AGREE, "ath_1"), startPlan(AGREE, "ath_2")]);
+  const started = both.filter((r) => r.status === 200).length;
+  assert.ok(started <= 1, `${started} started`);
+  assert.equal(sessions().length, started);
+  assert.equal(db.payment_plans.filter((p) => p.status === "pending").length, started);
+  for (const r of both.filter((x) => x.status !== 200)) assert.equal(r.body.reason, "plan_capacity");
+  // Whoever was turned away can ask again and is treated on what is there.
+  const again = await Promise.all([startPlan(AGREE, "ath_1"), startPlan(AGREE, "ath_2")]);
+  assert.ok(db.payment_plans.filter((p) => p.status === "pending").length <= 1);
+  assert.ok(again.every((r) => r.status === 200 || r.body.reason === "plan_capacity"));
+});
+
+test("when the ceiling cannot be checked again the plan is not started, and a plan well under it starts as before", async () => {
+  reset();
+  let plansRead = 0;
+  dbFails = (table, method) => table === "payment_plans" && method === "GET" && ++plansRead === 2;
+  const res = await startPlan();
+  assert.equal(res.status, 502);
+  assert.equal(sessions().length, 0);
+  assert.deepEqual(db.payment_plans.map((p) => p.status), ["cancelled"]);
+  dbFails = null;
+  assert.equal((await startPlan()).status, 200);
+  assert.deepEqual(db.payment_plans.map((p) => p.status), ["cancelled", "pending"]);
+});
+
+test("a shortfall marked at the same moment as another, taking the club over its cap, is taken off again", async () => {
+  reset({ now: morning("2026-04-20") });
+  const plan = seedPlan({ status: "paused" });
+  installment(plan, 2).status = "missed";
+  // The club has been sent all but $146.25 of its cap for other payments.
+  db.athletes.push({ id: "ath_2", name: "Second Athlete", team_id: "team_1", club_id: "club_1", parent_email: "two@family.invalid" });
+  const other = seedPlan({ athlete: "ath_2", email: "two@family.invalid", status: "paused" });
+  Object.assign(installment(other, 2), { status: "missed", shortfall_sent_cents: 14625, shortfall_transfer_id: "tr_before" });
+  Object.assign(installment(other, 3), { status: "missed" });
+  const filler = seedPlan({ athlete: "ath_3", email: "three@family.invalid", status: "paused", total: 2000000 });
+  Object.assign(installment(filler, 2), { status: "missed", shortfall_sent_cents: 250000 - 2 * 14625, shortfall_transfer_id: "tr_filler" });
+  const transfer = { id: "tr_shortfall", amount: 14625, destination: "acct_club", metadata: {} };
+  stripeReply = (call) => (call.path === "/transfers/tr_shortfall" ? { data: transfer } : processor(call));
+  const mark = () => api("/admin/clubs/club_1/shortfall/sent", { method: "POST", signedIn: true, body: { installment_id: installment(plan, 2).id, amount_cents: 14625, reference: "tr_shortfall" } });
+  // Another payment of the club's is marked in the moment this one is.
+  once((table, method, sent) => table === "plan_installments" && method === "PATCH" && sent && sent.shortfall_transfer_id === "tr_shortfall", () => {
+    Object.assign(installment(other, 3), { shortfall_sent_cents: 14625, shortfall_transfer_id: "tr_rival" });
+  });
+  const res = await mark();
+  assert.equal(res.status, 409);
+  assert.ok(res.body.error.includes("over the club's cap"));
+  assert.deepEqual([installment(plan, 2).shortfall_sent_cents, installment(plan, 2).shortfall_transfer_id], [0, null]);
+  assert.deepEqual(stripeCalls.filter((c) => c.method === "POST"), [], "nothing was labelled at the processor");
+  // The other mark stands, and the club is at its cap.
+  assert.equal(installment(other, 3).shortfall_sent_cents, 14625);
+  const owed = await api("/admin/clubs/club_1/shortfall", { signedIn: true });
+  assert.deepEqual([owed.body.sent_cents, owed.body.left_cents], [250000, 0]);
+});

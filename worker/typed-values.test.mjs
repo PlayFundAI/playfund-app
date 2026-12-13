@@ -74,6 +74,8 @@ async function call(path, { method = "POST", body, headers = {}, tables = {}, ro
     [WHO_AM_I, () => ({ data: { id: "user_1" } })],
     [SETUP_LINK, () => setupLink || { data: { id: "user_2", hashed_token: "placeholder-token", verification_type: "magiclink" } }],
     [`${PROCESSOR}/accounts/`, () => ({ data: { charges_enabled: true } })],
+    // The card a plan charges, read for the plan's emails.
+    [`${PROCESSOR}/payment_methods/`, () => ({ data: { id: "pm_placeholder", card: { brand: "visa", last4: "4242" } } })],
     [MAIL, ({ body: sent }) => {
       emails.push(JSON.parse(sent));
       return { data: { id: "email_placeholder" } };
@@ -490,6 +492,7 @@ test("the plan's first payment: the receipt and the schedule show stored names a
   assertPlanEmail(emails[1], "Your payment plan with ");
   assert.ok(emails[1].subject.endsWith(" is set up"));
   assert.ok(emails[1].html.includes("Payment 2 of 4, Mar 27, 2026"));
+  assert.ok(emails[1].html.includes("your Visa card ending in 4242"));
 });
 
 test("the plan's reminder and its failed-payment email show stored names as text", async () => {

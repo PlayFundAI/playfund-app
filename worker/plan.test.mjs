@@ -626,8 +626,8 @@ test("the order plans are taken in: charges, then missed payments and pauses, th
 test("the declines that are never tried again on the same card", () => {
   assert.deepEqual(PLAN_NEVER_RETRY_ADVICE_CODES, ["do_not_try_again"]);
   assert.deepEqual([...PLAN_NEVER_RETRY_DECLINE_CODES].sort(), [
-    "card_not_supported", "do_not_try_again", "incorrect_number", "invalid_account", "lost_card", "pickup_card",
-    "restricted_card", "revocation_of_all_authorizations", "revocation_of_authorization", "stolen_card",
+    "card_not_supported", "do_not_try_again", "expired_card", "incorrect_number", "invalid_account", "invalid_number",
+    "lost_card", "pickup_card", "pin_try_exceeded", "restricted_card", "revocation_of_all_authorizations", "revocation_of_authorization", "stolen_card",
     "stop_payment_order", "transaction_not_allowed"
   ]);
   for (const decline_code of PLAN_NEVER_RETRY_DECLINE_CODES) {
@@ -637,7 +637,7 @@ test("the declines that are never tried again on the same card", () => {
   assert.equal(neverRetryDecline({ decline_code: "generic_decline", advice_code: "do_not_try_again" }), true);
   assert.equal(neverRetryDecline({ advice_code: "do_not_try_again" }), true);
   // Every other decline is retried as before.
-  for (const decline_code of ["generic_decline", "insufficient_funds", "do_not_honor", "expired_card", "processing_error", "issuer_not_available", undefined, null]) {
+  for (const decline_code of ["generic_decline", "insufficient_funds", "do_not_honor", "withdrawal_count_limit_exceeded", "processing_error", "issuer_not_available", undefined, null]) {
     assert.equal(neverRetryDecline({ decline_code }), false, String(decline_code));
   }
   for (const advice_code of ["try_again_later", "confirm_card_data", null]) {

@@ -47,6 +47,11 @@ export const PLAN_NEVER_RETRY_DECLINE_CODES = [
   "incorrect_number",
   "invalid_account",
   "card_not_supported",
+  // The same card number and expiry cannot succeed later.
+  "expired_card",
+  "invalid_number",
+  // The processor's own next step for this one is another card.
+  "pin_try_exceeded",
   // An older spelling of the advice, sent as a decline code.
   "do_not_try_again"
 ];
@@ -56,6 +61,10 @@ export const PLAN_NEVER_RETRY_DECLINE_CODES = [
 // automatically. A dispute with one of these statuses is over. The hold
 // outlasts it, until staff resume the plan.
 export const PLAN_DISPUTE_CLOSED_STATUSES = ["won", "lost", "warning_closed", "prevented"];
+
+// The card brands the pay link's checkout page does not take for a payment
+// that is missed. The names are the processor's.
+export const PLAN_MISSED_PAYMENT_BRANDS_BLOCKED = ["american_express"];
 
 // A second email about a payment that did not go through is sent on this day
 // after the due date, and on no other.

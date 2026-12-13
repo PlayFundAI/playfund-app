@@ -3979,3 +3979,69 @@ test("the dispute routes create nothing at the processor and move no money", asy
   assert.deepEqual(stripeCalls.map((c) => `${c.method} ${c.path}`), ["GET /disputes/dp_1"]);
   assert.equal(parentEmails().length, 0);
 });
+
+// --- What the parent has in writing, and the page for a missed payment -----------
+
+test("the email that the plan is set up names the card and says how charges change and stop", async () => {
+  reset();
+  await startPlan();
+  const plan = db.payment_plans[0];
+  await webhook("payment_intent.succeeded", planPayment(plan, 1));
+  const mail = emails.find((m) => m.subject === "Your payment plan with Test Club is set up");
+  for (const part of [
+    "The other three payments will be charged automatically to your Visa card ending in 4242, on the dates below.",
+    "Your card issuer may update your card details automatically, for example when a card is replaced. The updated details are then used for these payments.",
+    "If anything about your plan changes, we email you before the next payment.",
+    "To stop the automatic charges, email admin@playfundai.com at least 3 days before a payment is due. The payments are still owed to your club on their dates.",
+    "These payments are owed to Test Club.",
+    "mailto:admin@playfundai.com"
+  ]) assert.ok(mail.html.includes(part), part);
+  for (const date of ["Mar 15, 2026", "Mar 29, 2026", "Apr 12, 2026"]) assert.ok(mail.html.includes(date), date);
+  // The card is read for the email and never kept.
+  assert.equal(JSON.stringify(db).includes("4242"), false);
+
+  // When the card cannot be read, the email goes without naming it.
+  reset();
+  await startPlan();
+  stripeReply = (call) => (call.path.startsWith("/payment_methods/") ? { status: 500, data: { error: { type: "api_error" } } } : processor(call));
+  await webhook("payment_intent.succeeded", planPayment(db.payment_plans[0], 1));
+  const plain = emails.find((m) => m.subject === "Your payment plan with Test Club is set up");
+  assert.ok(plain.html.includes("charged automatically to the card you used, on the dates below."));
+  assert.equal(plain.html.includes("ending in"), false);
+  assert.ok(plain.html.includes("To stop the automatic charges, email admin@playfundai.com at least 3 days before a payment is due."));
+});
+
+test("the pay page for a missed payment does not take American Express, and every other pay page is as it was", async () => {
+  const BLOCKED = "payment_method_options[card][restrictions][brands_blocked]";
+  const blocked = (params) => Object.entries(params).filter(([key]) => key.startsWith("payment_method_options"));
+  reset({ now: morning("2026-04-02") });
+  const paused = seedPlan({ status: "paused" });
+  installment(paused, 2).status = "missed";
+  assert.equal((await payLink(paused, 2)).status, 303);
+  assert.deepEqual(blocked(sessions()[0].params), [[`${BLOCKED}[0]`, "american_express"]]);
+  assert.equal(sessions()[0].params.mode, "payment");
+  assert.equal("ui_mode" in sessions()[0].params, false, "the processor's own page, where the restriction is allowed");
+  // Everything else on the page is what the page for a payment that is
+  // due has.
+  const { [`${BLOCKED}[0]`]: brand, ...rest } = sessions()[0].params;
+  reset({ now: morning("2026-04-02") });
+  const other = seedPlan({ id: paused.id });
+  await payLink(other, 2);
+  assert.deepEqual(blocked(sessions()[0].params), [], "a payment that is due");
+  assert.deepEqual(rest, sessions()[0].params);
+
+  for (const status of ["due", "failed_retrying"]) {
+    reset({ now: morning("2026-03-20") });
+    const plan = seedPlan();
+    Object.assign(installment(plan, 2), status === "due" ? {} : { status, attempts: 1, attempt_state: "declined", last_attempt_at: morning("2026-03-15") });
+    assert.equal((await payLink(plan, 2)).status, 303);
+    assert.deepEqual(blocked(sessions()[0].params), [], status);
+  }
+  // The first checkout and the page that saves a card carry no restriction.
+  reset();
+  await startPlan();
+  assert.deepEqual(blocked(sessions()[0].params), []);
+  reset();
+  await cardLink(seedPlan());
+  assert.deepEqual(blocked(sessions()[0].params), []);
+});

@@ -4,7 +4,7 @@ import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
-import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES } from "./plan-config.js";
+import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES, PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } from "./plan-config.js";
 import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote, disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute } from "./plan.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -2050,6 +2050,9 @@ async function handlePlanLink(request, env, url, path) {
       // Card only, the same configuration as paying in full by card.
       payment_method_configuration: env.PAY_IN_FULL_PMC_ID,
       excluded_payment_method_types: [STRIPE_METHOD_FOR_CHOICE.bank],
+      // The page for a missed payment does not take the card brands in
+      // PLAN_MISSED_PAYMENT_BRANDS_BLOCKED. Every other page takes them.
+      ...(inst.status === "missed" ? { payment_method_options: { card: { restrictions: { brands_blocked: PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } } } } : {}),
       custom_text: { submit: { message: PLAN_LINK_CARD_NOTE } },
       expires_at: planCheckoutExpiry(),
       success_url: planAppUrl(env, club, athlete, "paid"),
@@ -2199,13 +2202,18 @@ async function sendPlanConfirmedEmail(env, ctx) {
             <td style="font-size:13px;color:#6B7280;padding:6px 0;">Payment ${i.number} of ${PLAN_PAYMENTS}, ${escHtml(planDate(i.due_date))}</td>
             <td align="right" style="font-size:13px;font-weight:700;color:#004643;padding:6px 0;">${escHtml(planMoney(i.amount_cents))}${i.status === "paid" ? " paid" : ""}</td>
           </tr>`).join("");
-  const body = `${planEmailParagraph(`Thank you. Your first payment is in, and ${club.name} has ${athlete.name}'s registration. The other three payments will be charged automatically to the card you used, on the dates below. We'll email you two days before each one.`)}
+  // The card is named when the processor can be asked for it.
+  const card = await planCardLabel(env, plan);
+  const body = `${planEmailParagraph(`Thank you. Your first payment is in, and ${club.name} has ${athlete.name}'s registration. The other three payments will be charged automatically to ${card ? "your " + card : "the card you used"}, on the dates below. We'll email you two days before each one.`)}
       <table cellpadding="0" cellspacing="0" width="100%" style="background:#F4F7F6;border-radius:10px;margin-bottom:16px;">
         <tr><td style="padding:10px 16px;">
           <table cellpadding="0" cellspacing="0" width="100%">${rows}</table>
         </td></tr>
       </table>
       ${planEmailParagraph(`These payments are owed to ${club.name}. PlayFund collects them on the club's behalf.`)}
+      ${planEmailParagraph("Your card issuer may update your card details automatically, for example when a card is replaced. The updated details are then used for these payments.")}
+      ${planEmailParagraph("If anything about your plan changes, we email you before the next payment.")}
+      ${planEmailParagraph("To stop the automatic charges, email admin@playfundai.com at least 3 days before a payment is due. The payments are still owed to your club on their dates.")}
       ${planEmailParagraph("Want to pay the next one early, or use a different card? You can do either here.")}
       ${planEmailButtons(next ? await planPayLink(env, plan, next.number) : null, "Pay the next payment now", await planCardLink(env, plan))}`;
   return sendPlanEmail(env, ctx, `Your payment plan with ${club.name} is set up`,

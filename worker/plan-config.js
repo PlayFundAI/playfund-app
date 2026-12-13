@@ -62,6 +62,10 @@ export const PLAN_NEVER_RETRY_DECLINE_CODES = [
 // outlasts it, until staff resume the plan.
 export const PLAN_DISPUTE_CLOSED_STATUSES = ["won", "lost", "warning_closed", "prevented"];
 
+// The card brands the pay link's checkout page does not take for a payment
+// that is missed. The names are the processor's.
+export const PLAN_MISSED_PAYMENT_BRANDS_BLOCKED = ["american_express"];
+
 // A second email about a payment that did not go through is sent on this day
 // after the due date, and on no other.
 export const PLAN_SECOND_NOTICE_DAY = 7;

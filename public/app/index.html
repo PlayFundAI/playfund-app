@@ -1836,10 +1836,16 @@
 
     <div class="confirm-reassurance" id="planTermsOwed" style="font-size:13px; color:var(--ink-soft); line-height:1.6;"></div>
     <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
-      <b style="color:var(--ink);">Automatic payments.</b> The first payment is made today. The other three are charged automatically to the card you use today, on the dates above. We'll email you a reminder two days before each one.
+      <b style="color:var(--ink);">Automatic payments.</b> The first payment is made today. The other three are charged automatically to the card you use today, on the dates above. We'll email you a reminder two days before each one. We use this card only for these payments and the retries described below. Your card issuer may update the card's details automatically.
     </div>
     <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
       <b style="color:var(--ink);">If a payment does not go through.</b> We email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until it is paid, and your club can see that.
+    </div>
+    <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
+      <b style="color:var(--ink);">Cancelling and refunds.</b> Whether you get a refund, and how much, follows your club's cancellation and refund policy. Your club decides. To cancel or ask for a refund, contact your club or email admin@playfundai.com. Cancelling stops the charges still to come. <a href="../terms-of-service.html#payment-plan" target="_blank" rel="noopener" style="color:inherit;">Read the plan terms</a>
+    </div>
+    <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
+      <b style="color:var(--ink);">Changes and stopping.</b> If anything about your plan changes, we email you before the next payment. To stop automatic charges, email admin@playfundai.com at least three days before a payment is due.
     </div>
     <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
       <b style="color:var(--ink);">No fees or interest.</b> The four payments add up to your season dues and nothing more.
@@ -1894,7 +1900,8 @@
   <div class="screen" id="screen-embedded-checkout">
     <div class="eyebrow">Parent</div>
     <h1 class="title" id="embeddedCheckoutTitle" style="margin-bottom:4px;">Complete payment</h1>
-    <p class="subtitle" style="margin-bottom:16px;">You're paying securely with Stripe, without leaving PlayFund.</p>
+    <p class="subtitle" style="margin-bottom:8px;">You're paying securely with Stripe, without leaving PlayFund.</p>
+    <p style="font-size:12.5px; color:var(--ink-soft); line-height:1.5; margin:0 0 16px;">Refunds follow your club's cancellation and refund policy, and your club decides. To ask for one, contact your club or email admin@playfundai.com. <a href="../terms-of-service.html" target="_blank" rel="noopener" style="color:inherit;">Terms of Service</a></p>
     <div id="embeddedCheckoutError" style="display:none; background:var(--paper-dim); border:1.5px solid var(--unpaid); color:var(--unpaid); border-radius:10px; padding:12px 14px; margin-bottom:14px; font-size:13px;"></div>
     <div id="embeddedCheckoutContainer" style="min-height:420px;"></div>
     <button class="btn btn-secondary" onclick="cancelEmbeddedCheckout()" style="margin-top:16px;">Cancel</button>
@@ -2826,6 +2833,14 @@
       <div class="faq-answer">We email you a reminder two days before each payment. If a payment does not go through, we email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until that payment is made, and your club can see that it is paused. Once you pay it, the plan picks up again. If you know a date will be hard, email admin@playfundai.com before it comes.</div>
     </div>
 
+    <div class="faq-item" onclick="toggleFaq(this)">
+      <div class="faq-question">
+        <div class="faq-question-text">Can I get a refund?</div>
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="faq-answer">Whether you get a refund, and how much, follows your club's own cancellation and refund policy. Your club decides, and PlayFund processes it. Ask your club, or email admin@playfundai.com and we pass your request to your club. A refund goes back to the payment method you used. On the 4-payment plan, cancelling stops the automatic charges still to come. Payments you have already made are refunded, or not, under your club's policy, like any other payment. Payments not yet made are no longer owed once your club agrees your athlete has left.</div>
+    </div>
+
     <!-- For clubs -->
     <div class="faq-item" onclick="toggleFaq(this)">
       <div class="faq-question">
@@ -2851,6 +2866,14 @@
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
       <div class="faq-answer">On an approved Klarna installment plan, Klarna collects the installments and carries the loss if the family stops paying. Your club has already been paid for that registration. A refund or a disputed payment is different: that amount can be taken back from your club. The Terms of Service set out how.</div>
+    </div>
+
+    <div class="faq-item" onclick="toggleFaq(this)">
+      <div class="faq-question">
+        <div class="faq-question-text">How do refunds work?</div>
+        <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+      </div>
+      <div class="faq-answer">Your club decides whether a family gets a refund, and how much, under your own cancellation and refund policy. Tell us the amount and we process it, back to the payment method the family used. If a family asks us, we pass the request to you. If the family cancels before the team's season start date, PlayFund returns its fee on the refunded amount, so your club gives back no more than it was paid. If the family cancels on or after the season start date, PlayFund keeps its fee, and the whole refunded amount, including the part that was our fee, comes out of your club's share. For a family paying in four payments, cancelling stops the charges still to come. Payments already made follow the same rule, and payments not yet made are no longer owed once you agree the athlete has left.</div>
     </div>
 
     <div class="faq-item" onclick="toggleFaq(this)">
@@ -3914,13 +3937,13 @@ var usStates = ["Virginia"];
     if(!athlete || !offer){ backToPaymentChoices(); return; }
     state.planOffer = offer;
     state.planStarting = false;
-    document.getElementById('planTermsSub').textContent = athlete.name + "'s season dues at " + ct.club.name + ', in four payments.';
+    document.getElementById('planTermsSub').textContent = athlete.name + "'s season dues at " + ct.club.name + ': ' + fmtUSD(ct.team.dues) + ' in total, in four payments.';
     var rows = planScheduleItems(offer.installments);
     rows[0].note = 'Today';
     document.getElementById('planTermsSchedule').innerHTML =
       '<div class="payment-schedule-title">Your four payments</div>' + rows.map(renderScheduleRow).join('');
     document.getElementById('planTermsOwed').textContent =
-      'These payments are owed to ' + ct.club.name + '. PlayFund collects them for the club.';
+      ct.club.name + ' provides the registration and the season. These payments are owed to ' + ct.club.name + '. PlayFund collects them for the club, and each one appears on your card statement as PlayFund.';
     var box = document.getElementById('planAgreeBox');
     if(box) box.checked = false;
     var emailEl = document.getElementById('planEmailInput');

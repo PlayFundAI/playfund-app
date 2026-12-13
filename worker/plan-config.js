@@ -125,7 +125,7 @@ export const PLAN_DATE_MOVE_MAX_DAYS = 14;
 
 // Which wording of the plan terms a parent agreed to. It is stored on the
 // plan. Change the published terms and this together.
-export const PLAN_TERMS_VERSION = "2026-12-12";
+export const PLAN_TERMS_VERSION = "2026-12-13";
 
 // The label put on a transfer at the processor once a person has sent it to
 // a club to make up for a missed payment.

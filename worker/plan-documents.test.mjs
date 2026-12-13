@@ -138,9 +138,57 @@ test("the privacy policy says what is kept for a plan and which emails are alway
     "even if they have unsubscribed from other reminders",
     "the club can see the plan's status"
   ]) assert.ok(text.includes(said), said);
+  // Each document gives its own date twice, and the two agree. The two
+  // documents change on their own days.
   const dates = [...privacy.matchAll(/Last updated ([^<]+)</g)].map((m) => m[1]);
   assert.equal(dates.length, 2);
   assert.equal(dates[0], dates[1]);
   const termsDates = [...terms.matchAll(/Last updated ([^<]+)</g)].map((m) => m[1]);
-  assert.deepEqual(termsDates, dates);
+  assert.equal(termsDates.length, 2);
+  assert.equal(termsDates[0], termsDates[1]);
+});
+
+test("the Terms give the refund rule, and the plan's sections follow it", () => {
+  const start = terms.indexOf("<h2>7. Refunds and cancellations</h2>");
+  assert.ok(start > 0);
+  const refunds = words(terms.slice(start, terms.indexOf("<h2", start + 4)));
+  for (const said of [
+    "follows the club's own cancellation and refund policy",
+    "Your club decides",
+    "emails admin@playfundai.com and we pass the request to the club",
+    "A refund goes back to the payment method the family used.",
+    "If the family cancels before the team's season start date, PlayFund returns its service fee on the refunded amount",
+    "If the family cancels on or after the team's season start date, PlayFund keeps its service fee",
+    "comes out of the club's share",
+    "Cancelling a 4-payment plan stops the automatic charges still to come.",
+    "Payments not yet made are no longer owed once the club agrees that the athlete has left.",
+    // What was there before still stands.
+    "Your club remains responsible for amounts that are refunded, charged back by a family's bank or card issuer, or otherwise not collected.",
+    "The one exception is a missed payment on a 4-payment plan, which section 10 covers.",
+    "by offsetting them against payouts we have not yet made to you, or by invoicing your club directly"
+  ]) assert.ok(refunds.includes(said), `section 7 says: ${said}`);
+
+  const parent = section("payment-plan");
+  const club = section("payment-plan-clubs");
+  for (const part of [parent, club, refunds]) assert.ok(!/case by case/i.test(part), "nothing is left to be worked out case by case");
+  for (const said of [
+    "Cancelling stops the automatic charges still to come.",
+    "under your club's cancellation and refund policy, the same as any other payment",
+    "Payments not yet made are no longer owed once your club agrees that your athlete has left.",
+    "A refund goes back to the card you paid with.",
+    "email admin@playfundai.com and we pass your request to your club",
+    // What the agreement shown to a parent also has to say.
+    "Your club provides the registration and the season.",
+    "appears on your card statement as PlayFund",
+    "We use the saved card only for this plan's payments",
+    "Your card issuer may update the saved card's details automatically",
+    "If anything about your plan changes, we email you before the next payment.",
+    "at least 3 days before a payment is due"
+  ]) assert.ok(parent.includes(said), `parents are told: ${said}`);
+  for (const said of [
+    "our fee on a refund follows section 7",
+    "Payments not yet made are no longer owed once your club agrees that the athlete has left."
+  ]) assert.ok(club.includes(said), `clubs are told: ${said}`);
+  // Nothing takes away a family's right to dispute a charge.
+  assert.ok(!/waive|cannot dispute|may not dispute|no chargebacks?/i.test(words(terms)));
 });

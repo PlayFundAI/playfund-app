@@ -14,77 +14,97 @@ import {BeatWrap} from './components/BeatWrap';
 import {Wordmark} from './components/LogoLayer';
 import {Stage} from './components/Stage';
 import {Act4Card} from './beats/Act4Card';
-import {FRAMES_SET, Step, cardFrames, stepsFrames, wtTimeline} from './walkthrough-script';
+import {COLUMN, FRAMES_SET, Step, cardFrames, stepsFrames, wtTimeline} from './walkthrough-script';
 
-// The window the screenshots play in. It leaves a strip above for the
-// wordmark, so the mark never sits on top of the app, and a strip below for
-// the one caption.
-const WIN = {x: 152, y: 84, w: 1616, h: 909};
+// The card the app plays in: the app's own column, cropped out of the
+// screenshot and shown large. It is wider than a phone on purpose, so the
+// words in it are readable in a 1080p frame; the film's bezel at this height
+// would show the same column at little more than half the width.
+const CARD = {x: 580, y: 40, w: 760, h: 1000};
 
-/** Frames a shot takes to travel from the whole screen to its focus. */
+/** Screen pixels per screenshot pixel. */
+const K = CARD.w / COLUMN.width;
+/** How much of the screenshot's height the card shows at once. */
+const VISIBLE = CARD.h / K;
+
+/** Frames a shot takes to settle on its focus. */
 const PUSH = 60;
-/** How far in every shot already is when it opens. */
-const OPEN = 1.3;
+/** How far the shot travels down the page as it settles, in screenshot pixels. */
+const TRAVEL = 60;
+/** How far it pushes in. */
+const ZOOM = 0.04;
 
 const Shot: React.FC<{step: Step; durationInFrames: number}> = ({step, durationInFrames}) => {
   const frame = useCurrentFrame();
   const {focus} = step;
 
-  // Open on most of the phone, push in to the focus, then keep creeping so
-  // the picture is never frozen.
   const arrive = interpolate(frame, [10, 10 + PUSH], [0, 1], {
     extrapolateLeft: 'clamp',
     extrapolateRight: 'clamp',
     easing: Easing.inOut(Easing.cubic),
   });
-  const drift = interpolate(frame, [0, durationInFrames], [0, 0.02]);
-  const scale = OPEN + (Math.max(focus.scale, OPEN) - OPEN) * arrive + drift;
 
-  // Aim the focus point at the centre of the window, but never move far
-  // enough to show the ground behind an edge of the screenshot.
-  const room = (scale - 1) / 2;
-  const clamp = (v: number) => Math.max(-room, Math.min(room, v));
-  const tx = clamp((0.5 - focus.x) * scale) * WIN.w;
-  const ty = clamp((0.5 - focus.y) * scale) * WIN.h;
+  // The top edge of what the card shows. It ends with the focus in the
+  // middle and starts a little above that, and at both ends stays inside the
+  // app's column, so the page ground never shows.
+  const within = (top: number) =>
+    Math.max(focus.top, Math.min(focus.bottom - VISIBLE, top));
+  const end = within(focus.y - VISIBLE / 2);
+  const start = within(end - TRAVEL);
+  const top = start + (end - start) * arrive;
+
+  // A slight push toward the focus, which also keeps a held shot alive.
+  const drift = interpolate(frame, [0, durationInFrames], [0, 0.012]);
+  const zoom = 1 + ZOOM * arrive + drift;
+  const originY = (focus.y - top) * K;
 
   return (
     <Stage>
       <div
         style={{
           position: 'absolute',
-          left: WIN.x,
-          top: WIN.y,
-          width: WIN.w,
-          height: WIN.h,
-          borderRadius: 18,
+          left: CARD.x,
+          top: CARD.y,
+          width: CARD.w,
+          height: CARD.h,
+          borderRadius: 30,
           overflow: 'hidden',
           background: '#FFFFFF',
-          boxShadow: '0 18px 50px rgba(0,70,67,0.14), 0 0 0 1px #E8EDEC',
+          boxShadow:
+            '0 2px 6px rgba(0,70,67,0.10), 0 24px 60px rgba(0,70,67,0.16), 0 0 0 1px #E8EDEC',
         }}
       >
-        <Img
-          src={staticFile(`walkthrough/${FRAMES_SET}/${step.id}.png`)}
+        <div
           style={{
-            width: WIN.w,
-            height: WIN.h,
-            objectFit: 'cover',
-            transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
+            position: 'absolute',
+            inset: 0,
+            transform: `scale(${zoom})`,
+            transformOrigin: `50% ${originY}px`,
           }}
-        />
+        >
+          <Img
+            src={staticFile(`walkthrough/${FRAMES_SET}/${step.id}.png`)}
+            style={{
+              position: 'absolute',
+              left: -COLUMN.left * K,
+              top: -top * K,
+              width: 1920 * K,
+              height: 1080 * K,
+              maxWidth: 'none',
+            }}
+          />
+        </div>
       </div>
       {step.caption ? (
         <div
           style={{
             position: 'absolute',
-            left: WIN.x,
-            width: WIN.w,
-            top: WIN.y + WIN.h + 12,
-            textAlign: 'center',
-            fontSize: 21,
-            lineHeight: 1.4,
+            left: 96,
+            width: 410,
+            top: 430,
+            fontSize: 25,
+            lineHeight: 1.5,
             color: '#4B5563',
-            padding: '0 60px',
-            boxSizing: 'border-box',
             opacity: interpolate(frame, [18, 34], [0, 1], {
               extrapolateLeft: 'clamp',
               extrapolateRight: 'clamp',
@@ -114,7 +134,7 @@ const Mark: React.FC = () => {
         style={{
           position: 'absolute',
           left: at(LOGO_HOME.x, end.x),
-          top: at(44, end.y),
+          top: at(LOGO_HOME.y, end.y),
           transform: `translate(-50%, -50%) scale(${at(1, end.scale)})`,
         }}
       >

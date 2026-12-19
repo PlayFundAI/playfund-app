@@ -19,7 +19,16 @@ import {STYLES, DEFAULT_STYLE, DEFAULT_OPENAI_VOICE} from './vo-styles.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
-const voDir = join(root, 'public', 'vo');
+// VO_SET=walkthrough records the walk-through's lines (src/walkthrough-script.ts)
+// into their own folder with their own durations.json, so the film's clips
+// and timing are never touched by it, and the other way round.
+const SET = process.env.VO_SET ?? 'film';
+if (!['film', 'walkthrough'].includes(SET)) {
+  console.error(`Unknown VO_SET "${SET}". Use film or walkthrough.`);
+  process.exit(1);
+}
+const voDir =
+  SET === 'walkthrough' ? join(root, 'public', 'walkthrough', 'vo') : join(root, 'public', 'vo');
 
 // Keys in video/.env, which git ignores, win over the shell's. That file is
 // where `elevenlabs onboard init` stores a key, so a stale key exported in a
@@ -160,17 +169,22 @@ if (!engine) {
 const tmp = join(root, 'node_modules', '.cache-vo.mjs');
 mkdirSync(dirname(tmp), {recursive: true});
 await build({
-  entryPoints: [join(root, 'src', 'script.ts')],
+  entryPoints: [join(root, 'src', SET === 'walkthrough' ? 'walkthrough-script.ts' : 'script.ts')],
   outfile: tmp,
   format: 'esm',
   bundle: true,
   platform: 'node',
   logLevel: 'silent',
 });
-const {copy, timeline} = await import(`file://${tmp}?t=${Date.now()}`);
+const mod = await import(`file://${tmp}?t=${Date.now()}`);
 rmSync(tmp, {force: true});
 
 const camel = (id) => id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+// One {id, voice} per clip, in playing order, whichever set this is.
+const lines =
+  SET === 'walkthrough'
+    ? mod.voLines
+    : mod.timeline.map((beat) => ({id: beat.id, voice: mod.copy[camel(beat.id)]?.voice}));
 
 mkdirSync(voDir, {recursive: true});
 // VO_ONLY=act2-payout re-records that one beat and keeps every other clip
@@ -181,8 +195,8 @@ const durations = only.length
   : {};
 let label = ENGINE;
 
-for (const beat of timeline) {
-  const line = copy[camel(beat.id)]?.voice;
+for (const beat of lines) {
+  const line = beat.voice;
   if (!line) {
     console.log(`  ${beat.id}: no voice line, skipping`);
     continue;

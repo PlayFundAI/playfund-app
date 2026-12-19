@@ -59,7 +59,7 @@ test("the Terms have the plan's section for parents and its section for clubs", 
 test("the headings are numbered in order, and the links other pages use still land", () => {
   const numbers = [...terms.matchAll(/<h2[^>]*>(\d+)\. /g)].map((m) => Number(m[1]));
   assert.deepEqual(numbers, numbers.map((_, i) => i + 1));
-  assert.match(terms, /<h2 id="cash-back">\d+\. Founding club offers<\/h2>/);
+  assert.match(terms, /<h2 id="cash-back">\d+\. Cash back and the Founding Club Bonus<\/h2>/);
   // Every "section N" names the section it means.
   const heading = (n) => (terms.match(new RegExp(`<h2[^>]*>${n}\\. ([^<]+)</h2>`)) || [])[1];
   const refs = [...words(terms).matchAll(/[Ss]ection (\d+)/g)].map((m) => Number(m[1]));

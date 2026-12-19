@@ -28,7 +28,7 @@ test("the published offers are 1% to families up to $10, and a club bonus of 1% 
   assert.equal(FOUNDING_CLUB_BONUS_PERCENT, 0.01);
   assert.equal(FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE, 0.20);
   assert.equal(FOUNDING_CLUB_BONUS_CAP_CENTS, 75000);
-  assert.equal(CASHBACK_OFFER_VERSION, "2026-12-11");
+  assert.equal(CASHBACK_OFFER_VERSION, "2026-12-19");
   assert.deepEqual(familyCashbackOffer(), { percent: 1, cap_cents: 1000 });
 });
 
@@ -614,7 +614,7 @@ test("marking a club's bonus sent labels the transfer, and only a real bonus tra
   const good = await markSent({ kind: "club", reference: "tr_bonus" });
   assert.equal(good.status, 200);
   assert.equal(good.body.amount_cents, 26000);
-  assert.equal(new URLSearchParams(labelled[0].body).get("metadata[playfund_cashback_offer]"), "2026-12-11");
+  assert.equal(new URLSearchParams(labelled[0].body).get("metadata[playfund_cashback_offer]"), "2026-12-19");
   assert.equal(new URLSearchParams(labelled[0].body).get("metadata[playfund_cashback]"), "club");
   for (const [reference, reason] of [["tr_payment", /family's payment/], ["tr_elsewhere", /different club/], ["tr_reversed", /reversed/], ["tr_too_large", /larger than/], ["re_wrong_kind", /starts with tr_/]]) {
     const { status, body } = await markSent({ kind: "club", reference });

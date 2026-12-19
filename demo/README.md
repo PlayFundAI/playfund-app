@@ -20,7 +20,10 @@ http://localhost:4173/app/?demo=1&guide=1
 Start the server with `demo/serve.json` as shown. It keeps every address
 exactly as typed, so the `demo` part of the address always reaches the page.
 
-With `&guide=1` a panel in the corner walks through twelve steps.
+With `&guide=1` a panel in the corner walks through seventeen steps: the
+club's dashboard and its Founding Club Bonus, a family paying and its PlayFund
+Cash, the club's 4-payment plan for a family that is not approved, and what
+setting up asks of the club.
 
 | Key | Does |
 |---|---|
@@ -28,7 +31,7 @@ With `&guide=1` a panel in the corner walks through twelve steps.
 | `←` | Back |
 | `R` | Start again |
 | `G` | Hide or show the panel |
-| `1` to `9` | Jump to a step |
+| `1` to `9` | Jump to one of the first nine steps |
 
 If a button has focus, space presses that button, so use `→` after clicking
 one.

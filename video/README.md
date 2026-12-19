@@ -161,10 +161,11 @@ cut from one place and redrawn in another. Beats must not draw their own.
 ## The walk-through
 
 `Walkthrough` plays seventeen still screenshots of the app in demo mode, one
-per narrated line, then the film's closing card. Each shot opens on most of
-the phone and pushes in to the part the line is about. The only words added
-on screen are the installment disclosure during the tenth line, which is the
-film's own text from `script.ts`.
+per narrated line, then the film's closing card. Each shot crops the
+screenshot to the app's own column, shows it large, and settles on the part
+the line is about, panning down the page where the page is taller than the
+card. The only words added on screen are the installment disclosure during
+the tenth line, which is the film's own text from `script.ts`.
 
 Everything mutable is in [`src/walkthrough-script.ts`](src/walkthrough-script.ts):
 the lines, where each shot pushes in, and the floors. Its voice files and
@@ -191,3 +192,7 @@ The narration never names the payment provider, but the screenshots are the
 app as it is, and some of its screens do. Where a line allowed it the shot is
 framed away from those words; the confirmation screen and the roster badges
 still show them.
+
+A cut of the film for one club can also name its season:
+`node scripts/render-for-club.mjs --club "..." --season "Spring season"`.
+Left off, the film says "Fall season".

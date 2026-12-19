@@ -3,7 +3,8 @@
    The same 42-second film, cut for one club.
 
      node scripts/render-for-club.mjs --club "Northside Select" \
-          --city "Charlotte, NC" --dues 1200 --athletes 64
+          --city "Charlotte, NC" --dues 1200 --athletes 64 \
+          --season "Spring season"
 
    Why this works without re-recording anything: no line of the voiceover
    contains a figure or a club name. Every number on screen is computed from
@@ -39,6 +40,7 @@ const city = arg('city', 'Richmond, VA');
 const dues = arg('dues', '');
 const athletes = arg('athletes', '');
 const fee = arg('fee', '');
+const season = arg('season', '');
 const composition = arg('composition', 'Main');
 
 const slug = club.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -48,6 +50,9 @@ const env = { ...process.env, REMOTION_CLUB_NAME: club, REMOTION_CLUB_CITY: city
 if (dues) env.REMOTION_DUES = String(dues);
 if (athletes) env.REMOTION_ATHLETES = String(athletes);
 if (fee) env.REMOTION_FEE_BPS = String(fee);
+// What the season is called on screen, e.g. --season "Spring season".
+// Left off, the film says "Fall season".
+if (season) env.REMOTION_SEASON = String(season);
 
 console.log(`Cutting ${composition} for ${club}${dues ? ` · $${dues} dues` : ''}${athletes ? ` · ${athletes} athletes` : ''}`);
 

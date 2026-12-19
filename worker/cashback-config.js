@@ -5,8 +5,7 @@
 // the Worker then reports no offer and the page shows nothing.
 //
 // The same numbers are written out in the home page, the app's FAQ and the
-// Terms of Service, and the family offer is in the home page video
-// (video/src/script.ts). Change them all together.
+// Terms of Service. Change them all together.
 //
 // Percentages are fractions (0.01 is 1%). Amounts are in cents.
 

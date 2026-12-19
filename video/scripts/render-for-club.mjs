@@ -6,7 +6,7 @@
           --city "Charlotte, NC" --dues 1200 --athletes 64
 
    Why this works without re-recording anything: no line of the voiceover
-   contains a club's own figure or a club name. Every number on screen is computed from
+   contains a figure or a club name. Every number on screen is computed from
    dues, the roster size and the fee (see src/script.ts), so a club's own
    numbers change the picture and leave the read — and therefore the timing —
    exactly as it was.

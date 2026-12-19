@@ -214,20 +214,16 @@ export const copy = {
   },
 
   // The family offer, said once, right after a family has chosen how to pay.
-  // The figures are the published offer: they repeat worker/cashback-config.js
-  // and the home page's founding club section, word for word on screen.
-  // Change them together, then re-record this one line with
-  // VO_ONLY=act3-cashback npm run vo. The figures are spelled out in `voice`
-  // so the engine cannot misread a symbol.
+  // It says that families get cash back and gives no percentage and no cap,
+  // so it does not need changing when worker/cashback-config.js does.
+  // Re-record this one line with VO_ONLY=act3-cashback npm run vo.
   act3Cashback: {
-    voice:
-      'And families at founding clubs get one percent back on their registration, ' +
-      'up to ten dollars, however they pay.',
-    who: 'Families at founding clubs',
-    big: '1% back',
+    voice: 'And every family gets cash back on their registration, however they pay.',
+    who: 'Every family',
+    big: 'Cash back',
     heading: 'PlayFund Cash',
     line:
-      'Every family gets 1% back on their registration, up to $10, ' +
+      'Families get cash back on their registration, ' +
       'whether they pay in full or in installments.',
   },
 

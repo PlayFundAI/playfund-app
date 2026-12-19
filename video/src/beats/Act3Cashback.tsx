@@ -5,12 +5,11 @@ import {appCss} from '../app-css';
 import {copy} from '../script';
 
 /**
- * The family offer, as the home page's own card: who it is for, the figure,
- * its name, then the one sentence that qualifies it. On ink, like the
- * founding club section the card comes from.
+ * The family offer, in the shape of the home page's card: who it is for,
+ * the offer, its name, then one sentence. On ink.
  *
- * Every word and figure is in script.ts and repeats the published offer.
- * Nothing here says how or when cash back is sent.
+ * Every word is in script.ts. It gives no percentage and no cap, and
+ * nothing here says how or when cash back is sent.
  */
 export const Act3Cashback: React.FC = () => {
   const frame = useCurrentFrame();

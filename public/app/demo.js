@@ -1137,6 +1137,45 @@
     if (left > 0) setTimeout(function () { clickIn(selector, left - 1); }, 120);
   }
 
+  function onPlan(athleteId) {
+    var a = findAthlete(athleteId);
+    return !!a && !!a.plan && a.plan.status !== 'pending';
+  }
+
+  // Opens a family's plan as it stands once the first payment is made. If
+  // nobody has paid it on the stand-in sheet, the fixture records the first
+  // payment the way that sheet does. The app then asks for the athlete's
+  // status, as it does whenever a parent comes back, and opens its own plan
+  // screen.
+  function planAfterFirstPayment(athleteId) {
+    var a = findAthlete(athleteId);
+    if (!a) return Promise.resolve();
+    if (!onPlan(athleteId)) {
+      if (a.payment_status !== 'unpaid') return Promise.resolve();
+      startPlan(a);
+    }
+    return window.fetchClub(club.code).then(function () {
+      var list = JSON.parse(localStorage.getItem(PARENT_ATHLETES) || '[]');
+      window.state.athletes = list;
+      window.state.parentClub = authorizedClub();
+      window.state.parentTeam = teamOf(a);
+      return window.syncPaymentStatuses(list).then(function () {
+        var local = list.filter(function (x) { return x.supabaseId === athleteId; })[0];
+        if (local) window.openAthleteDetail(local.id);
+      });
+    });
+  }
+
+  // The roster has no id on a row, so the row is found by the athlete's name.
+  function rosterRow(name) {
+    var rows = document.querySelectorAll('#rosterList .roster-row');
+    for (var i = 0; i < rows.length; i++) {
+      var n = rows[i].querySelector('.roster-name');
+      if (n && n.textContent === name) return rows[i];
+    }
+    return null;
+  }
+
   // Every line below is on the shared screen, in a recording and in the
   // one-file build, so a club reads all of it. Nothing here is a note to the
   // presenter. `say` is the point of the step, `note` one supporting line,
@@ -1173,6 +1212,13 @@
       ring: '.status-buckets'
     },
     {
+      screen: 'club-overview',
+      say: 'Founding clubs get a bonus at the start of their first season.',
+      note: 'The bonus is up to $750.',
+      doing: 'The Founding Club Bonus line under the payout.',
+      ring: '#overviewCashbackNote'
+    },
+    {
       screen: 'roster',
       say: 'Each team has a roster with every athlete’s payment status.',
       note: '',
@@ -1202,6 +1248,13 @@
       note: 'That comes before the choice of how to pay.',
       doing: 'The “What this covers” panel.',
       ring: '#breakdownPanel'
+    },
+    {
+      screen: 'athlete-detail',
+      say: 'Every family gets 1% back on registration with PlayFund Cash.',
+      note: 'Up to $10 per family, however they pay.',
+      doing: 'The PlayFund Cash line under the price.',
+      ring: '#parentCashback'
     },
     {
       screen: 'embedded-checkout',
@@ -1235,6 +1288,39 @@
       go: function () {
         parentLink('a-elena-bell', function () { window.showDeclineScreen(); });
       }
+    },
+    {
+      screen: 'plan-terms',
+      say: 'The family can choose the club\u2019s 4-payment plan.',
+      note: 'Four payments two weeks apart, the first at registration. No fees or interest to the parent, and a reminder before each payment.',
+      doing: 'The plan agreement, with its four dates.',
+      go: function () {
+        parentLink('a-elena-bell', function () {
+          window.showDeclineScreen();
+          window.openPlanTerms();
+        });
+      }
+    },
+    {
+      screen: 'plan-view',
+      say: 'After the first payment, the family sees its plan: one paid, three scheduled.',
+      note: 'A reminder goes out before each payment.',
+      doing: 'Elena Bell\u2019s plan, as the family sees it once the first payment is made.',
+      go: function () { planAfterFirstPayment('a-elena-bell'); }
+    },
+    {
+      screen: 'roster',
+      say: 'The club sees the plan on its roster, and is paid its share as each payment is collected.',
+      note: 'If a payment stays missed, PlayFund pays the club its share of it, up to a limit.',
+      doing: 'Elena Bell\u2019s row on the team roster.',
+      go: function () {
+        var a = findAthlete('a-elena-bell');
+        if (!a) return;
+        window.state.club = authorizedClub();
+        window.state.team = window.state.club.teams.filter(function (t) { return t.id === a.team_id; })[0];
+        window.openRoster();
+      },
+      ring: function () { return rosterRow('Elena Bell'); }
     },
     {
       screen: 'club-register-1',
@@ -1288,17 +1374,23 @@
       try { s.go(); } catch (e) { console.warn('[demo] step failed:', e); }
     }
     render();
-    if (s.ring) {
-      setTimeout(function () {
-        var el = document.querySelector(s.ring);
-        if (el && el.offsetParent !== null) {
-          clearRing();
-          ringEl = el;
-          el.classList.add('pfd-ring');
-          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        }
-      }, 320);
-    }
+    if (s.ring) ringWhenThere(s, 8);
+  }
+  // The ring goes on once the element is on the page. A roster is drawn a
+  // moment after its screen opens, so this looks again a few times.
+  function ringWhenThere(s, left) {
+    setTimeout(function () {
+      if (steps[idx] !== s) return;            // the presenter has moved on
+      var el = typeof s.ring === 'function' ? s.ring() : document.querySelector(s.ring);
+      if (el && el.offsetParent !== null) {
+        clearRing();
+        ringEl = el;
+        el.classList.add('pfd-ring');
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } else if (left > 0) {
+        ringWhenThere(s, left - 1);
+      }
+    }, 320);
   }
   function next() { goTo(idx + 1); }
   function prev() { goTo(idx - 1); }

@@ -160,6 +160,8 @@ test("the Terms give the refund rule, and the plan's sections follow it", () => 
     "If the family cancels before the team's season start date, PlayFund returns its service fee on the refunded amount",
     "If the family cancels on or after the team's season start date, PlayFund keeps its service fee",
     "comes out of the club's share",
+    "The cancellation date is the day the club and PlayFund agree the cancellation.",
+    "A team with no season start date set is treated as already started, so PlayFund keeps its service fee.",
     "Cancelling a 4-payment plan stops the automatic charges still to come.",
     "Payments not yet made are no longer owed once the club agrees that the athlete has left.",
     // What was there before still stands.
@@ -183,10 +185,12 @@ test("the Terms give the refund rule, and the plan's sections follow it", () => 
     "We use the saved card only for this plan's payments",
     "Your card issuer may update the saved card's details automatically",
     "If anything about your plan changes, we email you before the next payment.",
-    "at least 3 days before a payment is due"
+    "at least 3 days before a payment is due",
+    "Once a payment is missed, the page to pay it does not take American Express cards."
   ]) assert.ok(parent.includes(said), `parents are told: ${said}`);
   for (const said of [
     "our fee on a refund follows section 7",
+    "If the athlete leaves your club after PlayFund has paid your club its share of a missed payment, your club returns that amount to PlayFund. We will ask your club for it.",
     "Payments not yet made are no longer owed once your club agrees that the athlete has left."
   ]) assert.ok(club.includes(said), `clubs are told: ${said}`);
   // Nothing takes away a family's right to dispute a charge.

@@ -1666,6 +1666,7 @@ test("the refund rule is on the plan agreement, at checkout and in the FAQ", () 
     "Your card issuer may update the card's details automatically.",
     "If anything about your plan changes, we email you before the next payment.",
     "To stop automatic charges, email admin@playfundai.com at least three days before a payment is due.",
+    "Once a payment is missed, the page to pay it does not take American Express cards.",
     "I agree to this payment plan and to automatic charges on these dates"
   ]) assert.ok(text(agreement).includes(said), `the plan agreement says: ${said}`);
   assert.ok(agreement.includes('href="../terms-of-service.html#payment-plan"'), "the plan agreement links to the plan's terms");
@@ -1691,6 +1692,8 @@ test("the refund rule is on the plan agreement, at checkout and in the FAQ", () 
   assert.ok(club.includes("If the family cancels before the team's season start date, PlayFund returns its fee on the refunded amount"));
   assert.ok(club.includes("If the family cancels on or after the season start date, PlayFund keeps its fee"));
   assert.ok(club.includes("comes out of your club's share"));
+  assert.ok(club.includes("The cancellation date is the day your club and PlayFund agree it."));
+  assert.ok(club.includes("A team with no season start date set counts as already started."));
 
   // Nothing here takes away a family's right to dispute a charge, and
   // nothing is left to be worked out later.

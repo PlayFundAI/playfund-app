@@ -1,4 +1,4 @@
-// Cash back for the families of founding clubs, and the Founding Club Bonus.
+// Cash back for families at every club, and the Founding Club Bonus.
 //
 // These are the only numbers to change when an offer changes. The arithmetic
 // lives in cashback.js. Setting a percentage to 0 switches that offer off:
@@ -43,4 +43,4 @@ export const CASHBACK_LABEL = "playfund_cashback";
 // Which wording of the offers a payment was made under. It rides along on
 // the payment at the processor, so a promise can be reconstructed later.
 // Change the numbers or the published terms and this together.
-export const CASHBACK_OFFER_VERSION = "2026-12-11";
+export const CASHBACK_OFFER_VERSION = "2026-12-19";

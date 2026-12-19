@@ -40,6 +40,7 @@
                                    server or one-file build only)
      &clubcode=NSS26               the club code families would type
      &guide=1                      presenter overlay, → to advance
+     &guide=full                   the overlay with its longer lines showing
      &auto=1                       advances itself, for screen recording
      &screen=club-overview         jump straight to one screen
      &chrome=0                     hide the demo badge and overlay, for
@@ -48,6 +49,7 @@
      &athlete=a-marcus-bell        the parent's emailed link, as a family gets it
 
    Keys with &guide=1: → or space next · ← back · r reset · g hide · 1-9 jump
+                       i show or hide the longer lines
    ═══════════════════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
@@ -150,6 +152,7 @@
     hasAthlete: !!qs.get('athlete'),
     showChrome: ON_LOCAL_SERVER ? flag('chrome', true) : true,
     guide:      flag('guide', false),
+    guideFull:  qs.get('guide') === 'full',
     auto:       flag('auto', false),
     pending:    flag('pending', false),
     shot:       ON_LOCAL_SERVER && flag('shot', false)
@@ -1056,9 +1059,17 @@
     '.pfd-guide{position:fixed;right:14px;bottom:14px;z-index:2000;width:330px;max-width:calc(100vw - 28px);' +
       'background:#04302E;color:#fff;border-radius:14px;padding:16px 18px 14px;' +
       'font-family:Inter,sans-serif;box-shadow:0 18px 50px rgba(0,70,67,.28)}' +
+    '.pfd-guide:not(.is-full):not(.is-min){width:300px;padding:11px 14px 12px}' +
     '.pfd-guide.is-min{width:auto;padding:9px 13px}' +
-    '.pfd-step{font:700 10.5px/1 Inter,sans-serif;letter-spacing:.08em;color:#8FD3B6;text-transform:uppercase;margin-bottom:8px}' +
-    '.pfd-say{font-size:14.5px;font-weight:700;line-height:1.45;margin-bottom:8px}' +
+    '.pfd-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}' +
+    '.pfd-step{font:700 10.5px/1 Inter,sans-serif;letter-spacing:.08em;color:#8FD3B6;text-transform:uppercase}' +
+    '.pfd-nav{display:flex;gap:6px}' +
+    '.pfd-nav button{width:30px;height:26px;border:1px solid rgba(255,255,255,.28);border-radius:7px;background:transparent;' +
+      'color:#fff;font:700 14px/1 Inter,sans-serif;cursor:pointer;padding:0}' +
+    '.pfd-nav button:disabled{opacity:.3;cursor:default}' +
+    '.pfd-say{font-size:14.5px;font-weight:700;line-height:1.4}' +
+    '.pfd-guide.is-full .pfd-say{line-height:1.45;margin-bottom:8px}' +
+    '.pfd-guide.is-full .pfd-top{margin-bottom:9px}' +
     '.pfd-note{font-size:12.5px;line-height:1.55;color:rgba(255,255,255,.66)}' +
     '.pfd-do{font-size:12px;line-height:1.5;color:#8FD3B6;margin-top:10px}' +
     '.pfd-keys{font-size:10.5px;color:rgba(255,255,255,.42);margin-top:12px;border-top:1px solid rgba(255,255,255,.12);padding-top:9px}' +
@@ -1230,14 +1241,14 @@
     },
     {
       screen: 'roster',
-      say: 'One button emails a reminder to the families on this team who have not paid.',
+      say: 'One button emails a reminder to this team\u2019s unpaid families.',
       note: '',
       doing: 'The reminder button on the roster.',
       ring: '#rosterRemindBtn'
     },
     {
       screen: 'athlete-detail',
-      say: 'Now the same season from the family’s side. This is the link they get by email.',
+      say: 'Now the family’s side: the link they get by email.',
       note: 'Parents do not need to create an account to register and pay.',
       doing: 'Marcus Bell’s link, as his family opens it.',
       go: function () { parentLink('a-marcus-bell'); }
@@ -1272,7 +1283,7 @@
     },
     {
       screen: 'club-overview',
-      say: 'Back on the club’s side, a family that has paid counts as funded.',
+      say: 'For the club, a family that has paid counts as funded.',
       note: 'It leaves “Still deciding”, and the figure at the top goes up.',
       doing: 'The club dashboard again.',
       go: function () {
@@ -1303,15 +1314,15 @@
     },
     {
       screen: 'plan-view',
-      say: 'After the first payment, the family sees its plan: one paid, three scheduled.',
-      note: 'A reminder goes out before each payment.',
+      say: 'After the first payment: one paid, three scheduled.',
+      note: 'The family sees its plan. A reminder goes out before each payment.',
       doing: 'Elena Bell\u2019s plan, as the family sees it once the first payment is made.',
       go: function () { planAfterFirstPayment('a-elena-bell'); }
     },
     {
       screen: 'roster',
-      say: 'The club sees the plan on its roster, and is paid its share as each payment is collected.',
-      note: 'If a payment stays missed, PlayFund pays the club its share of it, up to a limit.',
+      say: 'The club is paid its share as each payment is collected.',
+      note: 'The plan shows on the club\u2019s roster. If a payment stays missed, PlayFund pays the club its share of it, up to a limit.',
       doing: 'Elena Bell\u2019s row on the team roster.',
       go: function () {
         var a = findAthlete('a-elena-bell');
@@ -1335,30 +1346,46 @@
   var guideEl = null;
   var ringEl = null;
   var minimised = false;
+  var full = cfg.guideFull;
 
   function clearRing() {
     if (ringEl) ringEl.classList.remove('pfd-ring');
     ringEl = null;
   }
 
+  // The panel is compact unless asked otherwise: the step number, the one
+  // line that makes the step's point, and back and next. The longer lines
+  // (`note`, `doing`, the progress bar and the keys) show with the I key or
+  // with &guide=full.
   function render() {
     if (!guideEl) return;
     if (minimised) {
       guideEl.classList.add('is-min');
+      guideEl.classList.remove('is-full');
       guideEl.innerHTML = '<div class="pfd-step" style="margin:0;">Demo guide &middot; press G</div>';
       return;
     }
     guideEl.classList.remove('is-min');
+    guideEl.classList.toggle('is-full', full);
     var s = steps[Math.max(0, idx)];
     var n = Math.max(0, idx) + 1;
     guideEl.innerHTML =
-      '<div class="pfd-step">Step ' + n + ' of ' + steps.length + '</div>' +
+      '<div class="pfd-top">' +
+        '<div class="pfd-step">' + (full ? 'Step ' : '') + n + ' of ' + steps.length + '</div>' +
+        '<div class="pfd-nav">' +
+          '<button type="button" data-pfd="prev" aria-label="Back"' + (n <= 1 ? ' disabled' : '') + '>←</button>' +
+          '<button type="button" data-pfd="next" aria-label="Next"' + (n >= steps.length ? ' disabled' : '') + '>→</button>' +
+        '</div>' +
+      '</div>' +
       '<div class="pfd-say"></div>' +
-      '<div class="pfd-note"></div>' +
-      '<div class="pfd-do"></div>' +
-      '<div class="pfd-bar"><i style="width:' + Math.round(n / steps.length * 100) + '%"></i></div>' +
-      '<div class="pfd-keys">→ next · ← back · R reset · G hide</div>';
+      (full
+        ? '<div class="pfd-note"></div>' +
+          '<div class="pfd-do"></div>' +
+          '<div class="pfd-bar"><i style="width:' + Math.round(n / steps.length * 100) + '%"></i></div>' +
+          '<div class="pfd-keys">→ next · ← back · R reset · G hide · I less</div>'
+        : '');
     guideEl.querySelector('.pfd-say').textContent = s.say;
+    if (!full) return;
     var noteEl = guideEl.querySelector('.pfd-note');
     noteEl.textContent = s.note || '';
     noteEl.style.display = s.note ? '' : 'none';
@@ -1413,6 +1440,13 @@
     guideEl.className = 'pfd-guide';
     document.body.appendChild(guideEl);
     render();
+    // Back and next on the panel itself, for a presenter with no keyboard
+    // to hand. The panel is redrawn at each step, so the click is caught here.
+    guideEl.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('[data-pfd]') : null;
+      if (!b || b.disabled) return;
+      if (b.getAttribute('data-pfd') === 'next') next(); else prev();
+    });
 
     document.addEventListener('keydown', function (e) {
       var tag = (e.target && e.target.tagName) || '';
@@ -1424,6 +1458,7 @@
       else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
       else if (e.key === 'r' || e.key === 'R') { reset(); }
       else if (e.key === 'g' || e.key === 'G') { minimised = !minimised; render(); }
+      else if (e.key === 'i' || e.key === 'I') { full = !full; minimised = false; render(); }
       else if (/^[1-9]$/.test(e.key)) { goTo(parseInt(e.key, 10) - 1); }
     });
 

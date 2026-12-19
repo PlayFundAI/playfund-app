@@ -32,6 +32,12 @@ setting up asks of the club.
 | `R` | Start again |
 | `G` | Hide or show the panel |
 | `1` to `9` | Jump to one of the first nine steps |
+| `I` | Show or hide each step's longer lines |
+
+The panel shows the step number, one line and back and next arrows, which
+can be clicked. Press `I` for each step's supporting line, a line naming what
+is on screen and the list of keys. `&guide=full` in place of `&guide=1` opens
+the demo with those showing.
 
 If a button has focus, space presses that button, so use `→` after clicking
 one.

@@ -156,3 +156,38 @@ cut from one place and redrawn in another. Beats must not draw their own.
 |---|---|
 | `Main` | the explainer, ~0:42, narrated |
 | `HeroLoop` | the payout beat alone, 8s, silent, for the homepage hero |
+| `Walkthrough` | a narrated walk-through of the app in demo mode, ~1:31 |
+
+## The walk-through
+
+`Walkthrough` plays seventeen still screenshots of the app in demo mode, one
+per narrated line, then the film's closing card. Each shot opens on most of
+the phone and pushes in to the part the line is about. The only words added
+on screen are the installment disclosure during the tenth line, which is the
+film's own text from `script.ts`.
+
+Everything mutable is in [`src/walkthrough-script.ts`](src/walkthrough-script.ts):
+the lines, where each shot pushes in, and the floors. Its voice files and
+`durations.json` are in `public/walkthrough/vo`, apart from the film's, so
+neither can retime the other.
+
+```bash
+npm run vo:walkthrough                    # record every line (same engine variables as the film)
+VO_ONLY=step-06 npm run vo:walkthrough    # re-record one line
+npm run timeline:walkthrough              # where each line starts and how long it holds
+npm run render:walkthrough                # out/walkthrough.mp4
+```
+
+The screenshots are a folder under `public/walkthrough` holding `step-01.png`
+to `step-17.png` at 1920x1080. `default` is the made-up club and is the only
+set in the repository. To cut the same walk-through for another club, put its
+screenshots in a sibling folder, which git ignores, and name it:
+
+```bash
+REMOTION_WT_FRAMES=my-club npx remotion render Walkthrough out/walkthrough-my-club.mp4
+```
+
+The narration never names the payment provider, but the screenshots are the
+app as it is, and some of its screens do. Where a line allowed it the shot is
+framed away from those words; the confirmation screen and the roster badges
+still show them.

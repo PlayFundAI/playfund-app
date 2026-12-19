@@ -5,7 +5,7 @@ import {LOGO_HOME, LogoSpot, logoSpots, timeline} from '../script';
 /** Frames the mark takes to arrive at a position and to leave it again. */
 const SETTLE = 12;
 
-const Wordmark: React.FC<{onDark: boolean}> = ({onDark}) => (
+export const Wordmark: React.FC<{onDark: boolean}> = ({onDark}) => (
   <div
     style={{
       fontFamily: "'Anton', sans-serif",

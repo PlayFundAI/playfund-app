@@ -24,7 +24,9 @@ export const sec = (s: number) => Math.round(s * FPS);
 //
 // Remotion exposes any REMOTION_-prefixed variable to the bundle, so the
 // numbers below are still the only place the film reads a figure from. No
-// line is spoken with a figure in it, so a re-cut needs no new voiceover.
+// line is spoken with a club's own figure in it (the only figures spoken are
+// the cash back offer's, the same for every club), so a re-cut needs no new
+// voiceover.
 const env = (typeof process === 'undefined' ? {} : process.env || {}) as Record<string, string | undefined>;
 // A thousands comma or a currency sign is removed first, so 1,200 and $1,200
 // both mean 1200. Not a number, not above zero, or outside the range given,
@@ -211,6 +213,20 @@ export const copy = {
       'Installments are offered by our payment partner, subject to approval. Terms are set by them, not PlayFund, and some plans may affect your credit.',
   },
 
+  // The family offer, said once, right after a family has chosen how to pay.
+  // It says that families get cash back and gives no percentage and no cap,
+  // so it does not need changing when worker/cashback-config.js does.
+  // Re-record this one line with VO_ONLY=act3-cashback npm run vo.
+  act3Cashback: {
+    voice: 'And every family gets cash back on their registration, however they pay.',
+    who: 'Every family',
+    big: 'Cash back',
+    heading: 'PlayFund Cash',
+    line:
+      'Families get cash back on their registration, ' +
+      'whether they pay in full or in installments.',
+  },
+
   act4Card: {
     // No line. The beat ends on a cursor settling over the button instead,
     // which asks for the click more plainly than saying it would.
@@ -237,6 +253,7 @@ export type BeatId =
   | 'act2-payout'
   | 'act2-alongside'
   | 'act3-split'
+  | 'act3-cashback'
   | 'act4-card';
 
 /**
@@ -266,6 +283,7 @@ const spec: {id: BeatId; minHold: number}[] = [
   // This floor is what keeps it on screen long enough to actually be read;
   // do not lower it to tighten the edit.
   {id: 'act3-split', minHold: 8.5},
+  {id: 'act3-cashback', minHold: 5},
   {id: 'act4-card', minHold: 4.6},
 ];
 
@@ -289,6 +307,8 @@ export const logoSpots: Partial<Record<BeatId, LogoSpot>> = {
   // Above the two cards: the mark arriving is what makes them a PlayFund
   // claim rather than two assertions.
   'act1-split': {x: 960, y: 286, scale: 1.7},
+  // Stays home, but the cash back card sits on ink, so the mark turns white.
+  'act3-cashback': {...LOGO_HOME, onDark: true},
   // Centre of the closing card, on ink.
   'act4-card': {x: 960, y: 300, scale: 1.9, onDark: true},
 };

@@ -11,6 +11,7 @@ import {Act2Roster} from './beats/Act2Roster';
 import {Act2Payout} from './beats/Act2Payout';
 import {Act2Alongside} from './beats/Act2Alongside';
 import {Act3Split} from './beats/Act3Split';
+import {Act3Cashback} from './beats/Act3Cashback';
 import {Act4Card} from './beats/Act4Card';
 
 const beats: Record<BeatId, React.FC> = {
@@ -21,6 +22,7 @@ const beats: Record<BeatId, React.FC> = {
   'act2-payout': Act2Payout,
   'act2-alongside': Act2Alongside,
   'act3-split': Act3Split,
+  'act3-cashback': Act3Cashback,
   'act4-card': Act4Card,
 };
 

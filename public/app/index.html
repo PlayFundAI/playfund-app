@@ -1524,7 +1524,7 @@
          weight as the club's entire next step — and, because .btn + .btn adds
          margin-top for stacked buttons, left the second one 10px shorter
          inside a flex row. -->
-    <button class="btn btn-primary" id="overviewAddTeamBtn" onclick="showScreen('add-team')"
+    <button class="btn btn-primary" id="overviewAddTeamBtn" onclick="showAddTeamScreen()"
       style="margin-top:8px; font-size:14px;">+ Add team</button>
     <div style="text-align:center; margin-top:12px;">
       <button type="button" onclick="switchClub()"
@@ -2024,7 +2024,7 @@
       <!-- How much can you contribute? -->
       <div class="field" style="margin-bottom:16px;">
         <label>How much can your family contribute? ($)</label>
-        <input type="text" id="scholFamilyContrib" placeholder="0 — or whatever you can manage" inputmode="numeric"
+        <input type="text" id="scholFamilyContrib" placeholder="0, or whatever you can manage" inputmode="numeric"
           oninput="var v=this.value.replace(/[^0-9]/g,''); this.value=v?Number(v).toLocaleString():''; updateScholPreview();">
         <div style="font-size:11.5px; color:var(--ink-soft); margin-top:5px;">Leave blank or enter $0 if you need the full amount covered.</div>
       </div>
@@ -2038,7 +2038,7 @@
       <!-- Hardship statement -->
       <div class="field" style="margin-bottom:16px;">
         <label>Tell us a little about your situation</label>
-        <textarea id="scholStatement" rows="4" placeholder="A few sentences is fine — why you're applying, any relevant context. This stays between you and PlayFund." style="width:100%; padding:12px 14px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:'Inter',sans-serif; font-size:13px; color:var(--ink); resize:none; box-sizing:border-box; line-height:1.5;"></textarea>
+        <textarea id="scholStatement" rows="4" placeholder="A few sentences is fine: why you're applying, any relevant context. This stays between you and PlayFund." style="width:100%; padding:12px 14px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:'Inter',sans-serif; font-size:13px; color:var(--ink); resize:none; box-sizing:border-box; line-height:1.5;"></textarea>
       </div>
 
       <!-- Contact info -->
@@ -2054,7 +2054,7 @@
       <!-- Privacy note -->
       <div style="background:var(--paper-dim); border-radius:10px; padding:12px 14px; margin-top:8px; margin-bottom:16px;">
         <p style="margin:0; font-size:12px; color:var(--ink-soft); line-height:1.5;">
-          <b style="color:var(--ink);">Your privacy matters.</b> Your application is reviewed by PlayFund only — your club director does not see your financial details. We'll coordinate with the club after approval.
+          <b style="color:var(--ink);">Your privacy matters.</b> Your application is reviewed by PlayFund only. Your club director does not see your financial details. We'll coordinate with the club after approval.
         </p>
       </div>
 
@@ -2185,7 +2185,7 @@
     </div>
 
     <div class="section-label" style="margin-top:20px;">Fee breakdown</div>
-    <p style="font-size:12.5px; color:var(--ink-soft); margin:0 0 6px; line-height:1.5;">List every fee families will pay. This is what appears on their registration email.</p>
+    <p style="font-size:12.5px; color:var(--ink-soft); margin:0 0 6px; line-height:1.5;">List every fee families will pay. Families see this list in their payment email and when they pay.</p>
     <!-- Examples up front rather than in the placeholder of the next empty row.
          Placeholders only revealed one suggestion at a time, in whatever order
          we happened to pick, and only after the row above was filled — so a
@@ -2227,8 +2227,26 @@
       <input type="tel" id="addAthleteAdminPhone" placeholder="(804) 555-0123" autocomplete="off">
     </div>
     <p id="addAthleteAdminError" style="font-size:12.5px; color:var(--unpaid); min-height:16px; margin:4px 0 12px;"></p>
-    <div class="footer-spacer"></div>
     <button class="btn btn-primary" onclick="submitAddAthleteAdmin()">Add athlete</button>
+
+    <!-- A whole roster at once. Typing thirty athletes in one at a time is the
+         slowest part of setting a club up, and every club already has the list
+         in a spreadsheet. The file is read on this device: only the athlete's
+         name and the parent's email and phone are ever sent. -->
+    <div style="margin-top:28px; padding-top:20px; border-top:1px solid var(--line);">
+      <div class="section-label">Add a whole roster at once</div>
+      <p style="font-size:12.5px; color:var(--ink-soft); margin:0 0 10px; line-height:1.5;">Paste your roster, or choose a file. One athlete per line: athlete name, parent email, parent phone (optional). Rows copied from a spreadsheet work as they are.</p>
+      <textarea id="rosterImportText" rows="6" placeholder="Jordan Smith, parent@email.com, (804) 555-0123" autocomplete="off" spellcheck="false"
+        style="width:100%; box-sizing:border-box; padding:11px 12px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:'Inter',sans-serif; font-size:13px; line-height:1.5; resize:vertical;"></textarea>
+      <input type="file" id="rosterImportFile" accept=".csv,.tsv,.txt,text/csv,text/plain" onchange="rosterImportFileChosen(this)"
+        style="display:block; width:100%; margin:10px 0 6px; font-family:'Inter',sans-serif; font-size:12.5px; color:var(--ink-soft);">
+      <p style="font-size:11.5px; color:var(--ink-faint); margin:0 0 12px; line-height:1.5;">Files: .csv or .txt. From Excel or Google Sheets, save the sheet as CSV, or copy the rows and paste them. We keep only the athlete's name and the parent's email and phone. Other columns are ignored.</p>
+      <button class="btn btn-secondary" id="rosterImportCheckBtn" onclick="checkRosterImport()">Check roster</button>
+      <p id="rosterImportMsg" style="font-size:12.5px; color:var(--ink-soft); min-height:16px; margin:12px 0 8px; line-height:1.5;"></p>
+      <div id="rosterImportPreview"></div>
+      <button class="btn btn-primary" id="rosterImportAddBtn" onclick="submitRosterImport()" style="display:none; margin-top:12px;">Add athletes</button>
+      <p style="font-size:12.5px; color:var(--ink-soft); margin:16px 0 0; line-height:1.5;">Or email your roster to <a href="mailto:admin@playfundai.com" style="color:var(--fund-green); font-weight:700; text-decoration:none;">admin@playfundai.com</a> and we will add it for you.</p>
+    </div>
   </div>
 
   <!-- SCREEN: admin login -->
@@ -2675,7 +2693,7 @@
       <label>Approximate season dues per athlete ($)</label>
       <input type="text" id="regDues" placeholder="e.g. 950" inputmode="numeric" tabindex="8"
         oninput="var v=this.value.replace(/[^0-9]/g,''); this.value=v?Number(v).toLocaleString():''; updateRegEstimate();">
-      <p style="font-size:11.5px; color:var(--ink-soft); margin:6px 0 0;">Just a ballpark — you'll set exact team dues after signing in.</p>
+      <p style="font-size:11.5px; color:var(--ink-soft); margin:6px 0 0;">Just a ballpark. You'll set exact team dues after signing in.</p>
     </div>
 
     <div style="background:var(--paper-dim); border-radius:12px; padding:14px 16px; margin-top:8px; margin-bottom:16px;">
@@ -2695,7 +2713,7 @@
     <p id="reg1Error" style="font-size:12.5px; color:var(--unpaid); min-height:16px; margin:4px 0 12px;"></p>
     <div class="footer-spacer"></div>
     <button class="btn btn-primary" id="regSubmitBtn" onclick="regSubmitForm()">Confirm & register</button>
-    <p style="font-size:11px; color:var(--ink-soft); text-align:center; margin-top:12px;">No credit check · No contract</p>
+    <p style="font-size:11px; color:var(--ink-soft); text-align:center; margin-top:12px;">No setup fee · No monthly fee</p>
   </div>
 
   <!-- Step 3: Roster paste -->
@@ -2946,7 +2964,7 @@
     </div>
     <h1 class="title" style="font-size:26px; margin-bottom:6px;">Multiple athletes,<br>one club.</h1>
     <p class="subtitle" id="combinedPlanClub" style="margin-bottom:16px;">Team Richmond AAU Basketball</p>
-    <p style="font-size:12.5px; color:var(--ink-soft); margin:0 0 16px; line-height:1.6;">Each athlete is paid for separately, no cap or minimum on how many you register. Tap an athlete below to pay for them on Stripe's checkout page.</p>
+    <p style="font-size:12.5px; color:var(--ink-soft); margin:0 0 16px; line-height:1.6;">No cap or minimum on how many athletes you register. Each athlete has their own payment. Tap an athlete below to pay for them.</p>
 
     <!-- Athletes in plan -->
     <div id="combinedAthleteList" style="margin-bottom:4px;"></div>
@@ -4424,7 +4442,7 @@ var usStates = ["Virginia"];
   }
 
   function addTeam(){
-    showScreen('add-team');
+    showAddTeamScreen();
   }
 
   var addTeamFees = [];
@@ -4501,15 +4519,15 @@ var usStates = ["Virginia"];
       row.style.cssText = 'display:flex; gap:8px; margin-bottom:10px; align-items:center;';
       row.innerHTML =
         '<input type="text" placeholder="'+feeLabelExample(i)+'" value="'+escapeHtml(fee.label)+'" '+
-          'style="flex:2; padding:11px 12px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:\'Inter\',sans-serif; font-size:13px;" '+
+          'style="flex:2; min-width:0; padding:11px 12px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:\'Inter\',sans-serif; font-size:13px;" '+
           'oninput="addTeamFees['+i+'].label=this.value;">'+
         '<input type="text" placeholder="$" inputmode="numeric" value="'+(fee.amount?Number(fee.amount).toLocaleString():'')+'" '+
-          'style="flex:1; padding:11px 12px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:\'Inter\',sans-serif; font-size:13px;" '+
+          'style="flex:1; min-width:0; padding:11px 12px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:\'Inter\',sans-serif; font-size:13px;" '+
           'oninput="var v=this.value.replace(/[^0-9]/g,\'\'); addTeamFees['+i+'].amount=parseFloat(v)||0; this.value=v?Number(v).toLocaleString():\'\'; updateAddTeamTotal();">'+
         (addTeamFees.length > 1
           ? '<button onclick="addTeamFees.splice('+i+',1); renderAddTeamFees(); updateAddTeamTotal();" '+
-              'style="background:none; border:none; cursor:pointer; color:var(--ink-faint); font-size:18px; padding:0 4px; font-family:\'Inter\',sans-serif;">&times;</button>'
-          : '<div style="width:26px;"></div>');
+              'style="background:none; border:none; cursor:pointer; color:var(--ink-faint); font-size:18px; padding:0 4px; flex:none; width:26px; font-family:\'Inter\',sans-serif;">&times;</button>'
+          : '<div style="width:26px; flex:none;"></div>');
       el.appendChild(row);
     });
     updateAddTeamTotal();
@@ -4602,6 +4620,7 @@ var usStates = ["Virginia"];
     document.getElementById('addAthleteAdminEmail').value = '';
     document.getElementById('addAthleteAdminPhone').value = '';
     document.getElementById('addAthleteAdminError').textContent = '';
+    resetRosterImport();
     showScreen('add-athlete-admin');
   }
 
@@ -4649,6 +4668,294 @@ var usStates = ["Virginia"];
     } catch(e) {
       errEl.textContent = 'Network error. Please try again.'; errEl.classList.remove('loading-msg');
     }
+  }
+
+  // ---------- roster import: paste or upload a whole roster ----------
+  //
+  // The text is read on this device. Each athlete is then added through the
+  // same /athlete request the single form uses, one at a time, so every rule
+  // the Worker applies to one athlete applies to all of them, and a roster of
+  // any length never asks the Worker to do more than one athlete's work in
+  // one request. Only name, parent email and parent phone leave the device:
+  // a spreadsheet's other columns (birthdates, addresses) are dropped here.
+  var ROSTER_IMPORT_MAX = 200;
+  var ROSTER_EMAIL_RE = /[^\s<>(),;:"']+@[^\s<>(),;:"']+\.[^\s<>(),;:"']+/;
+  var rosterImportRows = [];
+  var rosterImportBusy = false;
+
+  // One line into cells: tabs when the line has them (a spreadsheet copy),
+  // otherwise commas or semicolons, with "quoted, cells" kept whole.
+  function splitRosterLine(line){
+    var trim = function(c){ return c.trim(); };
+    if(line.indexOf('\t') !== -1) return line.split('\t').map(trim);
+    var cells = [], cur = '', quoted = false;
+    for(var i = 0; i < line.length; i++){
+      var ch = line.charAt(i);
+      // A quote mark only wraps a cell when it opens one. Inside a name,
+      // as in Jordan "JJ" Smith, it is kept as typed.
+      if(ch === '"' && (quoted || !cur.trim())){
+        if(quoted && line.charAt(i + 1) === '"'){ cur += '"'; i++; }
+        else { quoted = !quoted; if(quoted) cur = ''; }
+      } else if((ch === ',' || ch === ';') && !quoted){ cells.push(cur); cur = ''; }
+      else cur += ch;
+    }
+    cells.push(cur);
+    return cells.map(trim);
+  }
+
+  function looksLikePhone(text){
+    return /^[\d\s().+\-x]+$/i.test(text) && text.replace(/\D/g, '').length >= 7;
+  }
+
+  // Which columns a header row names. Parent and team columns are never read
+  // as the athlete's name.
+  function rosterColumns(cells){
+    var cols = { name: [], email: -1, phone: -1 };
+    var named = false;
+    cells.forEach(function(raw, i){
+      var h = raw.toLowerCase();
+      if(/e-?mail/.test(h)){ named = true; if(cols.email === -1) cols.email = i; return; }
+      if(/phone|cell|mobile|tel\b/.test(h)){ named = true; if(cols.phone === -1) cols.phone = i; return; }
+      if(/parent|guardian|mother|father|\bmom\b|\bdad\b|contact|emergency|team|club|school|coach/.test(h)) return;
+      if(/name|athlete|player|child|\bfirst\b|\blast\b/.test(h)){
+        named = true;
+        cols.name.push({ i: i, order: /first/.test(h) ? 0 : /last|surname/.test(h) ? 2 : 1 });
+      }
+    });
+    if(!named) return null;
+    cols.name = cols.name.sort(function(a, b){ return a.order - b.order || a.i - b.i; }).map(function(c){ return c.i; });
+    return cols;
+  }
+
+  // Pasted or uploaded text into rows of { line, name, email, phone, problem }.
+  function parseRosterText(text){
+    var lines = String(text == null ? '' : text).replace(/^\uFEFF/, '').split(/\r\n|\r|\n/);
+    var rows = [], cols = null, first = true;
+    lines.forEach(function(rawLine, n){
+      var line = rawLine.trim();
+      if(!line) return;
+      var cells = splitRosterLine(line);
+      if(first){
+        first = false;
+        if(!ROSTER_EMAIL_RE.test(line)){
+          cols = rosterColumns(cells);
+          if(cols) return;                       // a header row, not an athlete
+        }
+      }
+      var name = '', email = '', phone = '';
+      if(cols){
+        name = cols.name.map(function(i){ return cells[i] || ''; }).filter(Boolean).join(' ');
+        email = cols.email >= 0 ? (cells[cols.email] || '') : '';
+        phone = cols.phone >= 0 ? (cells[cols.phone] || '') : '';
+      }
+      if(!cols || !email){
+        var ei = -1;
+        cells.forEach(function(c, i){ if(ei === -1 && ROSTER_EMAIL_RE.test(c)) ei = i; });
+        if(ei !== -1){
+          var m = cells[ei].match(ROSTER_EMAIL_RE);
+          email = m[0];
+          if(!cols){
+            if(ei === 0){
+              // "Jordan Smith parent@email.com 804-555-0123" with nothing between
+              name = cells[0].slice(0, m.index).trim();
+              var after = cells[0].slice(m.index + m[0].length).trim();
+              if(looksLikePhone(after)) phone = after;
+            } else {
+              // "Jordan, Smith, parent@..." is a first and last name. Anything
+              // longer in the second cell is someone else, usually the parent.
+              var before = cells.slice(0, ei).filter(Boolean);
+              var oneWord = function(c){ return c.indexOf(' ') === -1 && !looksLikePhone(c); };
+              name = (before.length === 2 && before.every(oneWord)) ? before.join(' ') : (cells[0] || '');
+            }
+            if(!phone){
+              cells.forEach(function(c, i){ if(!phone && i !== ei && i !== 0 && looksLikePhone(c)) phone = c; });
+            }
+          }
+        } else if(!cols){
+          name = cells[0] || '';                 // shown beside "No parent email"
+        }
+      }
+      var em = String(email).match(ROSTER_EMAIL_RE);
+      email = em ? em[0].toLowerCase() : '';
+      name = String(name).replace(/\s+/g, ' ').replace(/[\s<(\[:,;]+$/, '').trim();
+      phone = looksLikePhone(String(phone).trim()) ? String(phone).trim() : '';
+      var problem = '';
+      if(!name) problem = 'No athlete name';
+      else if(!email) problem = 'No parent email';
+      else if(name.length > 120) problem = 'Name is too long';
+      rows.push({ line: n + 1, name: name, email: email, phone: phone, problem: problem });
+    });
+    return rows;
+  }
+
+  // Marks rows that repeat an earlier row, or an athlete already on the team.
+  function markRosterDuplicates(rows, existing){
+    var key = function(name, email){ return String(name || '').toLowerCase().replace(/\s+/g, ' ').trim() + '|' + String(email || '').toLowerCase().trim(); };
+    var seen = {};
+    (existing || []).forEach(function(a){ seen[key(a.name, a.parent_email)] = 'Already on this roster'; });
+    rows.forEach(function(r){
+      if(r.problem) return;
+      var k = key(r.name, r.email);
+      if(seen[k]) r.problem = seen[k];
+      else seen[k] = 'Listed twice';
+    });
+    return rows;
+  }
+
+  function resetRosterImport(){
+    rosterImportRows = [];
+    rosterImportBusy = false;
+    var text = document.getElementById('rosterImportText');
+    var file = document.getElementById('rosterImportFile');
+    if(text) text.value = '';
+    if(file) file.value = '';
+    document.getElementById('rosterImportMsg').textContent = '';
+    document.getElementById('rosterImportPreview').innerHTML = '';
+    document.getElementById('rosterImportAddBtn').style.display = 'none';
+    document.getElementById('rosterImportCheckBtn').disabled = false;
+  }
+
+  function rosterImportMessage(text, bad){
+    var el = document.getElementById('rosterImportMsg');
+    el.textContent = text;
+    el.style.color = bad ? 'var(--unpaid)' : 'var(--ink-soft)';
+  }
+
+  // A chosen file is read into the box, so the club sees exactly what will be
+  // checked and can fix a line before anything is added.
+  function rosterImportFileChosen(input){
+    var file = input && input.files && input.files[0];
+    if(!file) return;
+    if(/\.(xlsx?|numbers|pdf|docx?)$/i.test(file.name || '')){
+      rosterImportMessage('That file type can\'t be read here. Save the sheet as CSV, or copy the rows and paste them above.', true);
+      input.value = '';
+      return;
+    }
+    if(file.size > 1000000){
+      rosterImportMessage('That file is too large. A roster file should be well under 1 MB.', true);
+      input.value = '';
+      return;
+    }
+    var reader = new FileReader();
+    reader.onload = function(){
+      document.getElementById('rosterImportText').value = String(reader.result || '');
+      checkRosterImport();
+    };
+    reader.onerror = function(){ rosterImportMessage('That file could not be read. Try pasting the rows instead.', true); };
+    reader.readAsText(file);
+  }
+
+  // Draws the checked rows. Everything typed is written as text, never markup.
+  function renderRosterImportPreview(){
+    var box = document.getElementById('rosterImportPreview');
+    box.innerHTML = '';
+    rosterImportRows.forEach(function(r){
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); font-size:12.5px; line-height:1.4;';
+      var who = document.createElement('div');
+      who.style.cssText = 'min-width:0; overflow-wrap:anywhere;';
+      var nameEl = document.createElement('div');
+      nameEl.style.cssText = 'font-weight:700; color:var(--ink);';
+      nameEl.textContent = r.name || 'Line ' + r.line;
+      var subEl = document.createElement('div');
+      subEl.style.cssText = 'color:var(--ink-soft);';
+      subEl.textContent = [r.email, r.phone].filter(Boolean).join(' · ');
+      who.appendChild(nameEl);
+      who.appendChild(subEl);
+      var statusEl = document.createElement('div');
+      var bad = r.problem || r.failed;
+      statusEl.style.cssText = 'flex:none; max-width:45%; text-align:right; font-weight:700; color:' + (bad ? 'var(--unpaid)' : 'var(--fund-green)') + ';';
+      statusEl.textContent = r.failed || r.problem || (r.added ? 'Added' : 'Ready');
+      row.appendChild(who);
+      row.appendChild(statusEl);
+      box.appendChild(row);
+    });
+  }
+
+  function checkRosterImport(){
+    if(rosterImportBusy) return;
+    var addBtn = document.getElementById('rosterImportAddBtn');
+    addBtn.style.display = 'none';
+    var rows = parseRosterText(document.getElementById('rosterImportText').value);
+    if(!rows.length){
+      rosterImportRows = [];
+      renderRosterImportPreview();
+      rosterImportMessage('Paste your roster or choose a file first.', true);
+      return;
+    }
+    if(rows.length > ROSTER_IMPORT_MAX){
+      rosterImportRows = [];
+      renderRosterImportPreview();
+      rosterImportMessage('That is ' + rows.length + ' lines. Add up to ' + ROSTER_IMPORT_MAX + ' athletes at a time.', true);
+      return;
+    }
+    rosterImportRows = markRosterDuplicates(rows, state.team ? state.team.athletes : []);
+    renderRosterImportPreview();
+    var ready = rosterImportRows.filter(function(r){ return !r.problem; }).length;
+    var skipped = rosterImportRows.length - ready;
+    var msg = ready + (ready === 1 ? ' athlete is' : ' athletes are') + ' ready to add.';
+    if(skipped) msg += ' ' + skipped + (skipped === 1 ? ' line' : ' lines') + ' will be skipped. Fix ' + (skipped === 1 ? 'it' : 'them') + ' above and check again, or add what is ready.';
+    if(ready) msg += ' If your club is set up to take payments, each parent is emailed a payment link as their athlete is added.';
+    rosterImportMessage(msg, !ready);
+    if(ready){
+      addBtn.textContent = 'Add ' + ready + (ready === 1 ? ' athlete' : ' athletes');
+      addBtn.style.display = '';
+      addBtn.disabled = false;
+    }
+  }
+
+  async function submitRosterImport(){
+    if(rosterImportBusy) return;
+    var c = state.club, team = state.team;
+    var todo = rosterImportRows.filter(function(r){ return !r.problem && !r.added; });
+    if(!todo.length) return;
+    if(!c || !team){ rosterImportMessage('No team loaded. Go back and try again.', true); return; }
+    var token = await getClubSessionToken();
+    if(!token){ rosterImportMessage('Session expired. Please sign in again.', true); return; }
+
+    rosterImportBusy = true;
+    var addBtn = document.getElementById('rosterImportAddBtn');
+    var checkBtn = document.getElementById('rosterImportCheckBtn');
+    addBtn.disabled = true; checkBtn.disabled = true;
+    var added = 0, failed = 0, emailed = 0;
+    for(var i = 0; i < todo.length; i++){
+      var r = todo[i];
+      rosterImportMessage('Adding ' + (i + 1) + ' of ' + todo.length + '…', false);
+      r.failed = '';
+      try {
+        var res = await fetch(WORKER_URL + '/athlete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token },
+          body: JSON.stringify({ club_code: c.code, team_id: team.id, athlete_name: r.name, parent_email: r.email, parent_phone: r.phone || null })
+        });
+        var data = await res.json();
+        if(!res.ok){ r.failed = data.error || 'Could not be added'; failed++; continue; }
+        r.added = true; added++;
+        if(data.payment_invite_sent) emailed++;
+        if(!team.athletes) team.athletes = [];
+        var newId = data.athlete && data.athlete.id;
+        if(!team.athletes.some(function(a){ return newId && a.id === newId; })){
+          team.athletes.push(Object.assign({ payment_status: 'unpaid', payment_method: null }, data.athlete));
+        }
+      } catch(e){
+        r.failed = 'Network error'; failed++;
+      }
+    }
+    delete clubCache[c.code];
+    rosterImportBusy = false;
+    checkBtn.disabled = false;
+    var summary = 'Added ' + added + (added === 1 ? ' athlete.' : ' athletes.');
+    if(emailed) summary += ' Payment links were emailed to ' + emailed + (emailed === 1 ? ' parent.' : ' parents.');
+    else if(added) summary += ' No payment links were sent yet. Send them from your dashboard once your club can take payments.';
+    if(!failed){
+      toast(summary, 'good');
+      openRoster();
+      return;
+    }
+    renderRosterImportPreview();
+    rosterImportMessage(summary + ' ' + failed + ' could not be added. Press the button to try ' + (failed === 1 ? 'it' : 'them') + ' again.', true);
+    addBtn.textContent = 'Try ' + failed + ' again';
+    addBtn.disabled = false;
   }
 
   // ---------- sport visual mapping (color-coded badges, per card design pattern) ----------
@@ -4719,7 +5026,7 @@ var usStates = ["Virginia"];
         '<div style="border:1px dashed var(--line); border-radius:var(--r-md); padding:20px 18px; text-align:center;">' +
           '<div style="font-size:15px; font-weight:700; color:var(--ink); margin-bottom:6px;">Add your first team</div>' +
           '<p style="font-size:13px; color:var(--ink-soft); line-height:1.5; margin:0 0 14px;">' +
-            'A team is an age group or squad — 12U Boys, Varsity. You set the season dues once per team, ' +
+            'A team is an age group or squad, like 12U Boys or Varsity. You set the season dues once per team, ' +
             'then add athletes to it. Families pay per athlete.' +
           '</p>' +
           '<button class="btn btn-primary" onclick="showScreen(\'add-team\')" style="font-size:14px;">+ Add a team</button>' +
@@ -5470,7 +5777,7 @@ var usStates = ["Virginia"];
     if(!fees.length){
       panel.innerHTML = '<div class="breakdown-row" style="opacity:0.75;">' +
         '<div class="breakdown-row-left"><div class="breakdown-row-label">Season dues' +
-        '<small>Your club hasn\'t itemised this yet — ask them for a breakdown</small></div></div>' +
+        '<small>Your club hasn\'t itemised this yet. Ask them for a breakdown</small></div></div>' +
         '<div class="breakdown-row-amt">' + fmtUSD(dues) + '</div>' +
       '</div>';
       return;
@@ -6183,7 +6490,7 @@ var usStates = ["Virginia"];
     }
     return [
       { label: 'Club paid in full via Klarna', date: today, amount: dues, status: 'paid' },
-      { label: 'Installment schedule managed by Klarna — log in at klarna.com for exact dates and amounts', date: null, amount: null, status: 'upcoming' }
+      { label: 'Installment schedule managed by Klarna. Log in at klarna.com for exact dates and amounts', date: null, amount: null, status: 'upcoming' }
     ];
   }
 
@@ -6211,7 +6518,7 @@ var usStates = ["Virginia"];
     }
     return [
       { label: 'Club paid in full via Klarna', date: date, amount: amount, status: 'paid', txnId: txnId },
-      { label: 'Installment schedule managed by Klarna — log in at klarna.com for exact dates and amounts', date: null, amount: null, status: 'upcoming' }
+      { label: 'Installment schedule managed by Klarna. Log in at klarna.com for exact dates and amounts', date: null, amount: null, status: 'upcoming' }
     ];
   }
 
@@ -6872,6 +7179,7 @@ var usStates = ["Virginia"];
     state.team = s.user.team; state.club = { id: s.user.club.id, name: s.user.club.name, code: s.user.club.code };
     var el = document.getElementById('addAthleteTeamName');
     if(el) el.textContent = s.user.team.name;
+    resetRosterImport();
     showScreen('add-athlete-admin');
   }
 
@@ -7110,7 +7418,7 @@ var usStates = ["Virginia"];
     if(feeMsgEl){
       if(club.fee_agreed_at){
         var when = new Date(club.fee_agreed_at).toLocaleDateString('en-US', { month:'short', day:'numeric', year:'numeric' });
-        feeMsgEl.textContent = 'Rate set ' + when + ' \u2014 payments enabled.';
+        feeMsgEl.textContent = 'Rate set ' + when + '. Payments enabled.';
         feeMsgEl.style.color = 'var(--ink-soft)';
       } else {
         feeMsgEl.textContent = 'No rate set yet \u2014 this club cannot take payments until you save one.';
@@ -7816,7 +8124,7 @@ var usStates = ["Virginia"];
     var email = (document.getElementById('adminNewAthleteEmail').value || '').trim();
     var phone = (document.getElementById('adminNewAthletePhone').value || '').trim();
     if(!name){ msg.textContent = 'Athlete name is required.'; msg.style.color = 'var(--unpaid)'; return; }
-    if(!email || email.indexOf('@') === -1){ msg.textContent = 'A parent email is required — it is where the payment link goes.'; msg.style.color = 'var(--unpaid)'; return; }
+    if(!email || email.indexOf('@') === -1){ msg.textContent = 'A parent email is required. It is where the payment link goes.'; msg.style.color = 'var(--unpaid)'; return; }
     if(!adminSession){ msg.textContent = 'Session expired. Please sign in again.'; msg.style.color = 'var(--unpaid)'; return; }
 
     msg.textContent = 'Adding…'; msg.style.color = 'var(--ink-soft)';
@@ -7837,7 +8145,7 @@ var usStates = ["Virginia"];
       // The Worker holds the payment link back if the club can't be charged
       // yet, so say which happened rather than implying an email went out.
       msg.textContent = data.payment_invite_sent
-        ? 'Added — payment link emailed to ' + email + '.'
+        ? 'Added. Payment link emailed to ' + email + '.'
         : 'Added. No payment link sent yet: this club can\'t take payments until Stripe is finished and a rate is set.';
       msg.style.color = 'var(--paid)';
       document.getElementById('adminNewAthleteName').value  = '';
@@ -7855,7 +8163,7 @@ var usStates = ["Virginia"];
   async function openAdminTeamRoster(club, team){
     state.adminCurrentClub = club;
     state.adminCurrentTeam = team;
-    document.getElementById('adminRosterTitle').textContent = club.name + ' — ' + team.name;
+    document.getElementById('adminRosterTitle').textContent = club.name + ', ' + team.name;
     document.getElementById('adminRosterSub').textContent = '$' + Math.round(team.dues_cents/100).toLocaleString() + ' season dues';
     document.getElementById('adminRosterList').innerHTML = '<p style="color:var(--ink-soft); font-size:14px; padding:16px 0;">Loading…</p>';
     document.getElementById('adminRosterFronted').textContent   = '…';

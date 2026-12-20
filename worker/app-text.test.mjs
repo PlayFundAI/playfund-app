@@ -373,6 +373,80 @@ test("club roster: the note under the totals, in each of its four states", () =>
   }
 });
 
+// A family that paid the club directly. The club marks the athlete, and can
+// take the mark back. A marked athlete counts as a family that has paid, and
+// as no money collected.
+test("club roster: an athlete is marked as paid outside PlayFund, and the mark is taken back", async () => {
+  const sent = [];
+  const p = openPage({
+    answers: [[/^\/athlete\/[^/]+\/paid-outside$/, ({ init, path }) => {
+      sent.push({ path, method: init.method, auth: init.headers.Authorization, body: JSON.parse(init.body) });
+      return { data: { success: true, payment_status: JSON.parse(init.body).paid ? "paid_outside" : "unpaid" } };
+    }], [/^\/admin\/clubs\/club_1\/payments/, { data: { payments: [] } }]]
+  });
+  p.app.sessionStorage.setItem("pf_club_session", CLUB_SESSION);
+  const asked = [];
+  p.app.ask = async (opts) => { asked.push(opts); return true; };
+  p.app.state.club = club({ teams: [team({ athletes: [unpaidAthlete(), paidAthlete(), pendingAthlete()] })] });
+  p.app.state.team = p.app.state.club.teams[0];
+  p.app.openRoster();
+  p.shown();
+
+  // The newest row for an athlete: the stand-in page keeps the rows of earlier drawings.
+  const rowOf = (name) => p.byId("rosterList").children.filter((c) => c.innerHTML && c.innerHTML.includes("ZQX" + name)).pop();
+  const unpaid = rowOf("unpaid_name");
+  assert.match(unpaid.innerHTML, /class="roster-mark-link mark"/, "an athlete awaiting payment can be marked");
+  assert.equal(rowOf("paid_name").found(".roster-mark-link"), null, "an athlete who paid here has no such link");
+  assert.equal(rowOf("pending_name").found(".roster-mark-link"), null, "nor has one waiting for approval");
+
+  const link = unpaid.found(".roster-mark-link");
+  assert.equal(link.listeners.click.length, 1);
+  link.listeners.click[0]();
+  await p.settle();
+  assert.equal(asked.length, 1, "the club is asked first");
+  assert.match(asked[0].body, /no cash back is earned/);
+  assert.deepEqual(sent, [{ path: "/athlete/" + encodeURIComponent(typed("unpaid_id")) + "/paid-outside", method: "POST", auth: "Bearer placeholder-session", body: { paid: true } }]);
+
+  p.shown();
+  const marked = rowOf("unpaid_name");
+  assert.match(marked.innerHTML, /status-pill status-paid">Paid outside</);
+  assert.ok(!marked.innerHTML.includes("data-payout-for"), "no payout date is looked up for it");
+  assert.equal(p.byId("statFundedFraction").textContent, "2/3", "it counts as a family that has paid");
+  assert.equal(p.app.athleteShareCents(p.app.state.team.athletes.find((a) => a.payment_status === "paid_outside"), 50000, { fee_bps: 800 }), 0, "and as no money for the club through PlayFund");
+
+  assert.match(marked.innerHTML, /class="roster-mark-link unmark"/, "the mark can be taken back");
+  const back = marked.found(".roster-mark-link");
+  back.listeners.click[0]();
+  await p.settle();
+  assert.deepEqual(sent[1].body, { paid: false });
+  p.shown();
+  assert.match(rowOf("unpaid_name").innerHTML, /class="roster-mark-link mark"/, "and the athlete is awaiting payment again");
+});
+
+test("club roster: the club says no, or the Worker refuses, and nothing is marked", async () => {
+  const sent = [];
+  const p = openPage({
+    answers: [[/^\/athlete\/[^/]+\/paid-outside$/, ({ init }) => { sent.push(init.body); return { status: 409, data: { error: typed("refusal"), reason: "not_unpaid" } }; }]]
+  });
+  p.app.sessionStorage.setItem("pf_club_session", CLUB_SESSION);
+  p.app.state.club = club({ teams: [team({ athletes: [unpaidAthlete()] })] });
+  p.app.state.team = p.app.state.club.teams[0];
+  p.app.openRoster();
+  p.shown();
+  const press1 = async () => { p.byId("rosterList").children.filter((c) => c.innerHTML).pop().found(".roster-mark-link").listeners.click[0](); await p.settle(); };
+
+  p.app.ask = async () => false;
+  await press1();
+  assert.equal(sent.length, 0, "nothing is sent when the club says no");
+
+  p.app.ask = async () => true;
+  await press1();
+  assert.equal(sent.length, 1);
+  p.shown();
+  assert.equal(p.byId("toastStack").children[0].found(".toast-text").textContent, typed("refusal"), "the Worker's reason, as text");
+  assert.equal(p.app.state.team.athletes[0].payment_status, "unpaid");
+});
+
 test("sending payment links: the result line", async () => {
   const p = openPage({
     answers: [[/^\/club\/club_1\/send-payment-links$/, { data: { sent: typed("sent"), skipped: { length: typed("skipped") } } }]]
@@ -1265,6 +1339,7 @@ test("plan terms: every refusal is a kind sentence with a way forward, and two o
     club_not_ready: [/isn't ready to take payments yet\. Nothing has been charged/, true],
     plan_amount: [/isn't available for this amount\. You can still pay in full, or ask your club/, true],
     already_paid: [/already paid/, false],
+    paid_outside: [/club has marked this registration as paid/, false],
     email_required: [/enter your email/, false],
     plan_exists: [/already has a 4-payment plan/, false],
     family_plan_paused: [/plan that is paused.*You can still pay in full, or ask your club/, true]
@@ -1574,7 +1649,8 @@ test("club screens: plan labels, the three rows, and the club's share of the pay
   assert.equal(p.app.athleteShareCents(athlete({ payment_status: "plan_active", plan: undefined }), 50000, {}), 0, "no figures, nothing counted");
   assert.deepEqual(plain(p.app.ROSTER_STATUS_LABELS), {
     paid_full: "Paid", bnpl_active: "BNPL Active", bnpl_complete: "Complete", unpaid: "Awaiting payment", defaulted: "Defaulted",
-    plan_active: "Plan active", plan_paused: "Plan paused", plan_cancelled: "Awaiting payment"
+    plan_active: "Plan active", plan_paused: "Plan paused", plan_cancelled: "Awaiting payment",
+    paid_outside: "Paid outside"
   });
 
   // Overview: active and finished plans and the card payer are funded, the

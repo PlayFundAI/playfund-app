@@ -54,6 +54,13 @@ function countRequest(env) {
   meter.used++;
 }
 __name(countRequest, "countRequest");
+// A club can mark an athlete as paid outside PlayFund: cash, a check, or a
+// payment app. Nothing is charged and nothing is paid out for it, so it earns
+// no cash back and is in no total of money collected. It stops the reminders
+// and closes the athlete's payment link. The mark can be taken back.
+const PAID_OUTSIDE = "paid_outside";
+const PAID_OUTSIDE_METHODS = ["cash", "check", "app", "other"];
+const PAID_OUTSIDE_MESSAGE = "Your club has marked this registration as paid, so there is nothing to pay here. If that is not right, contact your club.";
 async function supabase(env, method, path, body) {
   countRequest(env);
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
@@ -2477,6 +2484,7 @@ async function startPlan(request, env, athleteId) {
   if (!planAmountAllowed(duesCents)) {
     return refuse("The payment plan isn't available for this amount. You can still pay in full, or ask your club about other options.", "plan_amount");
   }
+  if (athlete.payment_status === PAID_OUTSIDE) return refuse(PAID_OUTSIDE_MESSAGE, "paid_outside");
   if (["paid_full", "bnpl_active", "bnpl_complete"].includes(athlete.payment_status)) {
     return refuse("This registration is already paid, or is being paid in installments.", "already_paid");
   }
@@ -6190,6 +6198,7 @@ var index_default = {
       const athlete = athleteRes.data?.[0];
       if (!athlete) return err("Athlete not found", 404);
       if (athlete.approval_status === "pending") return err("This athlete is still waiting on the club to confirm they're on the roster before you can pay.", 403);
+      if (athlete.payment_status === PAID_OUTSIDE) return json({ error: PAID_OUTSIDE_MESSAGE, reason: "paid_outside" }, 409);
       // An athlete on a four-payment plan pays through the plan. A second
       // payment for the whole amount here would be on top of it.
       if ((athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused") && await athleteHasRunningPlan(env, athleteId)) {
@@ -6490,6 +6499,76 @@ var index_default = {
         await sendApprovalEmail(env, clubForEmail, teamForEmail, athlete);
       }
       return json({ success: true, payment_invite_sent: !!approveCanAccept, club_can_accept_payments: !!approveCanAccept });
+    }
+    // The club marks an athlete as paid outside PlayFund, or takes the mark
+    // back. Only an athlete who is awaiting payment can be marked, so a
+    // payment made here is never written over, and only a marked athlete can
+    // be unmarked. Each change is made only if the athlete is still in the
+    // state it was read in, then read back.
+    if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/paid-outside") && path.split("/").length === 4) {
+      const athleteId = path.split("/")[2];
+      if (!athleteId) return err("Athlete ID required");
+      const authHeader = request.headers.get("Authorization") || "";
+      const token = authHeader.replace("Bearer ", "").trim();
+      if (!token) return err("Authorization required", 401);
+      const callerRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, {
+        headers: { "apikey": env.SUPABASE_ANON_KEY, "Authorization": `Bearer ${token}` }
+      });
+      if (!callerRes.ok) return err("Invalid token", 401);
+      const callerData = await callerRes.json();
+      const callerProfileRes = await supabase(env, "GET", `/user_profiles?id=eq.${callerData.id}&select=role,club_id,team_id`);
+      const callerProfile = callerProfileRes.data?.[0];
+      if (!callerProfile) return err("Forbidden", 403);
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        body = null;
+      }
+      if (!body || typeof body.paid !== "boolean") return err("paid must be true or false");
+      const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,club_id,team_id,approval_status,payment_status`);
+      const athlete = athleteRes.data?.[0];
+      if (!athlete) return err("Athlete not found", 404);
+      const isAllowed = callerProfile.role === "playfund_admin" || callerProfile.role === "club_admin" && callerProfile.club_id === athlete.club_id || callerProfile.role === "team_admin" && callerProfile.team_id === athlete.team_id;
+      if (!isAllowed) return err("Forbidden", 403);
+      const status = athlete.payment_status || "unpaid";
+      const changedMeanwhile = () => json({ error: "This athlete's payment changed while you were doing that. Reload the roster and look again.", reason: "changed" }, 409);
+      if (body.paid) {
+        if (athlete.approval_status === "pending") return json({ error: "Approve this athlete before marking them as paid.", reason: "pending_approval" }, 409);
+        if (status === PAID_OUTSIDE) return json({ success: true, payment_status: PAID_OUTSIDE });
+        if (status !== "unpaid" && status !== "plan_cancelled") {
+          return json({ error: "This athlete has paid, or is paying, through PlayFund, so they can't be marked as paid outside it.", reason: "not_unpaid" }, 409);
+        }
+        const paidMethod = PAID_OUTSIDE_METHODS.includes(body.method) ? body.method : "other";
+        const marked = await supabase(env, "PATCH", `/athletes?id=eq.${athleteId}&or=(payment_status.eq.unpaid,payment_status.is.null,payment_status.eq.plan_cancelled)`, {
+          payment_status: PAID_OUTSIDE,
+          paid_outside_method: paidMethod,
+          paid_outside_at: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        if (!marked.ok) {
+          console.error(`Mark as paid outside failed: athlete=${athleteId} http=${marked.status} ${JSON.stringify(marked.data)}`);
+          return json({ error: "Marking a payment made outside PlayFund isn't available yet. Contact admin@playfundai.com.", reason: "unavailable" }, 503);
+        }
+        const after = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,payment_status`);
+        if (after.data?.[0]?.payment_status !== PAID_OUTSIDE) return changedMeanwhile();
+        return json({ success: true, payment_status: PAID_OUTSIDE, method: paidMethod });
+      }
+      if (status === "unpaid") return json({ success: true, payment_status: "unpaid" });
+      if (status !== PAID_OUTSIDE) {
+        return json({ error: "This athlete isn't marked as paid outside PlayFund.", reason: "not_marked" }, 409);
+      }
+      const unmarked = await supabase(env, "PATCH", `/athletes?id=eq.${athleteId}&payment_status=eq.${PAID_OUTSIDE}`, {
+        payment_status: "unpaid",
+        paid_outside_method: null,
+        paid_outside_at: null
+      });
+      if (!unmarked.ok) {
+        console.error(`Unmark paid outside failed: athlete=${athleteId} http=${unmarked.status} ${JSON.stringify(unmarked.data)}`);
+        return err("The mark could not be taken back. Try again.", 502);
+      }
+      const after = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,payment_status`);
+      if ((after.data?.[0]?.payment_status || "unpaid") !== "unpaid") return changedMeanwhile();
+      return json({ success: true, payment_status: "unpaid" });
     }
     if (method === "DELETE" && path.startsWith("/athlete/")) {
       const athleteId = path.split("/")[2];

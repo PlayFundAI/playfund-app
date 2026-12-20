@@ -637,6 +637,13 @@
   }
   .status-paid   { background: var(--paid-bg);   color: var(--paid); }
   .status-unpaid { background: var(--unpaid-bg); color: var(--unpaid); }
+  /* Marks a family that paid the club directly, or takes the mark back. */
+  .roster-mark-link {
+    display: inline-block; margin-top: 3px; padding: 0; border: 0; background: none;
+    font: inherit; font-size: 12px; color: var(--ink-soft); text-decoration: underline;
+    text-underline-offset: 2px; cursor: pointer; text-align: left;
+  }
+  .roster-mark-link:hover { color: var(--ink); }
 
   /* ── Roster row actions (approve / delete) ── */
   .roster-action-row { display: flex; align-items: center; gap: 6px; }
@@ -3987,6 +3994,7 @@ var usStates = ["Virginia"];
     club_not_ready: "This club isn't ready to take payments yet. Nothing has been charged. Please check back shortly, or ask your club.",
     plan_amount: "The 4-payment plan isn't available for this amount. You can still pay in full, or ask your club about other options.",
     already_paid: 'This registration is already paid, or is being paid in installments. There is nothing more to pay here.',
+    paid_outside: 'Your club has marked this registration as paid, so there is nothing to pay here. If that is not right, contact your club.',
     email_required: 'Please enter your email address so we can send your reminders and receipts.',
     plan_exists: 'This athlete already has a 4-payment plan. Go back to your athletes to see it.',
     family_plan_paused: 'Your family has a 4-payment plan that is paused. Once its missed payment is made, you can start a new one. You can still pay in full, or ask your club about other options.'
@@ -5427,7 +5435,8 @@ var usStates = ["Virginia"];
   // plan is not funded, and a cancelled one is awaiting payment again.
   var ROSTER_STATUS_LABELS = {
     paid_full: 'Paid', bnpl_active: 'BNPL Active', bnpl_complete: 'Complete', unpaid: 'Awaiting payment', defaulted: 'Defaulted',
-    plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment'
+    plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment',
+    paid_outside: 'Paid outside'
   };
   function rosterFunded(status){
     return status === 'paid_full' || status === 'bnpl_active' || status === 'bnpl_complete' || status === 'plan_active';
@@ -5692,7 +5701,8 @@ var usStates = ["Virginia"];
           '<div class="roster-name-block">'+
             '<div class="roster-name">'+escapeHtml(a.name||'')+'</div>'+
             planProgressLine(a)+
-            (isPaid ? '<div class="roster-age" data-payout-for="'+escapeHtml(a.id)+'"></div>' : '')+
+            (isPaid && status !== 'paid_outside' ? '<div class="roster-age" data-payout-for="'+escapeHtml(a.id)+'"></div>' : '')+
+            paidOutsideLink(status)+
           '</div>'+
           '<div class="roster-right">'+
             '<div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+(statusLabels[status]||'Awaiting payment')+'</div>'+
@@ -5700,6 +5710,7 @@ var usStates = ["Virginia"];
           '</div>'+
           '<button class="roster-action-btn danger" title="Remove athlete">'+trashIcon+'</button>';
         wireRosterRow(row, a, approvePendingAthlete, deleteRosterAthlete);
+        wirePaidOutside(row, a, markPaidOutsideClub);
         return row;
       };
 
@@ -5837,6 +5848,64 @@ var usStates = ["Virginia"];
   // Gives one roster row's approve and remove buttons their handlers. The
   // athlete is held by the handler itself, so its id and name are passed on
   // exactly as stored.
+  // A family that paid the club directly, by cash, a check or an app. The
+  // club marks the athlete so the reminders stop and the payment link
+  // closes. No money moves here for it, so it is in no total of money
+  // collected and earns no cash back. The mark can be taken back.
+  function paidOutsideLink(status){
+    if(status === 'unpaid' || status === 'plan_cancelled'){
+      return '<button type="button" class="roster-mark-link mark">Paid you directly? Mark as paid</button>';
+    }
+    if(status === 'paid_outside'){
+      return '<button type="button" class="roster-mark-link unmark">Not paid after all? Take it back</button>';
+    }
+    return '';
+  }
+  function wirePaidOutside(row, a, handler){
+    var link = row.querySelector('.roster-mark-link');
+    if(link) link.addEventListener('click', function(){ handler(a, a.payment_status !== 'paid_outside'); });
+  }
+  async function setPaidOutside(a, paid, token, done){
+    var name = a.name || 'this athlete';
+    var go = await ask(paid ? {
+      title: 'Mark ' + name + ' as paid outside PlayFund?',
+      body: 'Use this when the family paid you directly, by cash, check or an app. Their reminders stop and their payment link closes. No money moves through PlayFund for it, so nothing is paid out and no cash back is earned. You can take this back.',
+      confirmLabel: 'Mark as paid'
+    } : {
+      title: 'Take back the paid mark for ' + name + '?',
+      body: 'They go back to awaiting payment. Their payment link works again and so do their reminders.',
+      confirmLabel: 'Take it back'
+    });
+    if(!go) return;
+    if(!token){ toast('Session expired. Please sign in again.', 'bad'); return; }
+    try {
+      var res = await fetch(WORKER_URL + '/athlete/' + encodeURIComponent(a.id) + '/paid-outside', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paid: paid })
+      });
+      var data = await res.json().catch(function(){ return {}; });
+      if(!res.ok){
+        toast(data.error || 'That could not be saved. Please try again.', 'bad');
+        return;
+      }
+      done(data.payment_status || (paid ? 'paid_outside' : 'unpaid'));
+    } catch(e){ toast('Network error. Please try again.', 'bad'); }
+  }
+  async function markPaidOutsideClub(a, paid){
+    var token = await getClubSessionToken();
+    await setPaidOutside(a, paid, token, function(status){
+      a.payment_status = status;
+      if(state.club) delete clubCache[state.club.code];
+      openRoster();
+    });
+  }
+  async function markPaidOutsideAdmin(a, paid){
+    await setPaidOutside(a, paid, adminSession, function(){
+      openAdminTeamRoster(state.adminCurrentClub, state.adminCurrentTeam);
+    });
+  }
+
   function wireRosterRow(row, a, onApprove, onRemove){
     var approveBtn = row.querySelector('.roster-action-btn.approve');
     var removeBtn  = row.querySelector('.roster-action-btn.danger');
@@ -6955,7 +7024,8 @@ var usStates = ["Virginia"];
     var statusLabels = {
       paid_full: 'Paid in Full', bnpl_active: 'BNPL Active',
       bnpl_complete: 'BNPL Complete', unpaid: 'Awaiting payment', defaulted: 'Defaulted',
-      plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment'
+      plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment',
+      paid_outside: 'Paid outside PlayFund'
     };
     var methodLabels = {
       card: 'Card', ach: 'ACH', us_bank_account: 'Bank', klarna: 'Klarna / Installment', null: ''
@@ -8627,6 +8697,7 @@ var usStates = ["Virginia"];
             '<div class="roster-name">' + escapeHtml(a.name) + '</div>' +
             (a.parent_email ? '<div class="roster-age">' + escapeHtml(a.parent_email) + '</div>' : '') +
             planProgressLine(a) +
+            paidOutsideLink(status) +
           '</div>' +
           '<div class="roster-right">' +
             '<div class="status-pill ' + (isPaid ? 'status-paid' : 'status-unpaid') + '">' + (statusLabels[status] || 'Awaiting payment') + '</div>' +
@@ -8634,6 +8705,7 @@ var usStates = ["Virginia"];
           '</div>' +
           '<button class="roster-action-btn danger" title="Remove athlete">' + adminTrashIcon + '</button>';
         wireRosterRow(row, a, approveAthleteAdmin, deleteAthleteAdmin);
+        wirePaidOutside(row, a, markPaidOutsideAdmin);
         return row;
       }
 

@@ -721,6 +721,19 @@
       if (ap) ap.approval_status = 'approved';
       return after(450, { success: true, payment_invite_sent: true, club_can_accept_payments: true });
     }
+    // The club marks a family that paid it directly, or takes the mark back.
+    if (method === 'POST' && (m = path.match(/^\/athlete\/([^/]+)\/paid-outside$/))) {
+      var po = findAthlete(m[1]);
+      if (!po) return after(300, { error: 'Athlete not found' }, 404);
+      if (body.paid && po.payment_status !== 'unpaid' && po.payment_status !== 'paid_outside') {
+        return after(300, { error: "This athlete has paid, or is paying, through PlayFund, so they can't be marked as paid outside it.", reason: 'not_unpaid' }, 409);
+      }
+      if (!body.paid && po.payment_status !== 'paid_outside' && po.payment_status !== 'unpaid') {
+        return after(300, { error: "This athlete isn't marked as paid outside PlayFund.", reason: 'not_marked' }, 409);
+      }
+      po.payment_status = body.paid ? 'paid_outside' : 'unpaid';
+      return after(400, { success: true, payment_status: po.payment_status });
+    }
     if (method === 'POST' && (m = path.match(/^\/athlete\/([^/]+)\/notify-club$/))) {
       return after(600, { success: true });
     }

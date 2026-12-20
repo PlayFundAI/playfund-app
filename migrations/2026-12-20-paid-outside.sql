@@ -37,7 +37,10 @@ begin
     end if;
     select array_agg(distinct v) into allowed
     from (
-      select m[1] as v from regexp_matches(c.def, '''([^'']+)''', 'g') as m
+      -- The list is written either as ARRAY['a'::text, ...] or as one
+      -- '{a,b}'::text[] value. Both are read.
+      select unnest(case when m[1] like '{%' then m[1]::text[] else array[m[1]] end) as v
+      from regexp_matches(c.def, '''([^'']+)''', 'g') as m
       union
       select 'paid_outside'
     ) vals;

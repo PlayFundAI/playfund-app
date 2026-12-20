@@ -37,6 +37,15 @@ const envNum = (name: string, dflt: number, min = 0, max = Infinity) => {
 };
 const envStr = (name: string, dflt: string) => (env[name] || '').trim() || dflt;
 
+// What the season is called on the family's card, "Fall season" unless a cut
+// says otherwise. The roster heading follows it: "Spring season" gives
+// "Spring registration". A wording that does not end in "season" changes the
+// card only.
+const season = envStr('REMOTION_SEASON', 'Fall season');
+const registration = / season$/i.test(season)
+  ? season.replace(/ season$/i, ' registration')
+  : 'Fall registration';
+
 // ── Numbers ──────────────────────────────────────────────────────────────────
 // All illustrative, in the same spirit as the marketing site's dashboard shot.
 // The payout is COMPUTED from dues and the fee rather than typed, so the
@@ -151,7 +160,7 @@ export const copy = {
     voice: 'Families should be able to spread the cost of a season.',
     caption: 'A whole season,\ndue in one payment.',
     eyebrow: 'What a family sees',
-    label: `${data.club.name} · Fall season`,
+    label: `${data.club.name} · ${season}`,
     amountLabel: 'Season dues',
     due: 'Due in full, March 1',
   },
@@ -176,7 +185,7 @@ export const copy = {
     voice: 'Families sign up before the season.',
     caption: 'Families sign up\nbefore the season.',
     eyebrow: 'Club dashboard',
-    heading: 'Fall registration',
+    heading: registration,
   },
 
   act2Payout: {

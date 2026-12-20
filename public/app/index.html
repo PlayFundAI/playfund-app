@@ -5854,10 +5854,10 @@ var usStates = ["Virginia"];
   // collected and earns no cash back. The mark can be taken back.
   function paidOutsideLink(status){
     if(status === 'unpaid' || status === 'plan_cancelled'){
-      return '<button type="button" class="roster-mark-link mark">Paid you directly? Mark as paid</button>';
+      return '<button type="button" class="roster-mark-link mark">Paid you directly?</button>';
     }
     if(status === 'paid_outside'){
-      return '<button type="button" class="roster-mark-link unmark">Not paid after all? Take it back</button>';
+      return '<button type="button" class="roster-mark-link unmark">Not paid after all?</button>';
     }
     return '';
   }

@@ -396,6 +396,99 @@ test("adding a team: fee rows keep what was typed", () => {
   p.shown();
 });
 
+// ---------------------------------------------------------------------------
+// Roster import
+// ---------------------------------------------------------------------------
+
+const rosterRows = (p, text) => JSON.parse(JSON.stringify(p.app.parseRosterText(text))).map((r) => [r.name, r.email, r.phone, r.problem]);
+
+test("roster import: pasted lines, spreadsheet rows and a CSV file all read the same", () => {
+  const p = openPage();
+  const want = [["Jordan Smith", "parent@family.invalid", "(804) 555-0123", ""], ["Ana Díaz-O'Neil", "ana@family.invalid", "", ""]];
+  assert.deepEqual(rosterRows(p, "Jordan Smith, Parent@Family.invalid, (804) 555-0123\n\nAna Díaz-O'Neil, ana@family.invalid"), want, "commas");
+  assert.deepEqual(rosterRows(p, "Jordan Smith\tparent@family.invalid\t(804) 555-0123\r\nAna Díaz-O'Neil\tana@family.invalid\t"), want, "tabs, as copied from a spreadsheet");
+  assert.deepEqual(rosterRows(p, "Jordan Smith parent@family.invalid (804) 555-0123\nAna Díaz-O'Neil <ana@family.invalid>"), want, "nothing between the cells");
+  assert.deepEqual(rosterRows(p, "\uFEFFAthlete,Parent email,Phone\n\"Jordan Smith\",parent@family.invalid,(804) 555-0123\n\"Ana Díaz-O'Neil\",ana@family.invalid,"), want, "a CSV file with a header");
+  assert.deepEqual(rosterRows(p, "Jordan,Smith,parent@family.invalid"), [["Jordan Smith", "parent@family.invalid", "", ""]], "first and last name in two cells");
+  assert.deepEqual(rosterRows(p, "Jordan Smith,Mary Smith,parent@family.invalid"), [["Jordan Smith", "parent@family.invalid", "", ""]], "a parent's name is not the athlete's");
+});
+
+test("roster import: a header picks the columns, and only name, email and phone are read", () => {
+  const p = openPage();
+  const sheet = [
+    "Last Name,First Name,Birthdate,Address,Parent Name,Parent Email,Parent Cell,Team",
+    "Smith,Jordan,2014-03-02,\"1 Main St, Apt 2\",Mary Smith,mary@family.invalid,804-555-0123,12U",
+    "Lee,Sam,2013-11-20,9 Oak Rd,Pat Lee,pat@family.invalid,,12U"
+  ].join("\n");
+  assert.deepEqual(rosterRows(p, sheet), [
+    ["Jordan Smith", "mary@family.invalid", "804-555-0123", ""],
+    ["Sam Lee", "pat@family.invalid", "", ""]
+  ]);
+  const kept = JSON.stringify(p.app.parseRosterText(sheet));
+  for (const dropped of ["2014", "Main St", "Mary Smith", "12U"]) assert.ok(!kept.includes(dropped), `${dropped} is not kept`);
+});
+
+test("roster import: lines that cannot be added say why, and repeats are skipped", () => {
+  const p = openPage();
+  assert.deepEqual(rosterRows(p, "Jordan Smith\n, parent@family.invalid\nSam Lee, not-an-email"), [
+    ["Jordan Smith", "", "", "No parent email"],
+    ["", "parent@family.invalid", "", "No athlete name"],
+    ["Sam Lee", "", "", "No parent email"]
+  ]);
+  const rows = p.app.markRosterDuplicates(
+    p.app.parseRosterText("Jordan Smith, parent@family.invalid\njordan  smith, PARENT@family.invalid\nSam Lee, pat@family.invalid\nJordan Smith, other@family.invalid"),
+    [{ name: "Sam Lee", parent_email: "pat@family.invalid" }]
+  );
+  assert.deepEqual(Array.from(rows, (r) => r.problem), ["", "Listed twice", "Already on this roster", ""], "a sibling with another parent's email is not a repeat");
+});
+
+test("roster import: each athlete is added with one request, and what was typed is drawn as text", async () => {
+  const sent = [];
+  const p = openPage({ answers: [
+    [/^\/athlete$/, ({ init }) => {
+      const body = JSON.parse(init.body);
+      sent.push([init.headers.Authorization, body]);
+      if (body.athlete_name === "Sam Lee" && sent.length < 4) return { status: 400, data: { error: typed("import_error") } };
+      return { status: 201, data: { athlete: { id: `ath_${sent.length}`, name: body.athlete_name, parent_email: body.parent_email }, payment_invite_sent: true } };
+    }],
+    [/stripe-status$/, { data: { charges_enabled: true } }]
+  ] });
+  p.app.sessionStorage.setItem("pf_club_session", CLUB_SESSION);
+  const live = club({ teams: [team({ athletes: [] })] });
+  p.app.state.club = live;
+  p.app.state.team = live.teams[0];
+  p.app.showAddAthleteScreen();
+  p.byId("rosterImportText").value = `${typed("import_name")}, parent@family.invalid, 804-555-0123\nSam Lee, pat@family.invalid\nNo Email Here`;
+  p.app.checkRosterImport();
+  assert.match(p.byId("rosterImportMsg").textContent, /^2 athletes are ready to add\. 1 line will be skipped\./);
+  assert.equal(p.byId("rosterImportAddBtn").textContent, "Add 2 athletes");
+  // Rows are built from elements and textContent, never from markup.
+  const drawn = p.byId("rosterImportPreview").children;
+  assert.equal(drawn.length, 3);
+  assert.equal(drawn[0].children[0].children[0].textContent, typed("import_name"));
+  assert.equal(drawn[2].children[1].textContent, "No parent email");
+
+  await p.app.submitRosterImport();
+  await p.settle();
+  assert.deepEqual(sent, [
+    ["Bearer placeholder-session", { club_code: "TESTCLB", team_id: "team_1", athlete_name: typed("import_name"), parent_email: "parent@family.invalid", parent_phone: "804-555-0123" }],
+    ["Bearer placeholder-session", { club_code: "TESTCLB", team_id: "team_1", athlete_name: "Sam Lee", parent_email: "pat@family.invalid", parent_phone: null }]
+  ]);
+  assert.equal(live.teams[0].athletes.length, 1, "the athlete that was added is on the roster");
+  // What the Worker said about the one it refused is written with textContent.
+  assert.ok(p.byId("rosterImportMsg").textContent.startsWith("Added 1 athlete. Payment links were emailed to 1 parent. 1 could not be added."));
+  assert.equal(p.byId("rosterImportAddBtn").textContent, "Try 1 again");
+
+  // Trying again sends only the one that failed.
+  sent.push(null, null);
+  await p.app.submitRosterImport();
+  await p.settle();
+  assert.equal(sent.length, 5);
+  assert.equal(sent[4][1].athlete_name, "Sam Lee");
+  assert.equal(live.teams[0].athletes.length, 2);
+  p.shown();
+});
+
 test("team admin roster: every row, and the buttons hand over the stored id and name", async () => {
   const live = club();
   const p = openPage({ answers: [[/^\/club\/TESTCLB$/, { data: { club: live } }]] });

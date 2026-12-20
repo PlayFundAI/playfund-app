@@ -126,10 +126,12 @@ const policyTag = '<meta http-equiv="Content-Security-Policy" content="' + polic
 out = out.replace(HEAD_ANCHOR, () => HEAD_ANCHOR + '\n' + policyTag);
 if (out.indexOf(policyTag) > out.indexOf('<script')) stop('The policy tag did not land ahead of the first script.');
 
-// ── 4. the two footer links have nothing to point at from a local file ──────
+// ── 4. links to the policy and the terms have nothing to point at from a local file ──
+// A link to one section of a page (the plan terms) is kept on that section.
 out = out
-  .replace(/href="\.\.\/privacy-policy\.html"/g, 'href="https://www.playfundai.com/privacy-policy.html"')
-  .replace(/href="\.\.\/terms-of-service\.html"/g, 'href="https://www.playfundai.com/terms-of-service.html"');
+  .replace(/href="\.\.\/privacy-policy\.html(#[a-z0-9-]+)?"/g, (m, part) => 'href="https://www.playfundai.com/privacy-policy.html' + (part || '') + '"')
+  .replace(/href="\.\.\/terms-of-service\.html(#[a-z0-9-]+)?"/g, (m, part) => 'href="https://www.playfundai.com/terms-of-service.html' + (part || '') + '"');
+if (/href="\.\.\//.test(out)) stop('A link in public/app/index.html still points beside the file. Add it to step 4 of demo/build-walkthrough.mjs.');
 
 await mkdir(outDir, { recursive: true });
 await writeFile(outFile, out, 'utf8');

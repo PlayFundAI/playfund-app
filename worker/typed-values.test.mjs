@@ -279,6 +279,29 @@ const REFUSED_TEXT = [
   ["a list", ["Sam"]],
   ["an object", { name: "Sam" }]
 ];
+test("a family's payment email lists the club's fee lines and offers four payments", async () => {
+  const withFees = (fees) => ({ ...STORED, teams: [{ ...STORED.teams[0], fees }] });
+  const listed = await call("/athlete/ath_1/approve", { tables: withFees([{ label: mark("Fee"), amount: 350 }, { label: "Uniforms", amount: 150 }]), role: "club_admin" });
+  const html = listed.emails[0].html;
+  assertTextOnly(html, "approval with fee lines");
+  assert.ok(html.includes(asText("Fee")), "the fee name is shown as text");
+  assert.ok(html.includes(">Uniforms</td>") && html.includes(">$150</td>") && html.includes(">$350</td>"));
+  assert.ok(html.includes('>$125<span style="font-size:13px;font-weight:500;color:#9CA3AF;"> x 4</span>'), "a quarter of the dues, four times");
+  assert.ok(html.includes("Commonly 4 payments, if approved"));
+  assert.ok(!html.includes("/mo"), "nothing is described as monthly");
+
+  // Lines that do not add up to the dues are left out, and so is an empty list.
+  for (const fees of [[{ label: "Uniforms", amount: 150 }], [], null, undefined]) {
+    const plain = await call("/athlete/ath_1/approve", { tables: withFees(fees), role: "club_admin" });
+    assert.ok(!plain.emails[0].html.includes("Uniforms"), JSON.stringify(fees));
+    assert.ok(plain.emails[0].html.includes("Season dues"));
+  }
+
+  // Dues that do not divide evenly show cents.
+  const odd = await call("/athlete/ath_1/approve", { tables: { ...STORED, teams: [{ ...STORED.teams[0], dues_cents: 5000 }] }, role: "club_admin" });
+  assert.ok(odd.emails[0].html.includes(">$12.50<span"));
+});
+
 const ATHLETE = { club_code: "TESTCLB", team_id: "team_1", athlete_name: "Sam Jones", parent_email: "parent@family.invalid" };
 const UNPAID_CLUB = { ...STORED, clubs: [{ ...STORED.clubs[0], fee_agreed_at: null }] };
 

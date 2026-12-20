@@ -582,6 +582,28 @@ async function sendPasswordResetEmail(env, email, resetUrl) {
   }
 }
 __name(sendPasswordResetEmail, "sendPasswordResetEmail");
+// One of four equal payments, for the installments box in a family's email.
+// The installment provider sets the real plan; four payments is the common one.
+function emailQuarter(dues) {
+  const q = Math.round(dues * 100 / 4) / 100;
+  return "$" + q.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(q) ? 0 : 2, maximumFractionDigits: 2 });
+}
+__name(emailQuarter, "emailQuarter");
+// The club's own fee lines, shown under the season dues in a family's email.
+// Left out unless the lines add up to the dues, so the email never shows a
+// list that disagrees with its total.
+function emailFeeRows(team) {
+  const fees = (Array.isArray(team && team.fees) ? team.fees : []).filter((f) => f && typeof f.label === "string" && f.label.trim() && Number(f.amount) > 0);
+  if (!fees.length) return "";
+  const cents = fees.reduce((sum, f) => sum + Math.round(Number(f.amount) * 100), 0);
+  if (cents !== (team.dues_cents || 0)) return "";
+  return fees.map((f) => `
+            <tr>
+              <td style="font-size:12px;color:#9CA3AF;padding-top:4px;">${escHtml(f.label.trim())}</td>
+              <td align="right" style="font-size:12px;color:#9CA3AF;padding-top:4px;">$${Number(f.amount).toLocaleString("en-US")}</td>
+            </tr>`).join("");
+}
+__name(emailFeeRows, "emailFeeRows");
 async function sendReminderEmail(env, club, team, athlete) {
   const RESEND_API_KEY = env.RESEND_API_KEY;
   if (!RESEND_API_KEY) return { ok: false, error: "RESEND_API_KEY not configured" };
@@ -613,7 +635,7 @@ async function sendReminderEmail(env, club, team, athlete) {
             <tr>
               <td style="font-size:13px;color:#6B7280;">Season dues</td>
               <td align="right" style="font-size:16px;font-weight:800;color:#004643;">$${dues.toLocaleString()}</td>
-            </tr>
+            </tr>${emailFeeRows(team)}
             <tr>
               <td style="font-size:13px;color:#6B7280;padding-top:6px;">Team</td>
               <td align="right" style="font-size:13px;font-weight:700;color:#004643;padding-top:6px;">${escHtml(team.name)}</td>
@@ -630,7 +652,8 @@ async function sendReminderEmail(env, club, team, athlete) {
         <td width="4%"></td>
         <td width="48%" style="padding:14px;background:#F4F7F6;border-radius:10px;text-align:center;">
           <p style="margin:0 0 4px;font-size:11px;color:#9CA3AF;font-weight:700;text-transform:uppercase;">Installments</p>
-          <p style="margin:0 0 10px;font-size:20px;font-weight:800;color:#004643;">$${Math.round(dues / 4)}<span style="font-size:13px;font-weight:500;color:#9CA3AF;">/mo</span></p>
+          <p style="margin:0 0 2px;font-size:20px;font-weight:800;color:#004643;">${emailQuarter(dues)}<span style="font-size:13px;font-weight:500;color:#9CA3AF;"> x 4</span></p>
+          <p style="margin:0 0 10px;font-size:11px;color:#9CA3AF;">Commonly 4 payments, if approved</p>
           <a href="${payUrl}&method=bnpl" style="display:inline-block;background:#004643;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;">Set up plan</a>
         </td>
       </tr></table>
@@ -749,7 +772,7 @@ async function sendApprovalEmail(env, club, team, athlete) {
             <tr>
               <td style="font-size:13px;color:#6B7280;">Season dues</td>
               <td align="right" style="font-size:16px;font-weight:800;color:#004643;">$${dues.toLocaleString()}</td>
-            </tr>
+            </tr>${emailFeeRows(team)}
             <tr>
               <td style="font-size:13px;color:#6B7280;padding-top:6px;">Team</td>
               <td align="right" style="font-size:13px;font-weight:700;color:#004643;padding-top:6px;">${escHtml(team.name)}</td>
@@ -766,7 +789,8 @@ async function sendApprovalEmail(env, club, team, athlete) {
         <td width="4%"></td>
         <td width="48%" style="padding:14px;background:#F4F7F6;border-radius:10px;text-align:center;">
           <p style="margin:0 0 4px;font-size:11px;color:#9CA3AF;font-weight:700;text-transform:uppercase;">Installments</p>
-          <p style="margin:0 0 10px;font-size:20px;font-weight:800;color:#004643;">$${Math.round(dues / 4)}<span style="font-size:13px;font-weight:500;color:#9CA3AF;">/mo</span></p>
+          <p style="margin:0 0 2px;font-size:20px;font-weight:800;color:#004643;">${emailQuarter(dues)}<span style="font-size:13px;font-weight:500;color:#9CA3AF;"> x 4</span></p>
+          <p style="margin:0 0 10px;font-size:11px;color:#9CA3AF;">Commonly 4 payments, if approved</p>
           <a href="${payUrl}&method=bnpl" style="display:inline-block;background:#004643;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;">Set up plan</a>
         </td>
       </tr></table>
@@ -1219,7 +1243,7 @@ async function runScheduledReminders(env) {
     const teamsRes = await supabase(
       env,
       "GET",
-      `/teams?club_id=eq.${club.id}&active=eq.true&dues_due_date=not.is.null&select=id,name,dues_cents,dues_due_date`
+      `/teams?club_id=eq.${club.id}&active=eq.true&dues_due_date=not.is.null&select=id,name,dues_cents,dues_due_date,fees`
     );
     const teams = teamsRes.data || [];
     for (const team of teams) {
@@ -4467,7 +4491,7 @@ var index_default = {
       }
       const { team_id } = body;
       if (!team_id) return err("team_id required");
-      const teamRes = await supabase(env, "GET", `/teams?select=id,name,dues_cents,club_id&id=eq.${team_id}`);
+      const teamRes = await supabase(env, "GET", `/teams?select=id,name,dues_cents,club_id,fees&id=eq.${team_id}`);
       const team = teamRes.data?.[0];
       if (!team) return err("Team not found", 404);
       const isAllowed = callerProfile.role === "playfund_admin" || callerProfile.role === "club_admin" && callerProfile.club_id === team.club_id || callerProfile.role === "team_admin" && callerProfile.team_id === team_id;
@@ -5856,7 +5880,7 @@ var index_default = {
       if (!await clubCanAcceptPayments(env, club)) {
         return err("This club can't accept payments yet, so the links would not work. Finish Stripe onboarding and make sure PlayFund has set your rate.", 409);
       }
-      const teamsRes = await supabase(env, "GET", `/teams?club_id=eq.${clubId}&active=eq.true&select=id,name,dues_cents`);
+      const teamsRes = await supabase(env, "GET", `/teams?club_id=eq.${clubId}&active=eq.true&select=id,name,dues_cents,fees`);
       const teams = teamsRes.data || [];
       let sent = 0;
       const skipped = [];
@@ -5973,7 +5997,7 @@ var index_default = {
       const teamRes = await supabase(
         env,
         "GET",
-        `/teams?id=eq.${team_id}&club_id=eq.${clubId}&select=id,name,dues_cents`
+        `/teams?id=eq.${team_id}&club_id=eq.${clubId}&select=id,name,dues_cents,fees`
       );
       if (!teamRes.data?.length) return err("Team not found for this club", 404);
       const team = teamRes.data[0];
@@ -6454,7 +6478,7 @@ var index_default = {
       if (!updateRes.ok) return err("Failed to approve athlete: " + JSON.stringify(updateRes.data), 500);
       const [clubForEmailRes, teamForEmailRes] = await Promise.all([
         supabase(env, "GET", `/clubs?id=eq.${athlete.club_id}&select=id,name,code,fee_agreed_at,stripe_account_id`),
-        supabase(env, "GET", `/teams?id=eq.${athlete.team_id}&select=id,name,dues_cents`)
+        supabase(env, "GET", `/teams?id=eq.${athlete.team_id}&select=id,name,dues_cents,fees`)
       ]);
       const clubForEmail = clubForEmailRes.data?.[0];
       const teamForEmail = teamForEmailRes.data?.[0];

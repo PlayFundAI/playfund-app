@@ -237,6 +237,7 @@ function openPage({ answers = [] } = {}) {
     document: {
       getElementById: byId,
       createElement: () => element(),
+      createTextNode: (text) => ({ textContent: String(text) }),
       querySelector: () => element("screen-home"),
       querySelectorAll: () => [],
       addEventListener() {},
@@ -557,6 +558,196 @@ test("parent home, settings and the combined plan", () => {
   assert.equal(rows.length, 2, "two athletes on the combined plan");
   assert.deepEqual(press(rows[0], "button", calls), [typed("local_id_1")]);
   assert.deepEqual(press(rows[1], "button", calls), [typed("local_id_2")]);
+});
+
+// The several-athletes screen at a club where one payment for all is on.
+function togetherPage({ answers = [], clubFields = {}, athletes } = {}) {
+  const p = openPage({ answers });
+  p.app.clubCache.TESTCLB = club({
+    name: "Riverside FC", combined_checkout: true, family_cashback: { percent: 1, cap_cents: 1000 }, klarna_max_amount_cents: 200000,
+    teams: [team({ name: "U12", dues: 500 })], ...clubFields
+  });
+  p.app.state.athletes = (athletes || [{ id: "l1", supabaseId: "s1", name: typed("first_child") }, { id: "l2", supabaseId: "s2", name: "Ben" }])
+    .map((fields) => ({ clubId: "club_1", teamId: "team_1", paymentStatus: null, history: null, approvalStatus: "approved", familyPaidElsewhereCents: 0, ...fields }));
+  return p;
+}
+const combinedScreenText = (p) => ["combinedIntro", "combinedNotice", "combinedKlarnaNote", "combinedCashbackAmt", "combinedCashbackTerms"].map((id) => p.byId(id).textContent).join(" ");
+
+test("several athletes, one payment: the total, the cash back and the three ways to pay", () => {
+  const p = togetherPage();
+  const calls = [];
+  p.app.payCombinedAthlete = (...args) => calls.push(args);
+  p.app.openCombinedPlan();
+  showsAsTyped(p.shown(), typed("first_child"), "the athlete's name");
+  assert.equal(p.byId("combinedPayWrap").style.display, "");
+  assert.equal(p.byId("combinedTotal").textContent, "$1,000");
+  assert.equal(p.byId("combinedTotalNote").style.display, "none");
+  assert.match(p.byId("combinedIntro").textContent, /^One payment covers every athlete below/);
+  assert.equal(p.byId("combinedNotice").style.display, "none");
+  // 1% of $1,000 is the family's whole cap.
+  assert.equal(p.byId("combinedCashbackAmt").textContent, "Get $10 back with PlayFund Cash.");
+  assert.match(p.byId("combinedCashbackTerms").textContent, /up to \$10 per family, however you pay/);
+  assert.equal(p.byId("combinedKlarnaSection").style.display, "");
+  assert.equal(p.byId("combinedKlarnaNote").style.display, "none");
+  // Each athlete can still be paid for alone.
+  const rows = p.byId("combinedAthleteList").children;
+  assert.equal(rows.length, 2);
+  assert.match(rows[0].innerHTML, />Pay alone<\/button>/);
+  assert.deepEqual(press(rows[0], "button", calls), ["l1"]);
+  assert.deepEqual(press(rows[1], "button", calls), ["l2"]);
+  assert.ok(!combinedScreenText(p).includes("—"));
+  assert.ok(!/no credit check|guarantee/i.test(combinedScreenText(p)));
+});
+
+test("several athletes, one payment: installments are left off above the limit, and the family is told how to use them", () => {
+  const p = togetherPage({ clubFields: { klarna_max_amount_cents: 90000 } });
+  p.app.openCombinedPlan();
+  p.shown();
+  assert.equal(p.byId("combinedKlarnaSection").style.display, "none");
+  assert.equal(p.byId("combinedKlarnaNote").style.display, "");
+  assert.equal(p.byId("combinedKlarnaNote").textContent, "Installments aren't available for a total above $900. To pay in installments, pay for each athlete on their own.");
+  // At the limit they are offered.
+  const at = togetherPage({ clubFields: { klarna_max_amount_cents: 100000 } });
+  at.app.openCombinedPlan();
+  assert.equal(at.byId("combinedKlarnaSection").style.display, "");
+});
+
+test("several athletes, one payment: an athlete who cannot be part of it is listed, left out of the total, and says why", () => {
+  const three = [
+    { id: "l1", supabaseId: "s1", name: "Ana" }, { id: "l2", supabaseId: "s2", name: "Ben" },
+    { id: "l3", supabaseId: "s3", name: typed("pending_child"), approvalStatus: "pending" }
+  ];
+  const p = togetherPage({ athletes: three });
+  p.app.openCombinedPlan();
+  showsAsTyped(p.shown(), typed("pending_child"), "the name of the athlete left out");
+  const rows = p.byId("combinedAthleteList").children;
+  assert.equal(rows.length, 3);
+  assert.equal(p.byId("combinedTotal").textContent, "$1,000");
+  assert.match(rows[2].innerHTML, /Waiting on the club to confirm\. Not in this payment\./);
+  assert.ok(!/Not in this payment/.test(rows[0].innerHTML));
+  assert.deepEqual(plain(p.app.state.combinedPlan.together.map((e) => e.athlete.supabaseId)), ["s1", "s2"]);
+
+  // With only one athlete who qualifies, each is paid for separately, as before.
+  const one = togetherPage({ athletes: three.slice(1) });
+  one.app.openCombinedPlan();
+  one.shown();
+  assert.equal(one.byId("combinedPayWrap").style.display, "none");
+  assert.equal(one.byId("combinedTotalNote").style.display, "");
+  assert.match(one.byId("combinedAthleteList").children[0].innerHTML, />Pay<\/button>/);
+
+  // Where the Worker has it off, the same.
+  const off = togetherPage({ clubFields: { combined_checkout: false } });
+  off.app.openCombinedPlan();
+  off.shown();
+  assert.equal(off.byId("combinedPayWrap").style.display, "none");
+  assert.match(off.byId("combinedIntro").textContent, /^No cap or minimum on how many athletes you register\. Each athlete has their own payment\./);
+
+  // An athlete added from a link is 'unpaid' until the next refresh.
+  const linked = togetherPage({ athletes: [{ id: "l1", supabaseId: "s1", name: "Ana", paymentStatus: "unpaid" }, { id: "l2", supabaseId: "s2", name: "Ben" }] });
+  linked.app.openCombinedPlan();
+  linked.shown();
+  assert.equal(linked.byId("combinedTotal").textContent, "$1,000");
+  assert.equal(linked.byId("combinedPayWrap").style.display, "");
+
+  // No more than the Worker takes in one payment.
+  const many = togetherPage({ athletes: Array.from({ length: 10 }, (_, k) => ({ id: `l${k}`, supabaseId: `s${k}`, name: `Child ${k}` })) });
+  many.app.openCombinedPlan();
+  many.shown();
+  assert.equal(many.app.state.combinedPlan.together.length, 8);
+  assert.equal(many.byId("combinedTotal").textContent, "$4,000");
+});
+
+test("several athletes, one payment: a decline is a fork, with each athlete's other options", () => {
+  const p = togetherPage();
+  const forks = [];
+  p.app.showDeclineScreen = () => forks.push(p.app.state.activeAthleteId);
+  p.app.openCombinedPlan("declined");
+  p.shown();
+  assert.equal(p.byId("combinedNotice").style.display, "");
+  assert.equal(p.byId("combinedNotice").textContent, "The installment plan couldn't be approved for the combined total. You can pay the total by bank or card, or see the other options for each athlete.");
+  const rows = p.byId("combinedAthleteList").children;
+  assert.match(rows[1].innerHTML, />Other options<\/button>/);
+  rows[1].found("button").listeners.click[0]();
+  assert.deepEqual(forks, ["l2"]);
+  // Paying the total in full is still on the screen.
+  assert.equal(p.byId("combinedPayWrap").style.display, "");
+  assert.ok(!/collections|credit report|legal action|no credit check/i.test(p.byId("combinedNotice").textContent));
+
+  const none = togetherPage();
+  none.app.openCombinedPlan("unavailable");
+  assert.match(none.byId("combinedNotice").textContent, /^Installments aren't available for the combined total\./);
+  assert.ok(!/approved/.test(none.byId("combinedNotice").textContent), "no decision is described that was not made");
+});
+
+test("several athletes, one payment: one checkout is asked for, with every athlete and the choice", async () => {
+  const sent = [];
+  const p = togetherPage({ answers: [[/^\/checkout\/combined$/, ({ init }) => { sent.push(JSON.parse(init.body)); return { data: { client_secret: "cs_placeholder", total_cents: 100000 } }; }]] });
+  const made = fakeCheckout(p);
+  p.app.openCombinedPlan();
+  for (const choice of ["bank", "card", "klarna"]) await p.app.openCombinedCheckout(choice);
+  p.shown();
+  assert.deepEqual(sent, ["bank", "card", "klarna"].map((payment_choice) => ({ athlete_ids: ["s1", "s2"], payment_choice })));
+  assert.deepEqual(made, ["cs_placeholder", "cs_placeholder", "cs_placeholder"]);
+  assert.equal(p.byId("embeddedCheckoutTitle").textContent, "Set up installments");
+  // Kept in this tab for the way back from the installment provider.
+  assert.deepEqual(plain(p.app.combinedCheckoutIds("s2")), ["s1", "s2"]);
+  assert.equal(p.app.combinedCheckoutIds("s9"), null);
+});
+
+test("several athletes, one payment: when the Worker turns the checkout away the family is shown what they can still do", async () => {
+  const turnedAway = async (reply, more = []) => {
+    const p = togetherPage({ answers: [[/^\/checkout\/combined$/, { status: 409, data: reply }], ...more] });
+    const made = fakeCheckout(p);
+    p.app.openCombinedPlan();
+    await p.app.openCombinedCheckout("klarna");
+    await p.settle();
+    p.shown();
+    assert.deepEqual(made, [], "no checkout was opened");
+    return p;
+  };
+  const limit = await turnedAway({ error: typed("words"), reason: "bnpl_unavailable" });
+  assert.match(limit.byId("combinedNotice").textContent, /^Installments aren't available for the combined total\./);
+  assert.equal(limit.byId("combinedPayWrap").style.display, "");
+
+  const off = await turnedAway({ error: typed("words"), reason: "combined_unavailable" });
+  assert.equal(off.byId("combinedPayWrap").style.display, "none");
+  assert.match(off.byId("combinedIntro").textContent, /^No cap or minimum on how many athletes you register\. Each athlete has their own payment\./);
+
+  // One athlete turned out to be paid already: they are left out from then on.
+  const paid = await turnedAway(
+    { error: "Ben is already paid or being paid. You can pay for the other athletes now.", reason: "not_unpaid", athlete_ids: ["s2"] },
+    [[/^\/athletes\/status/, { data: { statuses: [{ id: "s2", payment_status: "paid_full", approval_status: "approved" }] } }]]
+  );
+  assert.equal(paid.app.state.combinedSkip.s2, true);
+  assert.equal(paid.app.state.athletes[1].paymentStatus, "full");
+  assert.equal(paid.app.combinedGroup(), null);
+
+  const other = await turnedAway({ error: "We couldn't start checkout just now. Nothing has been charged. Please try again in a moment." });
+  assert.equal(other.byId("embeddedCheckoutError").textContent, "We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.");
+});
+
+test("several athletes, one payment: the confirmation names every athlete and lists each payment", async () => {
+  for (const [status, title, sub] of [
+    ["paid_full", "confirmNowTitle", "confirmNowSub"],
+    ["bnpl_complete", "confirmTermsTitle", "confirmTermsSub"]
+  ]) {
+    const full = status === "paid_full";
+    const p = togetherPage({ answers: [[/^\/athlete\/s[12]$/, { data: { athlete: { payment_status: status }, payments: [row({ status: "succeeded", created_at: "2026-01-02T00:00:00Z" })] } }]] });
+    p.app.saveAthletes(p.app.state.athletes);
+    await p.app.resolveCombinedAfterCheckout(["s1", "s2"], {});
+    await p.settle();
+    const shown = p.shown();
+    assert.equal(p.byId(title).textContent, `${typed("first_child")} and Ben are registered`);
+    assert.match(p.byId(sub).textContent, full ? /^Riverside FC has been paid in full for the season\. Nothing else is due\.$/ : /^Riverside FC has been paid in full\. Klarna is handling your installment plan directly\.$/);
+    showsAsTyped(shown, typed("amount"), "the amount the Worker sent back");
+    showsAsTyped(shown, typed("first_child"), "the first athlete's name beside their payment");
+    assert.deepEqual(plain(p.app.state.athletes.map((a) => a.paymentStatus)), full ? ["full", "full"] : ["bnpl", "bnpl"]);
+    const cash = p.byId(full ? "confirmNowCashback" : "confirmTermsCashback");
+    // The stand-in keeps what was appended earlier. The page's last two are the line as it stands.
+    assert.equal(cash.children[cash.children.length - 2].textContent, "PlayFund Cash: $10 back on these registrations.");
+    assert.match(cash.children[cash.children.length - 1].textContent, /Up to \$10 per family\.$/);
+    assert.equal(p.app.combinedCheckoutIds("s1"), null, "the kept list is cleared once the payment shows");
+  }
 });
 
 test("athlete detail: the club's fee list, itemised or not", () => {

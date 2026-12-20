@@ -347,6 +347,9 @@
     default_deadline_days_before_season: 7,
     // Fixture copy of the Worker's PlayFund Cash offer for families.
     family_cashback: { percent: 1, cap_cents: 1000 },
+    // Fixture copy of the Worker's switch for one payment for several
+    // athletes, on for the demo club.
+    combined_checkout: true,
     // Fixture copy of the Worker's 4-payment plan offer, switched on for
     // the demo club.
     playfund_plan: { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo' },
@@ -742,6 +745,18 @@
       pendingCheckout = { athleteId: ca.id, type: demoChoice === 'klarna' ? 'bnpl' : 'full', choice: demoChoice };
       return after(500, { client_secret: 'cs_demo_' + ca.id });
     }
+    // One payment for several athletes of a family.
+    if (method === 'POST' && path === '/checkout/combined') {
+      var together = (body.athlete_ids || []).map(findAthlete);
+      if (together.length < 2 || together.some(function (a) { return !a; })) return after(300, { error: 'Athlete not found' }, 404);
+      var notUnpaid = together.filter(function (a) { return a.payment_status !== 'unpaid'; });
+      if (notUnpaid.length) {
+        return after(300, { error: 'One of these athletes is already paid or being paid. You can pay for the other athletes now.', reason: 'not_unpaid', athlete_ids: notUnpaid.map(function (a) { return a.id; }) }, 409);
+      }
+      var togetherChoice = body.payment_choice || 'card';
+      pendingCheckout = { athleteId: together[0].id, athleteIds: together.map(function (a) { return a.id; }), type: togetherChoice === 'klarna' ? 'bnpl' : 'full', choice: togetherChoice };
+      return after(500, { client_secret: 'cs_demo_combined_' + together[0].id, total_cents: duesCents * together.length });
+    }
     // The 4-payment plan: agreeing makes the plan and opens the stand-in
     // sheet for its first payment.
     if (method === 'POST' && (m = path.match(/^\/athlete\/([^/]+)\/plan$/))) {
@@ -904,6 +919,7 @@
           if (pendingCheckout) {
             var a = findAthlete(pendingCheckout.athleteId);
             if (a && pendingCheckout.type === 'plan') startPlan(a);
+            else if (pendingCheckout.athleteIds) pendingCheckout.athleteIds.map(findAthlete).forEach(function (each) { if (each) markPaid(each, pendingCheckout.type, pendingCheckout.choice); });
             else if (a) markPaid(a, pendingCheckout.type, pendingCheckout.choice);
           }
           setTimeout(function () {

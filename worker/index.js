@@ -5,6 +5,7 @@ import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES, PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } from "./plan-config.js";
+import { COMBINED_MIN_ATHLETES, COMBINED_MAX_ATHLETES, combinedAthleteIds, combinedMetadata, combinedEntries, sessionCoversAthlete, spreadAcrossRows, nameList, isUnpaidStatus } from "./combined.js";
 import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote, disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute } from "./plan.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -190,8 +191,11 @@ __name(stripeListAll, "stripeListAll");
 // account is given. Reads only.
 async function cashbackProcessorState(env, payments, clubAccountId) {
   try {
+    // A combined payment for several athletes is one payment at the
+    // processor and one row per athlete here, so a payment there can stand
+    // for several rows.
     const byIntent = {};
-    for (const p of payments) if (p.stripe_payment_intent) byIntent[p.stripe_payment_intent] = p.id;
+    for (const p of payments) if (p.stripe_payment_intent) (byIntent[p.stripe_payment_intent] || (byIntent[p.stripe_payment_intent] = [])).push(p);
     const [refunds, disputes, transfers, account] = await Promise.all([
       stripeListAll(env, "/refunds"),
       stripeListAll(env, "/disputes"),
@@ -201,23 +205,32 @@ async function cashbackProcessorState(env, payments, clubAccountId) {
     if (!refunds || !disputes || transfers === null) return null;
     if (account && !account.ok) return null;
     const adjustments = {};
-    const entry = (intent) => {
-      const id = byIntent[typeof intent === "string" ? intent : intent && intent.id];
-      if (!id) return null;
-      return adjustments[id] || (adjustments[id] = { refunded_cents: 0, disputed: false, cashback_sent_cents: 0 });
-    };
+    const rowsOf = (intent) => byIntent[typeof intent === "string" ? intent : intent && intent.id] || [];
+    const entry = (row) => adjustments[row.id] || (adjustments[row.id] = { refunded_cents: 0, disputed: false, cashback_sent_cents: 0 });
     for (const r of refunds) {
       if (r.status === "failed" || r.status === "canceled") continue;
-      const e = entry(r.payment_intent);
-      if (!e || !Number.isInteger(r.amount)) continue;
-      if (r.metadata && r.metadata[CASHBACK_LABEL] === "family") e.cashback_sent_cents += r.amount;
-      else e.refunded_cents += r.amount;
+      const rows = rowsOf(r.payment_intent);
+      if (!rows.length || !Number.isInteger(r.amount)) continue;
+      if (r.metadata && r.metadata[CASHBACK_LABEL] === "family") {
+        // Cash back is sent against the family's largest row.
+        entry(rows.reduce((best, p) => ((p.amount_cents || 0) > (best.amount_cents || 0) ? p : best))).cashback_sent_cents += r.amount;
+      } else if (rows.length === 1) {
+        entry(rows[0]).refunded_cents += r.amount;
+      } else {
+        // A refund on a combined payment comes off its rows in turn, the
+        // athlete the refund is labelled for first (metadata athlete_id).
+        const shares = spreadAcrossRows(
+          rows.map((p) => ({ ...p, taken_cents: adjustments[p.id] ? adjustments[p.id].refunded_cents : 0 })),
+          r.amount,
+          r.metadata && r.metadata.athlete_id
+        );
+        for (const p of rows) if (shares[p.id]) entry(p).refunded_cents += shares[p.id];
+      }
     }
     for (const d of disputes) {
       // A dispute the club won leaves the payment standing.
       if (d.status === "won") continue;
-      const e = entry(d.payment_intent);
-      if (e) e.disputed = true;
+      for (const p of rowsOf(d.payment_intent)) entry(p).disputed = true;
     }
     let clubSent;
     if (transfers) {
@@ -807,7 +820,10 @@ __name(sendApprovalEmail, "sendApprovalEmail");
 // planNote: for a payment on the four-payment plan, the line that says which
 // payment this was and what comes next, as plain text. Left out, the line
 // is the one for a payment in full or a Klarna payment.
-async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, newStatus, stripePaymentIntentId, chargedAt, planNote, planSubject) {
+// combined: for one payment that covered several athletes,
+//   { names: [...], lines: [{ name, team, amount_cents }] }. `athlete` then
+//   only says where the receipt goes.
+async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, newStatus, stripePaymentIntentId, chargedAt, planNote, planSubject, combined) {
   const RESEND_API_KEY = env.RESEND_API_KEY;
   if (!RESEND_API_KEY || !athlete.parent_email) return;
   // A receipt is a required confirmation of a real transaction, not
@@ -824,6 +840,11 @@ async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, 
   const statusLine = planNote ? escHtml(planNote) : isKlarna
     ? (newStatus === "bnpl_complete" ? "Your Klarna installment plan is now fully paid off." : "This payment is part of your Klarna installment plan. Klarna will continue billing your remaining installments directly.")
     : "This covers the full season dues. Nothing else is due.";
+  const paidFor = combined ? nameList(combined.names) : athlete.name;
+  const breakdown = combined ? combined.lines.map((l) => `<tr>
+              <td style="font-size:13px;color:#6B7280;padding-bottom:6px;">${escHtml(l.name)}${l.team ? `, ${escHtml(l.team)}` : ""}</td>
+              <td align="right" style="font-size:13px;font-weight:700;color:#004643;padding-bottom:6px;">$${(l.amount_cents / 100).toLocaleString()}</td>
+            </tr>`).join("") : "";
   const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><style>
     body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;margin:0;padding:0;background:#F4F7F6;}
   </style></head><body style="margin:0;padding:0;background:#F4F7F6;">
@@ -835,12 +856,12 @@ async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, 
     </td></tr>
     <tr><td style="padding:28px;">
       <p style="margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;">Payment received</p>
-      <h2 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#004643;">$${amount} received for ${escHtml(athlete.name)}</h2>
+      <h2 style="margin:0 0 12px;font-size:22px;font-weight:800;color:#004643;">$${amount} received for ${escHtml(paidFor)}</h2>
       <p style="margin:0 0 20px;font-size:15px;color:#6B7280;line-height:1.6;">${statusLine}</p>
       <table cellpadding="0" cellspacing="0" width="100%" style="background:#F4F7F6;border-radius:10px;">
         <tr><td style="padding:16px;">
           <table cellpadding="0" cellspacing="0" width="100%">
-            <tr>
+            ${breakdown}<tr>
               <td style="font-size:13px;color:#6B7280;">Amount paid</td>
               <td align="right" style="font-size:16px;font-weight:800;color:#004643;">$${amount}</td>
             </tr>
@@ -880,7 +901,7 @@ async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, 
       body: JSON.stringify({
         from: `${fromName(club.name)} via PlayFund <admin@playfundai.com>`,
         to: [athlete.parent_email],
-        subject: planSubject || `Receipt: $${amount} for ${athlete.name} — ${club.name}`,
+        subject: planSubject || `Receipt: $${amount} for ${paidFor} — ${club.name}`,
         html
       })
     });
@@ -2639,6 +2660,268 @@ async function startPlan(request, env, athleteId) {
   return json({ client_secret: sessionRes.data.client_secret, plan: planForPage(plan, installments) });
 }
 __name(startPlan, "startPlan");
+
+// --- One payment for several athletes ------------------------------------------
+//
+// Off until the COMBINED_CHECKOUT setting is "on". It is switched on by a
+// person once migrations/2026-12-19-payments-one-row-per-athlete.sql has
+// been applied: before that the database takes only one succeeded row per
+// processor payment, and a combined payment needs one per athlete.
+function combinedCheckoutOn(env) {
+  return env.COMBINED_CHECKOUT === "on";
+}
+__name(combinedCheckoutOn, "combinedCheckoutOn");
+
+// POST /checkout/combined  { athlete_ids: [...], payment_choice }
+//
+// One checkout page with a line for each athlete, at that athlete's own
+// team's dues, and one payment to the club. The fee is worked out once, on
+// the total. Every athlete has to be unpaid and at the same club, or
+// nothing is started. The four-payment plan is not offered here: a plan is
+// for one athlete.
+async function startCombinedCheckout(request, env) {
+  const turnAway = (error, reason, extra = {}, status = 409) => json({ error, reason, ...extra }, status);
+  const NOT_READY = "This club isn't set up to take payments yet. PlayFund is finalizing their account. Nothing has been charged. Please check back shortly or contact your club.";
+  if (!combinedCheckoutOn(env)) {
+    return turnAway("Paying for several athletes together isn't available yet. You can pay for each athlete on their own.", "combined_unavailable");
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return err("Invalid JSON");
+  }
+  const paymentChoice = body && body.payment_choice;
+  if (!PAYMENT_CHOICES.includes(paymentChoice)) return err("payment_choice must be 'bank', 'card' or 'klarna'");
+  const ids = combinedAthleteIds(body.athlete_ids);
+  if (!ids) return err(`athlete_ids must list ${COMBINED_MIN_ATHLETES} to ${COMBINED_MAX_ATHLETES} different athletes`);
+
+  const athleteRes = await supabase(env, "GET", `/athletes?id=in.(${ids.join(",")})&select=id,name,team_id,club_id,approval_status,payment_status`);
+  const found = athleteRes.ok && Array.isArray(athleteRes.data) ? athleteRes.data : [];
+  const athletes = ids.map((id) => found.find((a) => String(a.id).toLowerCase() === id));
+  if (athletes.some((a) => !a)) return err("Athlete not found", 404);
+  const clubId = athletes[0].club_id;
+  if (!clubId || athletes.some((a) => a.club_id !== clubId)) {
+    return turnAway("These athletes are at different clubs, so they can't be paid for together. You can pay for each athlete on their own.", "different_clubs", {}, 400);
+  }
+  const pending = athletes.filter((a) => a.approval_status === "pending");
+  if (pending.length) {
+    return turnAway(`${nameList(pending.map((a) => a.name))} ${pending.length === 1 ? "is" : "are"} still waiting on the club to confirm they're on the roster. You can pay for the other athletes now.`, "athlete_pending", { athlete_ids: pending.map((a) => a.id) }, 403);
+  }
+  // Only athletes with nothing paid and no plan. Anything else is paid for
+  // on the athlete's own page, which knows what is left.
+  const started = athletes.filter((a) => !isUnpaidStatus(a.payment_status));
+  if (started.length) {
+    return turnAway(`${nameList(started.map((a) => a.name))} ${started.length === 1 ? "is" : "are"} already paid or being paid. You can pay for the other athletes now.`, "not_unpaid", { athlete_ids: started.map((a) => a.id) });
+  }
+  const teamIds = [...new Set(athletes.map((a) => a.team_id))];
+  const teamRes = await supabase(env, "GET", `/teams?id=in.(${teamIds.join(",")})&select=id,name,dues_cents`);
+  const teams = teamRes.ok && Array.isArray(teamRes.data) ? teamRes.data : [];
+  const teamOf = (a) => teams.find((t) => t.id === a.team_id);
+  if (athletes.some((a) => !teamOf(a))) return err("Team not found", 404);
+  // A team with no dues set is left to the athlete's own page.
+  const noDues = athletes.filter((a) => !(Number.isInteger(teamOf(a).dues_cents) && teamOf(a).dues_cents > 0));
+  if (noDues.length) {
+    return turnAway(`${nameList(noDues.map((a) => a.name))} can't be paid for together with the others. You can pay for the other athletes now.`, "no_dues", { athlete_ids: noDues.map((a) => a.id) }, 400);
+  }
+  const clubRes = await supabase(env, "GET", `/clubs?id=eq.${clubId}&select=id,name,code,stripe_account_id,fee_bps,fee_agreed_at`);
+  const club = clubRes.data?.[0];
+  if (!club) return err("Club not found", 404);
+  if (!club.stripe_account_id) return err("This club hasn't connected Stripe yet", 400);
+  // The same gates as paying for one athlete, checked where the money moves.
+  if (!club.fee_agreed_at) return err(NOT_READY, 409);
+
+  const entries = athletes.map((a) => ({ athlete_id: String(a.id).toLowerCase(), amount_cents: teamOf(a).dues_cents }));
+  const totalCents = entries.reduce((sum, e) => sum + e.amount_cents, 0);
+  const klarnaBps = club.fee_bps != null ? club.fee_bps : Math.round(KLARNA_PERCENT * 1e4);
+  if (paymentChoice === "klarna") {
+    // The limit is on the amount of the payment, so on the total here.
+    if (totalCents > KLARNA_MAX_AMOUNT_CENTS) {
+      return turnAway("Installments aren't available for this total. You can pay the total in full, or pay for each athlete on their own.", "bnpl_unavailable");
+    }
+    const minFeeBpsAtCharge = parseInt(env.MIN_FEE_BPS, 10);
+    if (Number.isInteger(minFeeBpsAtCharge) && klarnaBps < minFeeBpsAtCharge) {
+      console.error(`Blocked combined checkout: club ${club.code} has fee_bps ${klarnaBps}, below floor ${minFeeBpsAtCharge}`);
+      return err(NOT_READY, 409);
+    }
+  }
+  // One fee, on the total: it is one payment.
+  const applicationFeeAmount = applicationFeeCents(totalCents, paymentChoice, { klarnaPercent: klarnaBps / 1e4 });
+  const APP_URL = env.APP_URL || "https://www.playfundai.com/app/";
+  const metadata = combinedMetadata(entries);
+  const sessionParams = {
+    mode: "payment",
+    ui_mode: "embedded_page",
+    line_items: athletes.map((a, i) => ({
+      price_data: {
+        currency: "usd",
+        product_data: { name: `${a.name}, ${teamOf(a).name} season dues` },
+        unit_amount: entries[i].amount_cents
+      },
+      quantity: 1
+    })),
+    payment_intent_data: {
+      application_fee_amount: applicationFeeAmount,
+      transfer_data: { destination: club.stripe_account_id },
+      metadata: {
+        ...metadata,
+        payment_choice: paymentChoice,
+        application_fee_cents: applicationFeeAmount,
+        cashback_offer: CASHBACK_OFFER_VERSION
+      }
+    },
+    metadata: { ...metadata, payment_choice: paymentChoice },
+    return_url: `${APP_URL}?checkout=return&athlete=${entries[0].athlete_id}&combined=${entries.length}&session_id={CHECKOUT_SESSION_ID}`
+  };
+  // One payment method per page, as for one athlete. See the notes there.
+  if (paymentChoice === "card") {
+    if (!env.PAY_IN_FULL_PMC_ID) {
+      return err("Card payment is not configured for this environment (PAY_IN_FULL_PMC_ID unset).", 500);
+    }
+    sessionParams.payment_method_configuration = env.PAY_IN_FULL_PMC_ID;
+    sessionParams.excluded_payment_method_types = [STRIPE_METHOD_FOR_CHOICE.bank];
+  } else {
+    sessionParams.payment_method_types = [STRIPE_METHOD_FOR_CHOICE[paymentChoice]];
+  }
+  const sessionRes = await stripe(env, "POST", "/checkout/sessions", sessionParams);
+  if (!sessionRes.ok) {
+    const se = sessionRes.data && sessionRes.data.error || {};
+    console.error(
+      `Combined checkout session failed: athletes=${ids.join(",")} club=${club.code} ` +
+      `choice=${paymentChoice} amount_cents=${totalCents} fee_cents=${applicationFeeAmount} http=${sessionRes.status} ` +
+      `stripe_type=${se.type} stripe_code=${se.code} param=${se.param} msg=${se.message}`
+    );
+    if (paymentChoice === "klarna" && se.type === "invalid_request_error") {
+      return turnAway("Installments aren't available for this total. You can pay the total in full, or pay for each athlete on their own.", "bnpl_unavailable");
+    }
+    if (paymentChoice === "bank" && se.type === "invalid_request_error") {
+      return turnAway("Paying by bank isn't available right now. Nothing has been charged. You can still pay by card.", "bank_unavailable");
+    }
+    return err("We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.", 502);
+  }
+  return json({ client_secret: sessionRes.data.client_secret, total_cents: totalCents });
+}
+__name(startCombinedCheckout, "startCombinedCheckout");
+
+// A combined payment succeeded: one payments row per athlete, each for the
+// share fixed at checkout, then each athlete's status and one receipt.
+//
+// The rows are written together, so either every athlete is on record or
+// none is. Anything that leaves the payment unrecorded is answered with an
+// error, so the processor reports it again.
+async function combinedPaymentSucceeded(env, pi, metadata, eventId) {
+  const again = (why) => {
+    console.error(`Combined payment ${pi.id} could not be recorded: ${why}`);
+    return err("The payment could not be recorded. Send it again.", 500);
+  };
+  const entries = combinedEntries(metadata);
+  const total = entries.reduce((sum, e) => sum + e.amount_cents, 0);
+  if (!entries.length || total !== pi.amount_received) {
+    // Not something a second report can put right. A person looks.
+    await alertPlanStaff(env, "a combined payment's athletes and amounts could not be read, so it is not on record", [
+      `Payment: ${pi.id}`,
+      `Amount received: ${pi.amount_received}`,
+      `Athletes: ${metadata.athlete_ids || "none"}`,
+      `Amounts: ${metadata.athlete_amounts || "none"}`
+    ]);
+    return json({ received: true, recorded: false });
+  }
+  const paymentMethod = pi.payment_method_types?.[0] || "card";
+  const ids = entries.map((e) => e.athlete_id);
+  const rowsPath = `/payments?stripe_payment_intent=eq.${encodeURIComponent(pi.id)}&status=eq.succeeded&select=athlete_id`;
+  const recordedIds = (res) => new Set((res.data || []).map((p) => String(p.athlete_id).toLowerCase()));
+  const seen = await supabase(env, "GET", rowsPath);
+  if (!seen.ok || !Array.isArray(seen.data)) return again(`payments could not be read, http=${seen.status}`);
+  const missing = entries.filter((e) => !recordedIds(seen).has(e.athlete_id));
+  if (missing.length) {
+    const added = await supabase(env, "POST", "/payments", missing.map((e) => ({
+      athlete_id: e.athlete_id,
+      stripe_payment_intent: pi.id,
+      // The report's id goes on one row only, the first athlete's.
+      stripe_event_id: e.athlete_id === ids[0] ? eventId : null,
+      amount_cents: e.amount_cents,
+      status: "succeeded",
+      payment_method: paymentMethod,
+      notes: `Stripe event ${eventId}. Combined payment for ${entries.length} athletes.`
+    })));
+    if (uniqueRefusal(added)) {
+      // Another report of this payment may be writing the same rows this
+      // moment. If they are all there now, that report does the rest. If
+      // not, the database is refusing a second row for one payment: the
+      // migration has not been applied.
+      const now = await supabase(env, "GET", rowsPath);
+      if (now.ok && Array.isArray(now.data) && entries.every((e) => recordedIds(now).has(e.athlete_id))) {
+        return json({ received: true, duplicate: true });
+      }
+      return again("the database refused one row per athlete. Has migrations/2026-12-19-payments-one-row-per-athlete.sql been applied?");
+    }
+    if (!added.ok) return again(`payment rows could not be written, http=${added.status}`);
+  }
+  const athleteRes = await supabase(env, "GET", `/athletes?id=in.(${ids.join(",")})&select=id,name,team_id,club_id,payment_status,parent_email`);
+  const athletes = entries.map((e) => (athleteRes.data || []).find((a) => String(a.id).toLowerCase() === e.athlete_id)).filter(Boolean);
+  if (!athletes.length) return json({ received: true });
+  // The address typed at checkout, for any athlete with none on record.
+  const checkoutEmail = pi.receipt_email || pi.charges?.data?.[0]?.billing_details?.email || null;
+  const noEmail = athletes.filter((a) => !a.parent_email);
+  if (checkoutEmail && noEmail.length) {
+    await supabase(env, "PATCH", `/athletes?id=in.(${noEmail.map((a) => a.id).join(",")})&parent_email=is.null`, { parent_email: checkoutEmail });
+    for (const a of noEmail) a.parent_email = checkoutEmail;
+  }
+  const teamIds = [...new Set(athletes.map((a) => a.team_id))];
+  const teamRes = await supabase(env, "GET", `/teams?id=in.(${teamIds.join(",")})&select=id,name,dues_cents`);
+  const teams = teamRes.data || [];
+  const paidRes = await supabase(env, "GET", `/payments?athlete_id=in.(${ids.join(",")})&status=eq.succeeded&select=athlete_id,amount_cents`);
+  // Each athlete's status, by the same rule as a payment for one athlete.
+  const byStatus = {};
+  for (const a of athletes) {
+    const dues = teams.find((t) => t.id === a.team_id)?.dues_cents || 0;
+    const paid = (paidRes.data || []).filter((p) => p.athlete_id === a.id).reduce((sum, p) => sum + p.amount_cents, 0);
+    const onPlan = a.payment_status === "plan_active" || a.payment_status === "plan_paused";
+    let status;
+    if (paymentMethod === "klarna") status = paid >= dues ? "bnpl_complete" : "bnpl_active";
+    else status = paid >= dues ? "paid_full" : onPlan ? a.payment_status : "bnpl_active";
+    if (a.payment_status === "paid_full") status = "paid_full";
+    a.new_status = status;
+    (byStatus[status] || (byStatus[status] = [])).push(a.id);
+  }
+  for (const [status, list] of Object.entries(byStatus)) {
+    const saved = await supabase(env, "PATCH", `/athletes?id=in.(${list.join(",")})`, { payment_status: status, payment_method: paymentMethod });
+    if (!saved.ok) return again(`athlete statuses could not be written, http=${saved.status}`);
+  }
+  // A four-payment plan one of them had stops here, as for one athlete.
+  const settled = athletes.filter((a) => a.new_status !== "plan_active" && a.new_status !== "plan_paused");
+  if (settled.length) {
+    const plans = await supabase(env, "GET", `/payment_plans?athlete_id=in.(${settled.map((a) => a.id).join(",")})&status=in.(pending,active,paused)&select=athlete_id`);
+    const withPlans = plans.ok && Array.isArray(plans.data) ? [...new Set(plans.data.map((p) => p.athlete_id))] : settled.map((a) => a.id);
+    for (const athleteId of withPlans) await cancelAthletePlans(env, athleteId);
+  }
+  // One receipt for the whole payment, to each parent address on record.
+  // Only the report that wrote the rows sends it.
+  if (missing.length) {
+    const clubRes = await supabase(env, "GET", `/clubs?id=eq.${athletes[0].club_id}&select=id,name`);
+    const club = clubRes.data?.[0];
+    if (club) {
+      const combined = {
+        names: athletes.map((a) => a.name),
+        lines: athletes.map((a) => ({
+          name: a.name,
+          team: teams.find((t) => t.id === a.team_id)?.name || "",
+          amount_cents: entries.find((e) => e.athlete_id === String(a.id).toLowerCase()).amount_cents
+        }))
+      };
+      const everyStatus = athletes.every((a) => a.new_status === "bnpl_complete") ? "bnpl_complete" : athletes[0].new_status;
+      const sentTo = new Set();
+      for (const a of athletes) {
+        const address = String(a.parent_email || "").trim().toLowerCase();
+        if (!address || sentTo.has(address)) continue;
+        sentTo.add(address);
+        await sendReceiptEmail(env, club, a, total, paymentMethod, everyStatus, pi.id, new Date(pi.created * 1e3), null, null, combined);
+      }
+    }
+  }
+  return json({ received: true, combined: entries.length });
+}
+__name(combinedPaymentSucceeded, "combinedPaymentSucceeded");
 
 // --- Payments arriving ---------------------------------------------------------
 
@@ -5099,6 +5382,8 @@ var index_default = {
             // So the page can leave Klarna off the list above this amount.
             // Checkout enforces it either way.
             klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
+            // Whether a family can pay for several athletes in one payment.
+            combined_checkout: combinedCheckoutOn(env),
             default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
             // PlayFund Cash for families: the percentage and the cap per
             // family, or null when the offer is off.
@@ -5159,6 +5444,7 @@ var index_default = {
         club: {
           ...club,
           klarna_max_amount_cents: KLARNA_MAX_AMOUNT_CENTS,
+          combined_checkout: combinedCheckoutOn(env),
           default_deadline_days_before_season: DEFAULT_DEADLINE_DAYS_BEFORE_SEASON,
           family_cashback: familyCashbackOffer(),
           // Founding Club Bonus: the percentage, the assumed installment
@@ -5881,6 +6167,10 @@ var index_default = {
     if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/plan") && path.split("/").length === 4) {
       return startPlan(request, env, path.split("/")[2]);
     }
+    // One payment for several athletes of one family at one club.
+    if (method === "POST" && path === "/checkout/combined") {
+      return startCombinedCheckout(request, env);
+    }
     if (method === "POST" && path.startsWith("/athlete/") && path.endsWith("/checkout")) {
       const athleteId = path.split("/")[2];
       if (!athleteId) return err("Athlete ID required");
@@ -6057,7 +6347,7 @@ var index_default = {
       const sessionRes = await stripe(env, "GET", `/checkout/sessions/${sessionId}`);
       if (!sessionRes.ok) return err("Session not found", 404);
       const session = sessionRes.data;
-      if (session.metadata?.athlete_id !== athleteId) return err("Forbidden", 403);
+      if (!sessionCoversAthlete(session.metadata, athleteId)) return err("Forbidden", 403);
       if (session.payment_status !== "paid") return json({ email: null });
       return json({ email: session.customer_details?.email || session.customer_email || null });
     }
@@ -6076,7 +6366,7 @@ var index_default = {
       const sessionRes = await stripe(env, "GET", `/checkout/sessions/${sessionId}`);
       if (!sessionRes.ok) return err("Session not found", 404);
       const session = sessionRes.data;
-      if (session.metadata?.athlete_id !== athleteId) return err("Forbidden", 403);
+      if (!sessionCoversAthlete(session.metadata, athleteId)) return err("Forbidden", 403);
       return json({ status: session.status || null, payment_status: session.payment_status || null });
     }
     if (method === "GET" && path === "/athletes/status") {
@@ -6332,6 +6622,10 @@ var index_default = {
       if (eventType === "payment_intent.succeeded" && planNumber) {
         return planPaymentSucceeded(env, event.data.object, metadata, eventId);
       }
+      // One payment that covers several athletes: a row for each of them.
+      if (eventType === "payment_intent.succeeded" && combinedEntries(metadata)) {
+        return combinedPaymentSucceeded(env, event.data.object, metadata, eventId);
+      }
       if (eventType === "payment_intent.succeeded") {
         const pi = event.data.object;
         const amountCents = pi.amount_received;
@@ -6436,7 +6730,7 @@ var index_default = {
           status: "failed",
           payment_method: planNumber ? "card" : pi.payment_method_types?.[0] || "card",
           ...(planNumber ? { installment_number: planNumber } : {}),
-          notes: pi.last_payment_error?.message || "Payment failed"
+          notes: (combinedEntries(metadata) ? `Combined payment for ${metadata.combined} athletes. ` : "") + (pi.last_payment_error?.message || "Payment failed")
         });
         if (planNumber) {
           try {

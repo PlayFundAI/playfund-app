@@ -2964,7 +2964,11 @@
     </div>
     <h1 class="title" style="font-size:26px; margin-bottom:6px;">Multiple athletes,<br>one club.</h1>
     <p class="subtitle" id="combinedPlanClub" style="margin-bottom:16px;">Team Richmond AAU Basketball</p>
-    <p style="font-size:12.5px; color:var(--ink-soft); margin:0 0 16px; line-height:1.6;">No cap or minimum on how many athletes you register. Each athlete has their own payment. Tap an athlete below to pay for them.</p>
+    <p id="combinedIntro" style="font-size:12.5px; color:var(--ink-soft); margin:0 0 16px; line-height:1.6;">No cap or minimum on how many athletes you register. Each athlete has their own payment. Tap an athlete below to pay for them.</p>
+
+    <!-- Shown when installments could not be used for the combined total.
+         Filled in by openCombinedPlan. -->
+    <div id="combinedNotice" style="display:none; background:var(--flag-bg,#FFF7E6); border:1.5px solid var(--flag-border,#E8B800); border-radius:10px; padding:14px 16px; margin-bottom:16px; font-size:13.5px; color:var(--flag-text,#7A5C00); line-height:1.6;"></div>
 
     <!-- Athletes in plan -->
     <div id="combinedAthleteList" style="margin-bottom:4px;"></div>
@@ -2974,7 +2978,79 @@
       <div class="sibling-total-label">Combined season total</div>
       <div class="sibling-total-amt" id="combinedTotal">$0</div>
     </div>
-    <p style="font-size:11.5px; color:var(--ink-soft); margin:4px 0 20px;">Shown for reference only. Pay for each athlete individually using the button next to their name above.</p>
+    <p id="combinedTotalNote" style="font-size:11.5px; color:var(--ink-soft); margin:4px 0 20px;">Shown for reference only. Pay for each athlete individually using the button next to their name above.</p>
+
+    <!-- One payment for every athlete above. Shown by openCombinedPlan when
+         the Worker says paying together is on. -->
+    <div id="combinedPayWrap" style="display:none; margin-top:8px;">
+      <div id="combinedCashback" style="display:none; margin:0 0 16px; padding:10px 12px; border-radius:8px; background:var(--paid-bg); font-size:13.5px; line-height:1.5; color:var(--ink);"><b id="combinedCashbackAmt"></b> <span id="combinedCashbackTerms"></span></div>
+      <div class="payment-section">
+        <div class="payment-section-header">
+          <div class="payment-section-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          </div>
+          <div>
+            <div class="payment-section-title">Pay in full</div>
+            <div class="payment-section-subtitle">One charge for the combined total</div>
+          </div>
+        </div>
+        <div class="payment-instruction">
+          Pay from your bank account or by card. The combined total is charged once and covers every athlete listed.
+        </div>
+        <div class="payment-btn-row">
+          <button class="payment-method-btn" onclick="openCombinedCheckout('bank')">
+            <div class="payment-method-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M12 3 3 8v2h18V8z"/><line x1="6" y1="10" x2="6" y2="18"/><line x1="10" y1="10" x2="10" y2="18"/><line x1="14" y1="10" x2="14" y2="18"/><line x1="18" y1="10" x2="18" y2="18"/></svg>
+            </div>
+            <div>
+              <div class="payment-method-label">Pay by bank</div>
+              <div class="payment-method-sub">US bank account &middot; takes a few business days to clear</div>
+            </div>
+            <svg class="payment-method-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+          <button class="payment-method-btn" onclick="openCombinedCheckout('card')">
+            <div class="payment-method-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            </div>
+            <div>
+              <div class="payment-method-label">Pay by card</div>
+              <div class="payment-method-sub">Visa, Mastercard, Amex, Apple&nbsp;Pay, Google&nbsp;Pay</div>
+            </div>
+            <svg class="payment-method-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Installments on the combined total. Hidden when the total is above
+           the installment maximum the Worker reports. -->
+      <div class="payment-section" id="combinedKlarnaSection">
+        <div class="payment-section-header">
+          <div class="payment-section-icon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </div>
+          <div>
+            <div class="payment-section-title">Pay in installments</div>
+            <div class="payment-section-subtitle">Split the combined total over time via Klarna</div>
+          </div>
+        </div>
+        <div class="payment-instruction">
+          You'll go straight to Klarna, who'll ask for a few quick details to make an approval decision on the combined total. Approval and repayment terms are set by Klarna, not PlayFund. Using Klarna may affect your credit depending on the plan you're offered.
+        </div>
+        <div class="payment-btn-row">
+          <button class="payment-method-btn" onclick="openCombinedCheckout('klarna')">
+            <div class="payment-method-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            </div>
+            <div>
+              <div class="payment-method-label">Pay over time with Klarna</div>
+              <div class="payment-method-sub">Commonly 4 interest-free payments, if approved</div>
+            </div>
+            <svg class="payment-method-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          </button>
+        </div>
+      </div>
+      <p id="combinedKlarnaNote" style="display:none; font-size:12.5px; color:var(--ink-soft); line-height:1.6; margin:4px 0 16px;"></p>
+    </div>
 
     <p style="font-size:11.5px; color:var(--ink-soft); text-align:center; line-height:1.6;">
       Secured by Stripe · No PlayFund account required
@@ -3502,6 +3578,13 @@ var usStates = ["Virginia"];
         // below wipes the query string a moment from now.
         try { state.checkoutSessionId = params.get('session_id') || null; } catch(e){}
         history.replaceState(null, '', window.location.pathname);
+        // One payment for several athletes: the athletes it was for were
+        // kept in this tab before the parent left for the checkout page.
+        var together = params.get('combined') ? combinedCheckoutIds(athId) : null;
+        if(together){
+          setTimeout(function(){ resolveCombinedAfterCheckout(together, { returned: true }); }, 1100);
+          return;
+        }
         setTimeout(function(){ resolveAthleteAfterCheckout(athId, { returned: true }); }, 1100);
       } catch(e){}
     })();
@@ -6154,7 +6237,9 @@ var usStates = ["Virginia"];
   // ---------- sibling / combined plan ----------
   function getUnpaidAthletes(){
     return state.athletes.filter(function(a){
-      return !a.paymentStatus; // null / undefined = not yet paid
+      // Not yet paid: nothing on record, or 'unpaid' as an athlete added
+      // from a link carries it until the next refresh.
+      return !a.paymentStatus || a.paymentStatus === 'unpaid';
     });
   }
 
@@ -6191,8 +6276,21 @@ var usStates = ["Virginia"];
     if(panel) panel.style.display = 'none';
   }
 
-  function openCombinedPlan(){
-    // Find the group of unpaid athletes from the same club
+  // The Worker takes this many athletes in one payment at most.
+  var COMBINED_MAX_ATHLETES = 8;
+  var COMBINED_IDS_KEY = 'pf_combined_checkout';
+
+  function listNames(names){
+    if(names.length <= 1) return names[0] || '';
+    return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  }
+
+  // The unpaid athletes at one club, as the several-athletes screen shows
+  // them. `together` are the ones a single payment can cover: confirmed by
+  // the club, on a team with dues, and not turned away by the Worker a
+  // moment ago. It is empty unless the Worker says paying together is on
+  // and at least two athletes qualify.
+  function combinedGroup(){
     var unpaid = getUnpaidAthletes();
     var clubGroups = {};
     unpaid.forEach(function(a){
@@ -6203,48 +6301,321 @@ var usStates = ["Virginia"];
       clubGroups[key].athletes.push({ athlete: a, team: ct.team });
     });
     var group = Object.values(clubGroups).find(function(g){ return g.athletes.length >= 2; });
+    if(!group) return null;
+    var skip = state.combinedSkip || {};
+    var together = group.club.combined_checkout === true ? group.athletes.filter(function(entry){
+      return entry.athlete.supabaseId && !skip[entry.athlete.supabaseId] &&
+        entry.athlete.approvalStatus !== 'pending' && entry.team && entry.team.dues > 0;
+    }).slice(0, COMBINED_MAX_ATHLETES) : [];
+    group.together = together.length >= 2 ? together : [];
+    return group;
+  }
+
+  // notice: 'declined' when the installment provider turned the combined
+  // total down, 'unavailable' when installments could not be offered for it.
+  function openCombinedPlan(notice){
+    var group = combinedGroup();
     if(!group) return;
 
     state.combinedPlan = group;
+    var paysTogether = group.together.length >= 2;
 
     // Populate the screen
     var clubName = group.club.name;
     document.getElementById('combinedPlanClub').textContent = clubName;
+    document.getElementById('combinedIntro').textContent = paysTogether
+      ? 'One payment covers every athlete below, with no cap or minimum on how many you register. To pay for one athlete alone, use the button next to their name.'
+      : 'No cap or minimum on how many athletes you register. Each athlete has their own payment. Tap an athlete below to pay for them.';
 
-    // Build athlete list, each with its own real "Pay" button
+    var noticeEl = document.getElementById('combinedNotice');
+    var declined = paysTogether && notice === 'declined';
+    if(declined){
+      noticeEl.textContent = "The installment plan couldn't be approved for the combined total. You can pay the total by bank or card, or see the other options for each athlete.";
+    } else if(paysTogether && notice === 'unavailable'){
+      noticeEl.textContent = "Installments aren't available for the combined total. You can pay the total by bank or card, or pay for each athlete on their own.";
+    }
+    noticeEl.style.display = paysTogether && (notice === 'declined' || notice === 'unavailable') ? '' : 'none';
+
+    // Build the athlete list. Every athlete keeps a button of their own.
     var listEl = document.getElementById('combinedAthleteList');
     listEl.innerHTML = '';
     var totalDues = 0;
     group.athletes.forEach(function(entry){
       var dues = entry.team ? (entry.team.dues || 0) : 0;
-      totalDues += dues;
+      var inPayment = !paysTogether || group.together.indexOf(entry) !== -1;
+      if(inPayment) totalDues += dues;
       var alreadyPaid = entry.athlete.paymentStatus === 'full' || entry.athlete.paymentStatus === 'bnpl';
+      var sub = entry.team ? entry.team.name : clubName;
+      var leftOut = paysTogether && !inPayment;
       var row = document.createElement('div');
       row.className = 'sibling-athlete-row';
       row.innerHTML =
-        '<div>' +
+        '<div style="min-width:0;">' +
           '<div class="sibling-athlete-name">' + escapeHtml(entry.athlete.name) + '</div>' +
-          '<div class="sibling-athlete-sub">' + escapeHtml(entry.team ? entry.team.name : clubName) + '</div>' +
+          '<div class="sibling-athlete-sub">' + escapeHtml(sub) + '</div>' +
+          (leftOut ? '<div class="sibling-athlete-sub">' + (entry.athlete.approvalStatus === 'pending'
+            ? 'Waiting on the club to confirm. Not in this payment.'
+            : 'Not in this payment. Pay for this athlete on their own.') + '</div>' : '') +
         '</div>' +
-        '<div style="display:flex; align-items:center; gap:10px;">' +
+        '<div style="display:flex; align-items:center; gap:10px; flex-shrink:0; margin-left:10px;">' +
           '<div class="sibling-athlete-amt">$' + escapeHtml(dues.toLocaleString()) + '</div>' +
           (alreadyPaid
             ? '<span class="status-pill status-paid">Paid</span>'
-            : '<button class="btn btn-secondary" style="padding:8px 14px; font-size:12.5px;">Pay</button>') +
+            : '<button class="btn btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;">' +
+                (declined && inPayment ? 'Other options' : paysTogether ? 'Pay alone' : 'Pay') + '</button>') +
         '</div>';
       var payBtn = row.querySelector('button');
-      if(payBtn) payBtn.addEventListener('click', function(){ payCombinedAthlete(entry.athlete.id); });
+      if(payBtn) payBtn.addEventListener('click', function(){
+        // After a decline the athlete's own fork: the club's 4-payment plan
+        // where it is on, paying in full, or the club's own plan.
+        if(declined && inPayment){ state.activeAthleteId = entry.athlete.id; showDeclineScreen(); return; }
+        payCombinedAthlete(entry.athlete.id);
+      });
       listEl.appendChild(row);
     });
 
     document.getElementById('combinedTotal').textContent = '$' + totalDues.toLocaleString();
+    document.getElementById('combinedTotalNote').style.display = paysTogether ? 'none' : '';
+    document.getElementById('combinedPayWrap').style.display = paysTogether ? '' : 'none';
+
+    if(paysTogether){
+      // PlayFund Cash on the combined total. The cap is per family.
+      var cashback = familyCashbackFor(group.club, totalDues, combinedPaidElsewhere(group.together));
+      var cashbackEl = document.getElementById('combinedCashback');
+      if(cashback && cashback.full){
+        document.getElementById('combinedCashbackAmt').textContent = 'Your family has already earned its ' + cashback.cap + ' of PlayFund Cash.';
+        document.getElementById('combinedCashbackTerms').textContent = 'It is ' + cashback.percent + '% back, up to ' + cashback.cap + ' per family.';
+        cashbackEl.style.display = '';
+      } else if(cashback){
+        document.getElementById('combinedCashbackAmt').textContent = 'Get ' + cashback.amount + ' back with PlayFund Cash.';
+        document.getElementById('combinedCashbackTerms').textContent =
+          cashback.percent + '% of your registration, up to ' + cashback.cap + ' per family, however you pay. ' +
+          'We send it back to the payment you used after the season starts.';
+        cashbackEl.style.display = '';
+      } else {
+        cashbackEl.style.display = 'none';
+      }
+      // Installments have a maximum, and it applies to the total here. Each
+      // athlete's own page still offers them for that athlete's amount.
+      var klarnaMaxCents = group.club.klarna_max_amount_cents;
+      var overKlarnaMax = klarnaMaxCents != null && Math.round(totalDues * 100) > klarnaMaxCents;
+      document.getElementById('combinedKlarnaSection').style.display = overKlarnaMax ? 'none' : '';
+      var klarnaNote = document.getElementById('combinedKlarnaNote');
+      klarnaNote.textContent = overKlarnaMax
+        ? "Installments aren't available for a total above $" + (klarnaMaxCents / 100).toLocaleString() + '. To pay in installments, pay for each athlete on their own.'
+        : '';
+      klarnaNote.style.display = overKlarnaMax ? '' : 'none';
+    }
 
     showScreen('combined-plan');
+  }
+
+  // Back to the several-athletes screen from a checkout that did not end
+  // in a payment, with the back button leading where it did before.
+  function backToCombinedPlan(notice){
+    while(screenOrder.length && /^(embedded-checkout|combined-plan)$/.test(screenOrder[screenOrder.length - 1])) screenOrder.pop();
+    if(screenOrder[screenOrder.length - 1] === 'parent-home') screenOrder.pop();
+    showScreen('parent-home', true);
+    openCombinedPlan(notice);
+  }
+
+  // What the family has already paid at this club for athletes outside the
+  // combined payment.
+  function combinedPaidElsewhere(entries){
+    return entries.reduce(function(most, entry){ return Math.max(most, familyPaidElsewhere(entry.athlete)); }, 0);
   }
 
   function payCombinedAthlete(localAthleteId){
     state.activeAthleteId = localAthleteId;
     openAthleteDetail(localAthleteId);
+  }
+
+  // The athletes a combined checkout in this tab was opened for, when
+  // `athId` is one of them. Null otherwise.
+  function combinedCheckoutIds(athId){
+    try {
+      var ids = JSON.parse(sessionStorage.getItem(COMBINED_IDS_KEY) || 'null');
+      if(Array.isArray(ids) && ids.length >= 2 && ids.indexOf(athId) !== -1) return ids;
+    } catch(e){}
+    return null;
+  }
+
+  // One checkout for every athlete in the combined payment. choice is
+  // 'bank', 'card' or 'klarna', as for one athlete (see openStripeCheckout).
+  // The Worker checks every athlete again and works out the total itself.
+  async function openCombinedCheckout(choice){
+    var group = state.combinedPlan;
+    if(!group || !group.together || group.together.length < 2) return;
+    var ids = group.together.map(function(entry){ return entry.athlete.supabaseId; });
+    var paymentType = choice === 'klarna' ? 'bnpl' : 'full';
+    trackEvent('payment_method_selected', { payment_type: paymentType, payment_choice: choice, combined: ids.length });
+    var errEl = document.getElementById('embeddedCheckoutError');
+    var containerEl = document.getElementById('embeddedCheckoutContainer');
+    if(errEl){ errEl.style.display = 'none'; errEl.textContent = ''; }
+    if(containerEl) containerEl.innerHTML = '';
+    var titleEl = document.getElementById('embeddedCheckoutTitle');
+    if(titleEl) titleEl.textContent = choice === 'klarna' ? 'Set up installments' : choice === 'bank' ? 'Pay by bank' : 'Pay by card';
+    showScreen('embedded-checkout');
+
+    try {
+      var res = await fetch(WORKER_URL + '/checkout/combined', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ athlete_ids: ids, payment_choice: choice })
+      });
+      var data = await res.json();
+      if(!res.ok || !data.client_secret){
+        trackEvent('checkout_error', { payment_type: paymentType, stage: 'create_session', reason: data.reason || null, combined: ids.length });
+        if(data.reason === 'bnpl_unavailable'){ backToCombinedPlan('unavailable'); return; }
+        if(data.reason === 'combined_unavailable'){
+          group.club.combined_checkout = false;
+          toast("Paying for several athletes together isn't available right now. You can pay for each athlete on their own.");
+          backToCombinedPlan();
+          return;
+        }
+        // One of the athletes cannot be part of the payment: already paid,
+        // waiting on the club, or on a team with no dues. They are left out
+        // and the rest can still be paid for.
+        if(Array.isArray(data.athlete_ids) && data.athlete_ids.length){
+          state.combinedSkip = state.combinedSkip || {};
+          data.athlete_ids.forEach(function(id){ state.combinedSkip[id] = true; });
+          await syncPaymentStatuses(state.athletes);
+          renderAthleteList();
+          toast(data.error || 'One of these athletes can\'t be paid for together with the others.');
+          if(combinedGroup()) backToCombinedPlan();
+          else { screenOrder = []; showScreen('parent-home', true); }
+          return;
+        }
+        if(errEl){ errEl.textContent = data.error || 'Unable to start checkout. Please try again.'; errEl.style.display = 'block'; }
+        return;
+      }
+      try { sessionStorage.setItem(COMBINED_IDS_KEY, JSON.stringify(ids)); } catch(e){}
+      var stripe = await getStripeClient();
+      if(activeEmbeddedCheckout){ try { activeEmbeddedCheckout.destroy(); } catch(e){} activeEmbeddedCheckout = null; }
+      activeEmbeddedCheckout = await stripe.initEmbeddedCheckout({
+        clientSecret: data.client_secret,
+        onComplete: function(){
+          trackEvent('checkout_completed', { payment_type: paymentType, payment_choice: choice, combined: ids.length });
+          setTimeout(function(){ resolveCombinedAfterCheckout(ids, { bank: choice === 'bank' }); }, 500);
+        }
+      });
+      activeEmbeddedCheckout.mount('#embeddedCheckoutContainer');
+      trackEvent('checkout_mounted', { payment_type: paymentType, combined: ids.length });
+    } catch(e){
+      trackEvent('checkout_error', { payment_type: paymentType, stage: 'mount', combined: ids.length });
+      if(errEl){ errEl.textContent = 'Network error. Please try again.'; errEl.style.display = 'block'; }
+    }
+  }
+
+  // After a combined checkout: the same questions as for one athlete (see
+  // resolveAthleteAfterCheckout), asked of the first athlete, since the
+  // payment is recorded for all of them together.
+  async function resolveCombinedAfterCheckout(ids, opts){
+    state.athletes = loadAthletes();
+    var locals = ids.map(function(id){ return state.athletes.find(function(a){ return a.supabaseId === id; }); })
+                    .filter(Boolean);
+    if(!locals.length){ showScreen('home', true); return; }
+    var isBank = !!(opts && opts.bank);
+
+    var funded = await pollAthleteFunded(ids[0], isBank ? 2 : 5, 1500);
+    if(funded){
+      try { sessionStorage.removeItem(COMBINED_IDS_KEY); } catch(e){}
+      await hydrateClubCache(locals);
+      var ct = getAthleteClubTeam(locals[0]);
+      var totalDues = 0;
+      locals.forEach(function(a){ var t = getAthleteClubTeam(a).team; if(t && t.dues > 0) totalDues += t.dues; });
+      // Worked out before the athletes are marked paid on this device.
+      var earned = ct.club ? familyCashbackFor(ct.club, totalDues, combinedPaidElsewhere(locals.map(function(a){ return { athlete: a }; }))) : null;
+      var paid = [];
+      for(var i = 0; i < locals.length; i++){
+        var one = locals[i].supabaseId === ids[0] ? funded : await pollAthleteFunded(locals[i].supabaseId, 3, 1000);
+        if(!one) continue;
+        state.activeAthleteId = locals[i].id;
+        recordAthletePayment(one.method, state.selectedTermWeeks, one.payment, one.plan);
+        paid.push(locals[i]);
+      }
+      trackEvent('checkout_confirmed', { payment_type: funded.method, combined: paid.length });
+      showCombinedConfirmation(paid, funded.method, ct.club, earned);
+      return;
+    }
+
+    if(isBank){
+      try { sessionStorage.removeItem(COMBINED_IDS_KEY); } catch(e){}
+      trackEvent('checkout_bank_submitted', { combined: ids.length });
+      toast("Bank payment submitted. It takes a few business days to clear, and your registrations will update on their own once it does. You don't need to pay again.");
+      showScreen('home', true);
+      return;
+    }
+
+    var backToCombined = async function(notice){
+      await hydrateClubCache(locals);
+      renderAthleteList();
+      backToCombinedPlan(notice);
+    };
+    // A decline is on record against the first athlete.
+    var declined = await pollAthleteDeclined(ids[0], 3, 1200, 5 * 60 * 1000);
+    if(declined){
+      trackEvent('checkout_declined', { combined: ids.length });
+      await backToCombined('declined');
+      return;
+    }
+    if(opts && opts.returned && await checkoutWasAbandoned(ids[0])){
+      trackEvent('checkout_abandoned', { combined: ids.length });
+      toast("That payment wasn't completed, so nothing was charged. Choose how you'd like to pay.");
+      await backToCombined();
+      return;
+    }
+
+    trackEvent('checkout_unresolved', { combined: ids.length });
+    toast("We're still confirming your payment. This can take a minute. Check back shortly and your registrations will update on their own.");
+    showScreen('home', true);
+  }
+
+  // The confirmation for a combined payment. recordAthletePayment has filled
+  // the screen in for the last athlete. This puts every athlete on it.
+  function showCombinedConfirmation(paid, method, club, earned){
+    var full = method === 'full';
+    var screen = full ? 'confirm-now' : 'confirm-terms';
+    if(paid.length >= 2){
+      var names = listNames(paid.map(function(a){ return a.name; }));
+      var clubName = club ? club.name : 'your club';
+      document.getElementById(full ? 'confirmNowTitle' : 'confirmTermsTitle').textContent = names + ' are registered';
+      document.getElementById(full ? 'confirmNowSub' : 'confirmTermsSub').textContent = full
+        ? clubName + ' has been paid in full for the season. Nothing else is due.'
+        : clubName + ' has been paid in full. Klarna is handling your installment plan directly.';
+      var rows = [];
+      var pointer = null;
+      paid.forEach(function(a){
+        (a.history || []).forEach(function(item){
+          if(item.status === 'paid') rows.push(Object.assign({}, item, { label: a.name + ': ' + item.label }));
+          else pointer = item;
+        });
+      });
+      if(pointer) rows.push(pointer);
+      document.getElementById(full ? 'confirmNowSchedule' : 'confirmTermsSchedule').innerHTML =
+        '<div class="payment-schedule-title">' + (full ? 'Your payment' : 'Your payment schedule') + '</div>' +
+        rows.map(renderScheduleRow).join('');
+      var earnedEl = document.getElementById(full ? 'confirmNowCashback' : 'confirmTermsCashback');
+      if(earnedEl){
+        earnedEl.textContent = '';
+        if(earned && earned.full){
+          earnedEl.textContent = 'Your family has already earned its ' + earned.cap + ' of PlayFund Cash on an earlier registration.';
+          earnedEl.style.display = '';
+        } else if(earned){
+          var lead = document.createElement('b');
+          lead.textContent = 'PlayFund Cash: ' + earned.amount + ' back on these registrations.';
+          earnedEl.appendChild(lead);
+          earnedEl.appendChild(document.createTextNode(
+            (full ? ' After the season starts, we send it back to the card or bank account you paid with.'
+                  : ' After the season starts, it comes off what you owe on your installment plan.') +
+            ' Up to ' + earned.cap + ' per family.'));
+          earnedEl.style.display = '';
+        } else {
+          earnedEl.style.display = 'none';
+        }
+      }
+    }
+    showScreen(screen, true);
   }
 
   // PlayFund Cash on the payment screen, shown at the price.

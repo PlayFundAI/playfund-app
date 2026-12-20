@@ -21,6 +21,9 @@ PAY_IN_FULL_PMC_ID = "pmc_1UGUtGQ2kPXJfofJ8u02ZZHT"
 # a club. Stripe charges the platform 5.99% + 30c on Klarna and we pay it under
 # destination charges, so break-even on an installment payment is ~6.02%.
 MIN_FEE_BPS = "605"
+# COMBINED_CHECKOUT is not set here, so one payment for several athletes is
+# off. A person sets it to "on" only after
+# migrations/2026-12-19-payments-one-row-per-athlete.sql has been applied.
 APP_URL = "https://www.playfundai.com/app/"
 WORKER_URL = "https://playfund-worker.playfund.workers.dev"
 

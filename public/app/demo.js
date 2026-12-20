@@ -165,11 +165,12 @@
   // The email a family gets with its payment link, as the Worker writes it.
   // The guide shows it in a stand-in card. The block is made by
   // demo/emails.mjs, and worker/demo-emails.test.mjs fails if it is not what
-  // the Worker sends. PFDEMOCLUBNAME, PFDEMOCODE, $8,888,888 and $2222222
+  // the Worker sends. PFDEMOCLUBNAME, PFDEMOCODE, $8,888,888 and $2,222,222
   // mark where this demo's club name, club code, dues and a quarter of the
-  // dues go.
+  // dues go, and the row that holds PFDEMOFEELABEL is repeated once for each
+  // line of the demo club's dues.
   /* DEMO-EMAILS:BEGIN made by demo/emails.mjs from the Worker. Do not edit by hand. */
-  var DEMO_EMAILS = {"paymentLink":{"from":"PFDEMOCLUBNAME via PlayFund \u003Cadmin@playfundai.com>","to":"ana.bell@example.com","subject":"Marcus Bell is confirmed, you can now pay for PFDEMOCLUBNAME","html":"\u003C!DOCTYPE html>\u003Chtml>\u003Chead>\u003Cmeta charset=\"UTF-8\">\u003Cstyle>\n    body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Arial,sans-serif;margin:0;padding:0;background:#F4F7F6;}\n  \u003C/style>\u003C/head>\u003Cbody style=\"margin:0;padding:0;background:#F4F7F6;\">\n  \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"background:#F4F7F6;\">\u003Ctr>\u003Ctd align=\"center\" style=\"padding:32px 16px;\">\n  \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"520\" style=\"background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);\">\n    \u003Ctr>\u003Ctd style=\"background:#004643;padding:18px 28px;\">\n      \u003Cspan style=\"font-size:20px;font-weight:800;color:#fff;\">Play\u003C/span>\u003Cspan style=\"font-size:20px;font-weight:800;color:#5BA888;\">Fund\u003C/span>\n      \u003Cspan style=\"float:right;font-size:12px;color:rgba(255,255,255,0.6);\">PFDEMOCLUBNAME\u003C/span>\n    \u003C/td>\u003C/tr>\n    \u003Ctr>\u003Ctd style=\"padding:28px;\">\n      \u003Cp style=\"margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;\">You're confirmed\u003C/p>\n      \u003Ch2 style=\"margin:0 0 12px;font-size:22px;font-weight:800;color:#004643;\">Marcus Bell is confirmed on the roster.\u003C/h2>\n      \u003Cp style=\"margin:0 0 20px;font-size:15px;color:#6B7280;line-height:1.6;\">\n        PFDEMOCLUBNAME has confirmed Marcus Bell is on the team. You can now complete payment for the season.\n      \u003C/p>\n      \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"background:#F4F7F6;border-radius:10px;margin-bottom:20px;\">\n        \u003Ctr>\u003Ctd style=\"padding:16px;\">\n          \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\">\n            \u003Ctr>\n              \u003Ctd style=\"font-size:13px;color:#6B7280;\">Season dues\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:16px;font-weight:800;color:#004643;\">$8,888,888\u003C/td>\n            \u003C/tr>\n            \u003Ctr>\n              \u003Ctd style=\"font-size:13px;color:#6B7280;padding-top:6px;\">Team\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:13px;font-weight:700;color:#004643;padding-top:6px;\">14U Select\u003C/td>\n            \u003C/tr>\n          \u003C/table>\n        \u003C/td>\u003C/tr>\n      \u003C/table>\n      \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\">\u003Ctr>\n        \u003Ctd width=\"48%\" style=\"padding:14px;background:#004643;border-radius:10px;text-align:center;\">\n          \u003Cp style=\"margin:0 0 4px;font-size:11px;color:#5BA888;font-weight:700;text-transform:uppercase;\">Pay in full\u003C/p>\n          \u003Cp style=\"margin:0 0 10px;font-size:20px;font-weight:800;color:#fff;\">$8,888,888\u003C/p>\n          \u003Ca href=\"https://app.invalid/app/?code=PFDEMOCODE&athlete=a-marcus-bell&method=full\" style=\"display:inline-block;background:#5BA888;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;\">Pay now\u003C/a>\n        \u003C/td>\n        \u003Ctd width=\"4%\">\u003C/td>\n        \u003Ctd width=\"48%\" style=\"padding:14px;background:#F4F7F6;border-radius:10px;text-align:center;\">\n          \u003Cp style=\"margin:0 0 4px;font-size:11px;color:#9CA3AF;font-weight:700;text-transform:uppercase;\">Installments\u003C/p>\n          \u003Cp style=\"margin:0 0 10px;font-size:20px;font-weight:800;color:#004643;\">$2222222\u003Cspan style=\"font-size:13px;font-weight:500;color:#9CA3AF;\">/mo\u003C/span>\u003C/p>\n          \u003Ca href=\"https://app.invalid/app/?code=PFDEMOCODE&athlete=a-marcus-bell&method=bnpl\" style=\"display:inline-block;background:#004643;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;\">Set up plan\u003C/a>\n        \u003C/td>\n      \u003C/tr>\u003C/table>\n      \u003Cp style=\"margin:20px 0 0;font-size:12px;color:#9CA3AF;text-align:center;\">\n        Questions? Reply to this email, contact PFDEMOCLUBNAME directly, or reach \u003Ca href=\"mailto:admin@playfundai.com\" style=\"color:#5BA888;text-decoration:none;\">admin@playfundai.com\u003C/a>.\n      \u003C/p>\n    \u003C/td>\u003C/tr>\n  \u003C/table>\n  \u003C/td>\u003C/tr>\u003C/table>\n  \u003C/body>\u003C/html>"}};
+  var DEMO_EMAILS = {"paymentLink":{"from":"PFDEMOCLUBNAME via PlayFund \u003Cadmin@playfundai.com>","to":"ana.bell@example.com","subject":"Marcus Bell is confirmed, you can now pay for PFDEMOCLUBNAME","html":"\u003C!DOCTYPE html>\u003Chtml>\u003Chead>\u003Cmeta charset=\"UTF-8\">\u003Cstyle>\n    body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Arial,sans-serif;margin:0;padding:0;background:#F4F7F6;}\n  \u003C/style>\u003C/head>\u003Cbody style=\"margin:0;padding:0;background:#F4F7F6;\">\n  \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"background:#F4F7F6;\">\u003Ctr>\u003Ctd align=\"center\" style=\"padding:32px 16px;\">\n  \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"520\" style=\"background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);\">\n    \u003Ctr>\u003Ctd style=\"background:#004643;padding:18px 28px;\">\n      \u003Cspan style=\"font-size:20px;font-weight:800;color:#fff;\">Play\u003C/span>\u003Cspan style=\"font-size:20px;font-weight:800;color:#5BA888;\">Fund\u003C/span>\n      \u003Cspan style=\"float:right;font-size:12px;color:rgba(255,255,255,0.6);\">PFDEMOCLUBNAME\u003C/span>\n    \u003C/td>\u003C/tr>\n    \u003Ctr>\u003Ctd style=\"padding:28px;\">\n      \u003Cp style=\"margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;\">You're confirmed\u003C/p>\n      \u003Ch2 style=\"margin:0 0 12px;font-size:22px;font-weight:800;color:#004643;\">Marcus Bell is confirmed on the roster.\u003C/h2>\n      \u003Cp style=\"margin:0 0 20px;font-size:15px;color:#6B7280;line-height:1.6;\">\n        PFDEMOCLUBNAME has confirmed Marcus Bell is on the team. You can now complete payment for the season.\n      \u003C/p>\n      \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"background:#F4F7F6;border-radius:10px;margin-bottom:20px;\">\n        \u003Ctr>\u003Ctd style=\"padding:16px;\">\n          \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\">\n            \u003Ctr>\n              \u003Ctd style=\"font-size:13px;color:#6B7280;\">Season dues\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:16px;font-weight:800;color:#004643;\">$8,888,888\u003C/td>\n            \u003C/tr>\n            \u003Ctr>\n              \u003Ctd style=\"font-size:12px;color:#9CA3AF;padding-top:4px;\">PFDEMOFEELABEL\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:12px;color:#9CA3AF;padding-top:4px;\">$8,888,888\u003C/td>\n            \u003C/tr>\n            \u003Ctr>\n              \u003Ctd style=\"font-size:13px;color:#6B7280;padding-top:6px;\">Team\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:13px;font-weight:700;color:#004643;padding-top:6px;\">14U Select\u003C/td>\n            \u003C/tr>\n          \u003C/table>\n        \u003C/td>\u003C/tr>\n      \u003C/table>\n      \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\">\u003Ctr>\n        \u003Ctd width=\"48%\" style=\"padding:14px;background:#004643;border-radius:10px;text-align:center;\">\n          \u003Cp style=\"margin:0 0 4px;font-size:11px;color:#5BA888;font-weight:700;text-transform:uppercase;\">Pay in full\u003C/p>\n          \u003Cp style=\"margin:0 0 10px;font-size:20px;font-weight:800;color:#fff;\">$8,888,888\u003C/p>\n          \u003Ca href=\"https://app.invalid/app/?code=PFDEMOCODE&athlete=a-marcus-bell&method=full\" style=\"display:inline-block;background:#5BA888;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;\">Pay now\u003C/a>\n        \u003C/td>\n        \u003Ctd width=\"4%\">\u003C/td>\n        \u003Ctd width=\"48%\" style=\"padding:14px;background:#F4F7F6;border-radius:10px;text-align:center;\">\n          \u003Cp style=\"margin:0 0 4px;font-size:11px;color:#9CA3AF;font-weight:700;text-transform:uppercase;\">Installments\u003C/p>\n          \u003Cp style=\"margin:0 0 2px;font-size:20px;font-weight:800;color:#004643;\">$2,222,222\u003Cspan style=\"font-size:13px;font-weight:500;color:#9CA3AF;\"> x 4\u003C/span>\u003C/p>\n          \u003Cp style=\"margin:0 0 10px;font-size:11px;color:#9CA3AF;\">Commonly 4 payments, if approved\u003C/p>\n          \u003Ca href=\"https://app.invalid/app/?code=PFDEMOCODE&athlete=a-marcus-bell&method=bnpl\" style=\"display:inline-block;background:#004643;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;\">Set up plan\u003C/a>\n        \u003C/td>\n      \u003C/tr>\u003C/table>\n      \u003Cp style=\"margin:20px 0 0;font-size:12px;color:#9CA3AF;text-align:center;\">\n        Questions? Reply to this email, contact PFDEMOCLUBNAME directly, or reach \u003Ca href=\"mailto:admin@playfundai.com\" style=\"color:#5BA888;text-decoration:none;\">admin@playfundai.com\u003C/a>.\n      \u003C/p>\n    \u003C/td>\u003C/tr>\n  \u003C/table>\n  \u003C/td>\u003C/tr>\u003C/table>\n  \u003C/body>\u003C/html>"}};
   /* DEMO-EMAILS:END */
 
   // Roster mix. Scales with &athletes= but keeps at least one of each bucket,
@@ -473,9 +474,19 @@
   // Select and Marcus Bell, so the family that opens its link a few steps
   // later is the one the club just added.
   var stage = 'season';
-  var setup = { bank: false, team: false, athlete: false, extra: [] };
+  var setup = { bank: false, team: false, athlete: false, mates: [], extra: [] };
   var SETUP_TEAM = 1;
   var SETUP_ATHLETE = 'a-marcus-bell';
+  // The teammates the new club pastes in as a roster: the fixture's own next
+  // three athletes on that team, so nobody is added twice.
+  function setupMates() {
+    return teams[SETUP_TEAM].athletes.filter(function (a) {
+      return a.id !== SETUP_ATHLETE && a.approval_status === 'approved';
+    }).slice(0, 3);
+  }
+  function mateEmail(a) {
+    return a.parent_email || (a.name.split(' ').pop().toLowerCase() + '.family@example.com');
+  }
   function asAdded(a) {
     return Object.assign({}, a, { payment_status: 'unpaid', payment_method: null, payments: [] });
   }
@@ -484,7 +495,8 @@
     var t = teams[SETUP_TEAM];
     var first = findAthlete(SETUP_ATHLETE);
     var list = setup.athlete && first ? [asAdded(first)] : [];
-    return [Object.assign({}, t, { dues: t.dues_cents / 100, athletes: list.concat(setup.extra.map(asAdded)) })];
+    var mates = setupMates().filter(function (a) { return setup.mates.indexOf(a.id) !== -1; });
+    return [Object.assign({}, t, { dues: t.dues_cents / 100, athletes: list.concat(mates.map(asAdded), setup.extra.map(asAdded)) })];
   }
   function authorizedClub() {
     var c = Object.assign({}, club);
@@ -680,6 +692,14 @@
       if (known && !setup.athlete && String(body.athlete_name || '').trim() === known.name) {
         setup.athlete = true;
         return after(700, { athlete: asAdded(known), payment_invite_sent: true, club_can_accept_payments: true }, 201);
+      }
+      // Nor are the teammates it pastes in as a roster.
+      var mate = stage === 'new' ? setupMates().filter(function (a) {
+        return a.name === String(body.athlete_name || '').trim();
+      })[0] : null;
+      if (mate) {
+        if (setup.mates.indexOf(mate.id) === -1) setup.mates.push(mate.id);
+        return after(300, { athlete: asAdded(mate), payment_invite_sent: true, club_can_accept_payments: true }, 201);
       }
       var created = addAthlete(body.athlete_name, tIdx, 'unpaid', null, null, body.parent_email);
       if (stage === 'new') setup.extra.push(created);
@@ -1273,6 +1293,7 @@
     setup.bank = level >= 1;
     setup.team = level >= 2;
     setup.athlete = level >= 3;
+    setup.mates = level >= 3 ? setupMates().map(function (a) { return a.id; }) : [];
   }
   function seasonStage() { stage = 'season'; }
   // Signs the club in the way the deep links do, and hands the app the club
@@ -1356,6 +1377,20 @@
     setValue('addAthleteAdminName', a ? a.name : '');
     setValue('addAthleteAdminEmail', a ? a.parent_email : '');
   }
+  // The same screen with a roster pasted in as a sheet's rows, and checked.
+  function pasteRoster() {
+    var first = findAthlete(SETUP_ATHLETE);
+    var rows = (first ? [first] : []).concat(setupMates());
+    window.showAddAthleteScreen();
+    setValue('rosterImportText', ['Athlete\tParent email'].concat(rows.map(function (a) {
+      return a.name + '\t' + mateEmail(a);
+    })).join('\n'));
+    window.checkRosterImport();
+  }
+  function rosterIsChecked() {
+    var btn = document.getElementById('rosterImportAddBtn');
+    return isOpen('add-athlete-admin') && !!btn && btn.style.display !== 'none' && !btn.disabled;
+  }
   function newClubOverview(level) {
     setupStage(level);
     asClub();
@@ -1433,12 +1468,29 @@
     return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
+  // A quarter of the dues, written the way the Worker writes it.
+  function quarterText() {
+    var q = Math.round(cfg.dues * 100 / 4) / 100;
+    return '$' + q.toLocaleString('en-US', { minimumFractionDigits: q % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  }
+  // The email's one fee row, once for each line of this club's dues.
+  function feeRows(html) {
+    var parts = html.split('PFDEMOFEELABEL');
+    if (parts.length !== 2) return html;
+    var from = parts[0].lastIndexOf('<tr>');
+    var to = parts[1].indexOf('</tr>');
+    if (from === -1 || to === -1) return html;
+    var before = parts[0].slice(from), after = parts[1].slice(0, to + 5);
+    return parts[0].slice(0, from) + fees.map(function (f) {
+      return before + escapeText(f.label) + after.replace('$8,888,888', '$' + f.amount.toLocaleString('en-US'));
+    }).join('') + parts[1].slice(to + 5);
+  }
   function fillMarks(text, asHtml) {
-    return String(text)
+    return (asHtml ? feeRows(String(text)) : String(text))
       .split('PFDEMOCLUBNAME').join(asHtml ? escapeText(cfg.clubName) : cfg.clubName)
       .split('PFDEMOCODE').join(cfg.code)
       .split('$8,888,888').join('$' + cfg.dues.toLocaleString('en-US'))
-      .split('$2222222').join('$' + Math.round(cfg.dues / 4));
+      .split('$2,222,222').join(quarterText());
   }
   function hideEmail() {
     if (mailEl && mailEl.parentNode) mailEl.parentNode.removeChild(mailEl);
@@ -1592,24 +1644,38 @@
     // ── C. The roster ─────────────────────────────────────────────────────
     {
       screen: 'add-athlete-admin',
-      say: 'Add each athlete with a parent email, or email us the roster.',
-      note: 'Or email us your roster at admin@playfundai.com and we add it for you.',
+      say: 'Add athletes one at a time, each with a parent email.',
+      note: '',
       doing: 'The add athlete form, filled in for Marcus Bell.',
       go: function () {
         setupStage(2);
         var c = asClub();
         window.state.team = c.teams[0];
         fillAthlete();
+        window.scrollTo(0, 0);
       }
     },
     {
-      screen: 'roster',
-      say: 'The athlete is on the roster, awaiting payment.',
-      note: '',
-      doing: 'The new team’s roster, with its first athlete.',
+      screen: 'add-athlete-admin',
+      say: 'Or paste the whole roster, or choose a file.',
+      note: 'Or email your roster to admin@playfundai.com and we add it for you.',
+      doing: 'A roster pasted from a sheet, checked before anyone is added.',
       go: function () {
-        if (isOpen('add-athlete-admin') && document.getElementById('addAthleteAdminName').value && !setup.athlete) {
-          window.submitAddAthleteAdmin();
+        setupStage(2);
+        var c = asClub();
+        window.state.team = c.teams[0];
+        pasteRoster();
+      },
+      ring: '#rosterImportPreview'
+    },
+    {
+      screen: 'roster',
+      say: 'The athletes are on the roster, awaiting payment.',
+      note: '',
+      doing: 'The new team’s roster, with its first athletes.',
+      go: function () {
+        if (rosterIsChecked() && stage === 'new' && !setup.athlete) {
+          window.submitRosterImport();
           return;
         }
         setupStage(3);

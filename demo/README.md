@@ -20,14 +20,15 @@ http://localhost:4173/app/?demo=1&guide=1
 Start the server with `demo/serve.json` as shown. It keeps every address
 exactly as typed, so the `demo` part of the address always reaches the page.
 
-With `&guide=1` a panel in the corner walks through thirty-four steps, one
+With `&guide=1` a panel in the corner walks through thirty-five steps, one
 season in order:
 
 1. The club sets itself up: the registration form, the email link and
    password, signing in, and handing its bank details to our payment partner.
 2. It adds a team, with season dates, a payment deadline and the lines the
    dues consist of.
-3. It adds an athlete with a parent email.
+3. It adds an athlete with a parent email, then pastes in the rest of the
+   roster from a sheet.
 4. It sends payment links to its families.
 5. The email a family gets (see below).
 6. The family opens its link, sees what the dues cover and its PlayFund Cash,

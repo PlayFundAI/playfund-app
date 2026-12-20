@@ -30,11 +30,14 @@ export const DEMO_JS = path.join(here, '..', 'public', 'app', 'demo.js');
 
 // Markers. Letters only, so the Worker's own escaping leaves them alone, and
 // dues that no real team has, so the two figures made from them are unique.
+// The team has one fee line, named by FEE_MARK, which demo.js repeats once
+// for each line of the demo club's own dues.
 export const CLUB_MARK = 'PFDEMOCLUBNAME';
 export const CODE_MARK = 'PFDEMOCODE';
 const DUES_CENTS = 888888800;
 export const DUES_MARK = '$8,888,888';
-export const QUARTER_MARK = '$2222222';
+export const QUARTER_MARK = '$2,222,222';
+export const FEE_MARK = 'PFDEMOFEELABEL';
 
 export const BEGIN = '  /* DEMO-EMAILS:BEGIN made by demo/emails.mjs from the Worker. Do not edit by hand. */';
 export const END = '  /* DEMO-EMAILS:END */';
@@ -60,7 +63,7 @@ export async function buildDemoEmails() {
     [DB + '/user_profiles', () => [{ role: 'club_admin', club_id: 'c-demo' }]],
     [DB + '/clubs', () => [{ id: 'c-demo', name: CLUB_MARK, code: CODE_MARK, fee_agreed_at: '2026-11-01T00:00:00.000Z', stripe_account_id: 'acct_placeholder' }]],
     ['https://api.stripe.com/v1/accounts/acct_placeholder', () => ({ charges_enabled: true })],
-    [DB + '/teams', () => [{ id: 't-14u', name: '14U Select', dues_cents: DUES_CENTS }]],
+    [DB + '/teams', () => [{ id: 't-14u', name: '14U Select', dues_cents: DUES_CENTS, fees: [{ label: FEE_MARK, amount: DUES_CENTS / 100 }] }]],
     [DB + '/athletes', () => [{ id: 'a-marcus-bell', name: 'Marcus Bell', parent_email: 'ana.bell@example.com', payment_status: 'unpaid' }]],
     [DB + '/suppressed_emails', () => []],
     [DB + '/events', () => [{}]],
@@ -90,7 +93,7 @@ export async function buildDemoEmails() {
   if (refused.length) throw new Error('The Worker tried to reach something this script does not answer: ' + refused.join(', '));
   if (status !== 200 || sent.length !== 1) throw new Error(`Expected one email from the Worker, got ${sent.length} (status ${status}).`);
   const mail = sent[0];
-  for (const mark of [CLUB_MARK, DUES_MARK, QUARTER_MARK]) {
+  for (const mark of [CLUB_MARK, DUES_MARK, QUARTER_MARK, FEE_MARK]) {
     if (!mail.html.includes(mark)) throw new Error(`The payment link email no longer holds ${mark}. Fix the markers in demo/emails.mjs and where demo.js fills them in.`);
   }
   return { paymentLink: { from: mail.from, to: mail.to[0], subject: mail.subject, html: mail.html } };

@@ -20,7 +20,47 @@ http://localhost:4173/app/?demo=1&guide=1
 Start the server with `demo/serve.json` as shown. It keeps every address
 exactly as typed, so the `demo` part of the address always reaches the page.
 
-With `&guide=1` a panel in the corner walks through twelve steps.
+With `&guide=1` a panel in the corner walks through thirty-five steps, one
+season in order:
+
+1. The club sets itself up: the registration form, the email link and
+   password, signing in, and handing its bank details to our payment partner.
+2. It adds a team, with season dates, a payment deadline and the lines the
+   dues consist of.
+3. It adds an athlete with a parent email, then pastes in the rest of the
+   roster from a sheet.
+4. It sends payment links to its families.
+5. The email a family gets (see below).
+6. The family opens its link, sees what the dues cover and its PlayFund Cash,
+   and pays in full or in installments.
+7. The club's dashboard mid-season: the payout, who has paid, the Founding
+   Club Bonus, an athlete waiting for approval, the roster, reminders and
+   inviting a coach.
+8. A family that is not approved, and the club's 4-payment plan.
+9. The app's FAQ.
+
+The set-up steps show the demo club as a new club: no bank connected, no team
+and no athlete until the steps add them. From the mid-season dashboard on it
+is the same club with its full roster. The team and athlete the new club adds
+are the ones the family steps then use.
+
+### The email preview
+
+The guide shows the payment link email in a card marked as a stand-in for a
+family's inbox. The words are the Worker's own, not a copy typed for the
+demo. `demo/emails.mjs` asks the Worker to send payment links, with every
+outside service replaced by a stand-in on this computer, and keeps the email
+the Worker hands to its mail service. That email sits in a marked block in
+`public/app/demo.js`, with markers where the club's name and dues go, so the
+served demo and the one-file build both show it with no build step. The links
+in the preview cannot be clicked, and no email is sent.
+
+`worker/demo-emails.test.mjs` runs with `node --test` and fails when the block
+is not what the Worker sends. When it fails, make the block again:
+
+```
+node demo/emails.mjs --write
+```
 
 | Key | Does |
 |---|---|
@@ -28,7 +68,13 @@ With `&guide=1` a panel in the corner walks through twelve steps.
 | `←` | Back |
 | `R` | Start again |
 | `G` | Hide or show the panel |
-| `1` to `9` | Jump to a step |
+| `1` to `9` | Jump to one of the first nine steps |
+| `I` | Show or hide each step's longer lines |
+
+The panel shows the step number, one line and back and next arrows, which
+can be clicked. Press `I` for each step's supporting line, a line naming what
+is on screen and the list of keys. `&guide=full` in place of `&guide=1` opens
+the demo with those showing.
 
 If a button has focus, space presses that button, so use `→` after clicking
 one.

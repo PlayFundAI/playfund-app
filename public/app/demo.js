@@ -29,6 +29,10 @@
    draws a product screen. If a screen looks wrong in demo mode, it looks
    wrong in production too.
 
+   Three things on screen are this file's own, and each is marked as a
+   stand-in: the payment sheet, the bank connection and a family's inbox.
+   The email in the inbox is the Worker's own (see DEMO_EMAILS below).
+
    URL
    ───
      ?demo=1                       the demo, club side first
@@ -40,6 +44,7 @@
                                    server or one-file build only)
      &clubcode=NSS26               the club code families would type
      &guide=1                      presenter overlay, → to advance
+     &guide=full                   the overlay with its longer lines showing
      &auto=1                       advances itself, for screen recording
      &screen=club-overview         jump straight to one screen
      &chrome=0                     hide the demo badge and overlay, for
@@ -48,6 +53,7 @@
      &athlete=a-marcus-bell        the parent's emailed link, as a family gets it
 
    Keys with &guide=1: → or space next · ← back · r reset · g hide · 1-9 jump
+                       i show or hide the longer lines
    ═══════════════════════════════════════════════════════════════════════════ */
 (function () {
   'use strict';
@@ -150,10 +156,22 @@
     hasAthlete: !!qs.get('athlete'),
     showChrome: ON_LOCAL_SERVER ? flag('chrome', true) : true,
     guide:      flag('guide', false),
+    guideFull:  qs.get('guide') === 'full',
     auto:       flag('auto', false),
     pending:    flag('pending', false),
     shot:       ON_LOCAL_SERVER && flag('shot', false)
   };
+
+  // The email a family gets with its payment link, as the Worker writes it.
+  // The guide shows it in a stand-in card. The block is made by
+  // demo/emails.mjs, and worker/demo-emails.test.mjs fails if it is not what
+  // the Worker sends. PFDEMOCLUBNAME, PFDEMOCODE, $8,888,888 and $2,222,222
+  // mark where this demo's club name, club code, dues and a quarter of the
+  // dues go, and the row that holds PFDEMOFEELABEL is repeated once for each
+  // line of the demo club's dues.
+  /* DEMO-EMAILS:BEGIN made by demo/emails.mjs from the Worker. Do not edit by hand. */
+  var DEMO_EMAILS = {"paymentLink":{"from":"PFDEMOCLUBNAME via PlayFund \u003Cadmin@playfundai.com>","to":"ana.bell@example.com","subject":"Marcus Bell is confirmed, you can now pay for PFDEMOCLUBNAME","html":"\u003C!DOCTYPE html>\u003Chtml>\u003Chead>\u003Cmeta charset=\"UTF-8\">\u003Cstyle>\n    body{font-family:-apple-system,BlinkMacSystemFont,\"Segoe UI\",Arial,sans-serif;margin:0;padding:0;background:#F4F7F6;}\n  \u003C/style>\u003C/head>\u003Cbody style=\"margin:0;padding:0;background:#F4F7F6;\">\n  \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"background:#F4F7F6;\">\u003Ctr>\u003Ctd align=\"center\" style=\"padding:32px 16px;\">\n  \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"520\" style=\"background:#fff;border-radius:14px;overflow:hidden;box-shadow:0 2px 12px rgba(0,0,0,0.08);\">\n    \u003Ctr>\u003Ctd style=\"background:#004643;padding:18px 28px;\">\n      \u003Cspan style=\"font-size:20px;font-weight:800;color:#fff;\">Play\u003C/span>\u003Cspan style=\"font-size:20px;font-weight:800;color:#5BA888;\">Fund\u003C/span>\n      \u003Cspan style=\"float:right;font-size:12px;color:rgba(255,255,255,0.6);\">PFDEMOCLUBNAME\u003C/span>\n    \u003C/td>\u003C/tr>\n    \u003Ctr>\u003Ctd style=\"padding:28px;\">\n      \u003Cp style=\"margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;\">You're confirmed\u003C/p>\n      \u003Ch2 style=\"margin:0 0 12px;font-size:22px;font-weight:800;color:#004643;\">Marcus Bell is confirmed on the roster.\u003C/h2>\n      \u003Cp style=\"margin:0 0 20px;font-size:15px;color:#6B7280;line-height:1.6;\">\n        PFDEMOCLUBNAME has confirmed Marcus Bell is on the team. You can now complete payment for the season.\n      \u003C/p>\n      \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\" style=\"background:#F4F7F6;border-radius:10px;margin-bottom:20px;\">\n        \u003Ctr>\u003Ctd style=\"padding:16px;\">\n          \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\">\n            \u003Ctr>\n              \u003Ctd style=\"font-size:13px;color:#6B7280;\">Season dues\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:16px;font-weight:800;color:#004643;\">$8,888,888\u003C/td>\n            \u003C/tr>\n            \u003Ctr>\n              \u003Ctd style=\"font-size:12px;color:#9CA3AF;padding-top:4px;\">PFDEMOFEELABEL\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:12px;color:#9CA3AF;padding-top:4px;\">$8,888,888\u003C/td>\n            \u003C/tr>\n            \u003Ctr>\n              \u003Ctd style=\"font-size:13px;color:#6B7280;padding-top:6px;\">Team\u003C/td>\n              \u003Ctd align=\"right\" style=\"font-size:13px;font-weight:700;color:#004643;padding-top:6px;\">14U Select\u003C/td>\n            \u003C/tr>\n          \u003C/table>\n        \u003C/td>\u003C/tr>\n      \u003C/table>\n      \u003Ctable cellpadding=\"0\" cellspacing=\"0\" width=\"100%\">\u003Ctr>\n        \u003Ctd width=\"48%\" style=\"padding:14px;background:#004643;border-radius:10px;text-align:center;\">\n          \u003Cp style=\"margin:0 0 4px;font-size:11px;color:#5BA888;font-weight:700;text-transform:uppercase;\">Pay in full\u003C/p>\n          \u003Cp style=\"margin:0 0 10px;font-size:20px;font-weight:800;color:#fff;\">$8,888,888\u003C/p>\n          \u003Ca href=\"https://app.invalid/app/?code=PFDEMOCODE&athlete=a-marcus-bell&method=full\" style=\"display:inline-block;background:#5BA888;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;\">Pay now\u003C/a>\n        \u003C/td>\n        \u003Ctd width=\"4%\">\u003C/td>\n        \u003Ctd width=\"48%\" style=\"padding:14px;background:#F4F7F6;border-radius:10px;text-align:center;\">\n          \u003Cp style=\"margin:0 0 4px;font-size:11px;color:#9CA3AF;font-weight:700;text-transform:uppercase;\">Installments\u003C/p>\n          \u003Cp style=\"margin:0 0 2px;font-size:20px;font-weight:800;color:#004643;\">$2,222,222\u003Cspan style=\"font-size:13px;font-weight:500;color:#9CA3AF;\"> x 4\u003C/span>\u003C/p>\n          \u003Cp style=\"margin:0 0 10px;font-size:11px;color:#9CA3AF;\">Commonly 4 payments, if approved\u003C/p>\n          \u003Ca href=\"https://app.invalid/app/?code=PFDEMOCODE&athlete=a-marcus-bell&method=bnpl\" style=\"display:inline-block;background:#004643;color:#fff;text-decoration:none;font-size:12px;font-weight:700;padding:8px 16px;border-radius:6px;\">Set up plan\u003C/a>\n        \u003C/td>\n      \u003C/tr>\u003C/table>\n      \u003Cp style=\"margin:20px 0 0;font-size:12px;color:#9CA3AF;text-align:center;\">\n        Questions? Reply to this email, contact PFDEMOCLUBNAME directly, or reach \u003Ca href=\"mailto:admin@playfundai.com\" style=\"color:#5BA888;text-decoration:none;\">admin@playfundai.com\u003C/a>.\n      \u003C/p>\n    \u003C/td>\u003C/tr>\n  \u003C/table>\n  \u003C/td>\u003C/tr>\u003C/table>\n  \u003C/body>\u003C/html>"}};
+  /* DEMO-EMAILS:END */
 
   // Roster mix. Scales with &athletes= but keeps at least one of each bucket,
   // so the dashboard always shows all three rows.
@@ -446,15 +464,53 @@
       bonus_cents: Math.min(Math.round(installmentCents * 0.01), 75000)
     };
   }
+  // The guide begins with a club that has only just registered, and the
+  // rest of the demo is the same club mid-season. `stage` says which one the
+  // club's own screens are shown: 'new' has no bank connected, no team and
+  // no athlete until the set-up steps add them, and 'season' is the full
+  // fixture. Outside the guide the stage is always 'season'.
+  //
+  // The team and the athlete a new club adds are the fixture's own 14U
+  // Select and Marcus Bell, so the family that opens its link a few steps
+  // later is the one the club just added.
+  var stage = 'season';
+  var setup = { bank: false, team: false, athlete: false, mates: [], extra: [] };
+  var SETUP_TEAM = 1;
+  var SETUP_ATHLETE = 'a-marcus-bell';
+  // The teammates the new club pastes in as a roster: the fixture's own next
+  // three athletes on that team, so nobody is added twice.
+  function setupMates() {
+    return teams[SETUP_TEAM].athletes.filter(function (a) {
+      return a.id !== SETUP_ATHLETE && a.approval_status === 'approved';
+    }).slice(0, 3);
+  }
+  function mateEmail(a) {
+    return a.parent_email || (a.name.split(' ').pop().toLowerCase() + '.family@example.com');
+  }
+  function asAdded(a) {
+    return Object.assign({}, a, { payment_status: 'unpaid', payment_method: null, payments: [] });
+  }
+  function newClubTeams() {
+    if (!setup.team) return [];
+    var t = teams[SETUP_TEAM];
+    var first = findAthlete(SETUP_ATHLETE);
+    var list = setup.athlete && first ? [asAdded(first)] : [];
+    var mates = setupMates().filter(function (a) { return setup.mates.indexOf(a.id) !== -1; });
+    return [Object.assign({}, t, { dues: t.dues_cents / 100, athletes: list.concat(mates.map(asAdded), setup.extra.map(asAdded)) })];
+  }
   function authorizedClub() {
     var c = Object.assign({}, club);
     c.founding_bonus = foundingBonus();
-    c.teams = teams.map(function (t) {
+    c.teams = stage === 'new' ? newClubTeams() : teams.map(function (t) {
       return Object.assign({}, t, { dues: t.dues_cents / 100 });
     });
     return c;
   }
   function stats() {
+    if (stage === 'new') {
+      var added = newClubTeams();
+      return { total_athletes: added.length ? added[0].athletes.length : 0, funded_athletes: 0, fronted_cents: 0, collected_cents: 0 };
+    }
     var fundedN = 0, frontedCents = 0, collectedCents = 0;
     athletes.forEach(function (a) {
       if (a.payment_status === 'plan_active') {
@@ -578,15 +634,18 @@
     }
 
     if (method === 'GET' && (m = path.match(/^\/club\/([^/]+)\/stripe-status$/))) {
+      if (stage === 'new' && !setup.bank) return after(180, { connected: false, charges_enabled: false, details_submitted: false });
       return after(180, { connected: true, charges_enabled: true, details_submitted: true });
     }
     if (method === 'POST' && (m = path.match(/^\/club\/([^/]+)\/stripe-onboard$/))) {
       return after(300, { client_secret: 'demo_connect_secret' });
     }
     if (method === 'POST' && (m = path.match(/^\/club\/([^/]+)\/send-payment-links$/))) {
-      var unpaid = athletes.filter(function (a) {
-        return a.approval_status === 'approved' && a.payment_status === 'unpaid';
-      });
+      var unpaid = stage === 'new'
+        ? (newClubTeams()[0] || { athletes: [] }).athletes
+        : athletes.filter(function (a) {
+          return a.approval_status === 'approved' && a.payment_status === 'unpaid';
+        });
       state.linksSent += unpaid.length;
       return after(700, { success: true, sent: unpaid.length, skipped: [] });
     }
@@ -605,6 +664,11 @@
     }
 
     if (method === 'POST' && path === '/team') {
+      // A new club's first team is the fixture's own, with nobody on it yet.
+      if (stage === 'new') {
+        setup.team = true;
+        return after(600, { team: Object.assign({}, teams[SETUP_TEAM], { athletes: [] }) }, 201);
+      }
       var t = {
         id: 't-new-' + (++seq),
         name: body.name,
@@ -623,7 +687,22 @@
     if (method === 'POST' && path === '/athlete') {
       var tIdx = 0;
       for (var i = 0; i < teams.length; i++) if (teams[i].id === body.team_id) tIdx = i;
+      // A new club's first athlete is the fixture's own, not a second copy.
+      var known = stage === 'new' ? findAthlete(SETUP_ATHLETE) : null;
+      if (known && !setup.athlete && String(body.athlete_name || '').trim() === known.name) {
+        setup.athlete = true;
+        return after(700, { athlete: asAdded(known), payment_invite_sent: true, club_can_accept_payments: true }, 201);
+      }
+      // Nor are the teammates it pastes in as a roster.
+      var mate = stage === 'new' ? setupMates().filter(function (a) {
+        return a.name === String(body.athlete_name || '').trim();
+      })[0] : null;
+      if (mate) {
+        if (setup.mates.indexOf(mate.id) === -1) setup.mates.push(mate.id);
+        return after(300, { athlete: asAdded(mate), payment_invite_sent: true, club_can_accept_payments: true }, 201);
+      }
       var created = addAthlete(body.athlete_name, tIdx, 'unpaid', null, null, body.parent_email);
+      if (stage === 'new') setup.extra.push(created);
       // Self-serve registrations stay pending in production. Demo mode keeps
       // that honest: the athlete the club added is approved, one a parent
       // adds is not, and the approval wall is part of the story.
@@ -1056,15 +1135,45 @@
     '.pfd-guide{position:fixed;right:14px;bottom:14px;z-index:2000;width:330px;max-width:calc(100vw - 28px);' +
       'background:#04302E;color:#fff;border-radius:14px;padding:16px 18px 14px;' +
       'font-family:Inter,sans-serif;box-shadow:0 18px 50px rgba(0,70,67,.28)}' +
+    '.pfd-guide:not(.is-full):not(.is-min){width:300px;padding:11px 14px 12px}' +
     '.pfd-guide.is-min{width:auto;padding:9px 13px}' +
-    '.pfd-step{font:700 10.5px/1 Inter,sans-serif;letter-spacing:.08em;color:#8FD3B6;text-transform:uppercase;margin-bottom:8px}' +
-    '.pfd-say{font-size:14.5px;font-weight:700;line-height:1.45;margin-bottom:8px}' +
+    // On a phone, a step whose subject is at the foot of the screen moves the
+    // panel to the top so it does not sit on it.
+    '@media (max-width:640px){.pfd-guide.is-top{bottom:auto;top:30px}}' +
+    '.pfd-top{display:flex;align-items:center;justify-content:space-between;margin-bottom:7px}' +
+    '.pfd-step{font:700 10.5px/1 Inter,sans-serif;letter-spacing:.08em;color:#8FD3B6;text-transform:uppercase}' +
+    '.pfd-nav{display:flex;gap:6px}' +
+    '.pfd-nav button{width:30px;height:26px;border:1px solid rgba(255,255,255,.28);border-radius:7px;background:transparent;' +
+      'color:#fff;font:700 14px/1 Inter,sans-serif;cursor:pointer;padding:0}' +
+    '.pfd-nav button:disabled{opacity:.3;cursor:default}' +
+    '.pfd-say{font-size:14.5px;font-weight:700;line-height:1.4}' +
+    '.pfd-guide.is-full .pfd-say{line-height:1.45;margin-bottom:8px}' +
+    '.pfd-guide.is-full .pfd-top{margin-bottom:9px}' +
     '.pfd-note{font-size:12.5px;line-height:1.55;color:rgba(255,255,255,.66)}' +
     '.pfd-do{font-size:12px;line-height:1.5;color:#8FD3B6;margin-top:10px}' +
     '.pfd-keys{font-size:10.5px;color:rgba(255,255,255,.42);margin-top:12px;border-top:1px solid rgba(255,255,255,.12);padding-top:9px}' +
     '.pfd-bar{height:3px;background:rgba(255,255,255,.14);border-radius:2px;margin-top:11px;overflow:hidden}' +
     '.pfd-bar i{display:block;height:100%;background:#5BA888;transition:width .3s ease}' +
-    '.pfd-ring{outline:3px solid #5BA888;outline-offset:3px;border-radius:10px;transition:outline-color .2s}';
+    '.pfd-ring{outline:3px solid #5BA888;outline-offset:3px;border-radius:10px;transition:outline-color .2s}' +
+    // The stand-in for a family's inbox. It sits over the app and under the
+    // guide panel, and nothing in the email can be clicked.
+    '.pfd-mail-back{position:fixed;top:0;right:0;bottom:0;left:0;z-index:1900;background:rgba(4,48,46,.5);overflow:auto;' +
+      'padding:44px 12px 130px;-webkit-overflow-scrolling:touch}' +
+    // On a phone the "no email was sent" notice is at the top, so the card
+    // starts below it.
+    '@media (max-width:640px){.pfd-mail-back{padding-top:96px}}' +
+    '.pfd-mail{max-width:600px;margin:0 auto;background:#fff;border-radius:14px;overflow:hidden;' +
+      'box-shadow:0 18px 50px rgba(0,70,67,.28);font-family:Inter,sans-serif}' +
+    '.pfd-mail-bar{display:flex;justify-content:space-between;gap:12px;background:#F4F7F6;padding:10px 14px;' +
+      'font:700 11.5px/1.3 Inter,sans-serif;letter-spacing:.03em;color:#6B7280;text-transform:uppercase}' +
+    '.pfd-mail-bar b{color:#5BA888;text-align:right}' +
+    '.pfd-mail-head{padding:12px 14px;border-bottom:1px solid #E5E7EB;font-size:12.5px;line-height:1.7;color:#6B7280;' +
+      'overflow-wrap:anywhere}' +
+    '.pfd-mail-head b{color:#004643}' +
+    '.pfd-mail-subject{font-size:15px;font-weight:700;color:#004643;line-height:1.4;margin-bottom:4px}' +
+    '.pfd-mail-body{pointer-events:none;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}' +
+    '.pfd-mail-body table{max-width:100%}' +
+    '.pfd-mail-body table[width="520"]{width:100%;max-width:520px}';
 
   function injectCSS() {
     var s = document.createElement('style');
@@ -1137,40 +1246,593 @@
     if (left > 0) setTimeout(function () { clickIn(selector, left - 1); }, 120);
   }
 
+  function onPlan(athleteId) {
+    var a = findAthlete(athleteId);
+    return !!a && !!a.plan && a.plan.status !== 'pending';
+  }
+
+  // Opens a family's plan as it stands once the first payment is made. If
+  // nobody has paid it on the stand-in sheet, the fixture records the first
+  // payment the way that sheet does. The app then asks for the athlete's
+  // status, as it does whenever a parent comes back, and opens its own plan
+  // screen.
+  function planAfterFirstPayment(athleteId) {
+    var a = findAthlete(athleteId);
+    if (!a) return Promise.resolve();
+    if (!onPlan(athleteId)) {
+      if (a.payment_status !== 'unpaid') return Promise.resolve();
+      startPlan(a);
+    }
+    return window.fetchClub(club.code).then(function () {
+      var list = JSON.parse(localStorage.getItem(PARENT_ATHLETES) || '[]');
+      window.state.athletes = list;
+      window.state.parentClub = authorizedClub();
+      window.state.parentTeam = teamOf(a);
+      return window.syncPaymentStatuses(list).then(function () {
+        var local = list.filter(function (x) { return x.supabaseId === athleteId; })[0];
+        if (local) window.openAthleteDetail(local.id);
+      });
+    });
+  }
+
+  // The roster has no id on a row, so the row is found by the athlete's name.
+  function rosterRow(name) {
+    var rows = document.querySelectorAll('#rosterList .roster-row');
+    for (var i = 0; i < rows.length; i++) {
+      var n = rows[i].querySelector('.roster-name');
+      if (n && n.textContent === name) return rows[i];
+    }
+    return null;
+  }
+
+  // ── The set-up steps ────────────────────────────────────────────────────
+  // Each one can be reached cold, by a number key or the back arrow, so each
+  // puts the new club in the state its screen needs before opening it.
+  function setupStage(level) {
+    stage = 'new';
+    setup.bank = level >= 1;
+    setup.team = level >= 2;
+    setup.athlete = level >= 3;
+    setup.mates = level >= 3 ? setupMates().map(function (a) { return a.id; }) : [];
+  }
+  function seasonStage() { stage = 'season'; }
+  // Signs the club in the way the deep links do, and hands the app the club
+  // as the Worker would send it now.
+  function asClub() {
+    try { sessionStorage.setItem('pf_club_session', JSON.stringify(session())); } catch (e) {}
+    window.state.club = authorizedClub();
+    return window.state.club;
+  }
+  function isOpen(name) {
+    var el = document.getElementById('screen-' + name);
+    return !!el && el.classList.contains('active');
+  }
+  function setValue(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.value = value == null ? '' : String(value);
+    return el;
+  }
+
+  var STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado',
+    CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois',
+    IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland',
+    MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana',
+    NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York',
+    NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania',
+    RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah',
+    VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming' };
+  // The demo club's place as the form's two fields: a town and a state. A
+  // place given as a state alone fills the state and leaves the town empty.
+  function placeParts() {
+    var parts = cfg.city.split(',');
+    var town = parts[0].trim();
+    var st = (parts[1] || '').trim();
+    var names = Object.keys(STATES).map(function (k) { return STATES[k]; });
+    if (!st && names.indexOf(town) !== -1) return { town: '', state: town };
+    return { town: town, state: STATES[st.toUpperCase()] || (names.indexOf(st) !== -1 ? st : '') };
+  }
+  // The registration form, filled in with the demo club's own details.
+  function fillRegistration() {
+    if (!isOpen('club-register-1')) window.showScreen('club-register-1', true);
+    var place = placeParts();
+    var sportEl = document.getElementById('reg1Sport');
+    setValue('reg1ClubName', cfg.clubName);
+    if (sportEl) {
+      sportEl.value = cfg.sport;
+      if (sportEl.value !== cfg.sport) sportEl.value = 'Other';
+    }
+    setValue('reg1City', place.town);
+    setValue('reg1State', place.state);
+    setValue('reg1SeasonStart', SEASON.start);
+    setValue('reg1SeasonEnd', SEASON.end);
+    setValue('reg1Athletes', athletes.length);
+    setValue('regDues', cfg.dues.toLocaleString('en-US'));
+    setValue('reg1Name', cfg.adminName);
+    setValue('reg1Email', cfg.adminEmail);
+    var err = document.getElementById('reg1Error');
+    if (err) err.textContent = '';
+    window.updateRegEstimate();
+  }
+  // The add-team form, filled in with the fixture's own team: its name, its
+  // dates and the lines its dues are made of.
+  function fillTeam() {
+    if (!isOpen('add-team')) {
+      setupStage(1);
+      asClub();
+      window.showAddTeamScreen();
+    }
+    var t = teams[SETUP_TEAM];
+    setValue('addTeamName', t.name);
+    setValue('addTeamAge', t.age_group);
+    setValue('addTeamStart', t.season_start);
+    setValue('addTeamEnd', t.season_end);
+    window.syncAddTeamDeadline();
+    setValue('addTeamDue', t.dues_due_date);
+    window.addTeamFees = t.fees.map(function (f) { return { label: f.label, amount: f.amount }; });
+    window.renderAddTeamFees();
+  }
+  function fillAthlete() {
+    var a = findAthlete(SETUP_ATHLETE);
+    window.showAddAthleteScreen();
+    setValue('addAthleteAdminName', a ? a.name : '');
+    setValue('addAthleteAdminEmail', a ? a.parent_email : '');
+  }
+  // The same screen with a roster pasted in as a sheet's rows, and checked.
+  function pasteRoster() {
+    var first = findAthlete(SETUP_ATHLETE);
+    var rows = (first ? [first] : []).concat(setupMates());
+    window.showAddAthleteScreen();
+    setValue('rosterImportText', ['Athlete\tParent email'].concat(rows.map(function (a) {
+      return a.name + '\t' + mateEmail(a);
+    })).join('\n'));
+    window.checkRosterImport();
+  }
+  function rosterIsChecked() {
+    var btn = document.getElementById('rosterImportAddBtn');
+    return isOpen('add-athlete-admin') && !!btn && btn.style.display !== 'none' && !btn.disabled;
+  }
+  function newClubOverview(level) {
+    setupStage(level);
+    asClub();
+    window.openClubOverview();
+  }
+  function askIsOpen() {
+    var back = document.getElementById('askBackdrop');
+    return !!back && back.classList.contains('open');
+  }
+
+  // Puts a family back to "has not paid yet", in the fixture and in what the
+  // family's own browser remembers, so a step reached by the back arrow
+  // shows the same thing it showed going forwards.
+  function unpay(athleteId) {
+    var a = findAthlete(athleteId);
+    if (!a || a.payment_status === 'unpaid') return;
+    a.payment_status = 'unpaid';
+    a.payment_method = null;
+    a.payments = [];
+    a.plan = null;
+    try {
+      var fresh = seededParentAthletes().filter(function (x) { return x.supabaseId === athleteId; })[0];
+      var list = JSON.parse(localStorage.getItem(PARENT_ATHLETES) || '[]').map(function (x) {
+        return x.supabaseId === athleteId && fresh ? fresh : x;
+      });
+      localStorage.setItem(PARENT_ATHLETES, JSON.stringify(list));
+    } catch (e) {}
+  }
+  // The family's steps: the full club, and a family that has not paid.
+  function familyLink(then) {
+    seasonStage();
+    unpay('a-marcus-bell');
+    return parentLink('a-marcus-bell', then);
+  }
+  // The family's confirmation screen, reached without the payment sheet.
+  function familyPaid(then) {
+    seasonStage();
+    unpay('a-marcus-bell');
+    return parentLink('a-marcus-bell', function () {
+      var a = findAthlete('a-marcus-bell');
+      markPaid(a, 'bnpl');
+      window.recordAthletePayment('bnpl', null, a.payments[0]);
+      window.showScreen('confirm-terms', true);
+      if (typeof then === 'function') then();
+    });
+  }
+  function payButton() {
+    return isOpen('embedded-checkout') ? document.querySelector('[data-demo-pay]:not([disabled])') : null;
+  }
+
+  // An athlete a parent added themselves, waiting for the club. The same one
+  // &pending=1 adds at the start.
+  function addPendingAthlete() {
+    if (findAthlete('a-pending-1')) return;
+    var p = addAthlete('Tyler Nash', 1, 'unpaid', null, 'a-pending-1', 'nash.family@example.com');
+    p.approval_status = 'pending';
+  }
+
+  // Takes that athlete away again, unless the demo was opened with
+  // &pending=1. Says whether there was one to take away.
+  function dropPendingAthlete() {
+    if (cfg.pending) return false;
+    for (var i = 0; i < athletes.length; i++) {
+      if (athletes[i].id === 'a-pending-1') { athletes.splice(i, 1); return true; }
+    }
+    return false;
+  }
+
+  // ── The email preview ───────────────────────────────────────────────────
+  // A stand-in for a family's inbox, holding the Worker's own email with
+  // this demo's club and dues in it. Nothing in it can be clicked: the
+  // links are taken off, because in the real email they open the real app.
+  var mailEl = null;
+  function escapeText(t) {
+    return String(t == null ? '' : t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  // A quarter of the dues, written the way the Worker writes it.
+  function quarterText() {
+    var q = Math.round(cfg.dues * 100 / 4) / 100;
+    return '$' + q.toLocaleString('en-US', { minimumFractionDigits: q % 1 ? 2 : 0, maximumFractionDigits: 2 });
+  }
+  // The email's one fee row, once for each line of this club's dues.
+  function feeRows(html) {
+    var parts = html.split('PFDEMOFEELABEL');
+    if (parts.length !== 2) return html;
+    var from = parts[0].lastIndexOf('<tr>');
+    var to = parts[1].indexOf('</tr>');
+    if (from === -1 || to === -1) return html;
+    var before = parts[0].slice(from), after = parts[1].slice(0, to + 5);
+    return parts[0].slice(0, from) + fees.map(function (f) {
+      return before + escapeText(f.label) + after.replace('$8,888,888', '$' + f.amount.toLocaleString('en-US'));
+    }).join('') + parts[1].slice(to + 5);
+  }
+  function fillMarks(text, asHtml) {
+    return (asHtml ? feeRows(String(text)) : String(text))
+      .split('PFDEMOCLUBNAME').join(asHtml ? escapeText(cfg.clubName) : cfg.clubName)
+      .split('PFDEMOCODE').join(cfg.code)
+      .split('$8,888,888').join('$' + cfg.dues.toLocaleString('en-US'))
+      .split('$2,222,222').join(quarterText());
+  }
+  function hideEmail() {
+    if (mailEl && mailEl.parentNode) mailEl.parentNode.removeChild(mailEl);
+    mailEl = null;
+  }
+  function showEmail(which) {
+    var mail = DEMO_EMAILS[which];
+    hideEmail();
+    if (!mail || !cfg.showChrome) return;
+    var body = String(mail.html).replace(/^[\s\S]*?<body[^>]*>/i, '').replace(/<\/body>[\s\S]*$/i, '');
+    mailEl = document.createElement('div');
+    mailEl.className = 'pfd-mail-back';
+    mailEl.innerHTML =
+      '<div class="pfd-mail" role="img">' +
+        '<div class="pfd-mail-bar"><span>Stand-in for a family\u2019s inbox</span><b>No email is sent</b></div>' +
+        '<div class="pfd-mail-head"><div class="pfd-mail-subject"></div>' +
+          '<div><b>From</b> <span data-pfd-from></span></div><div><b>To</b> <span data-pfd-to></span></div></div>' +
+        '<div class="pfd-mail-body"></div>' +
+      '</div>';
+    mailEl.querySelector('.pfd-mail-subject').textContent = fillMarks(mail.subject);
+    mailEl.querySelector('[data-pfd-from]').textContent = fillMarks(mail.from);
+    mailEl.querySelector('[data-pfd-to]').textContent = mail.to;
+    mailEl.querySelector('.pfd-mail').setAttribute('aria-label', 'The email a family gets: ' + fillMarks(mail.subject));
+    var bodyEl = mailEl.querySelector('.pfd-mail-body');
+    bodyEl.innerHTML = fillMarks(body, true);
+    Array.prototype.forEach.call(bodyEl.querySelectorAll('a'), function (a) { a.removeAttribute('href'); });
+    document.body.appendChild(mailEl);
+  }
+
   // Every line below is on the shared screen, in a recording and in the
   // one-file build, so a club reads all of it. Nothing here is a note to the
   // presenter. `say` is the point of the step, `note` one supporting line,
   // and `doing` names what is on screen. Anything about fees, payout,
   // installments, credit or risk is the approved wording and no more.
   var steps = [
+    // ── A. The club sets itself up ────────────────────────────────────────
+    {
+      screen: 'club-register-1',
+      say: 'Set-up starts with one short form about your season.',
+      note: 'No account and no card are needed to start.',
+      doing: 'The club registration form, filled in for ' + cfg.clubName + '.',
+      go: function () {
+        setupStage(0);
+        fillRegistration();
+        window.scrollTo(0, 0);
+      }
+    },
+    {
+      screen: 'club-register-1',
+      say: 'The season’s dues show before any bank details are asked for.',
+      note: 'Athletes times dues. A ballpark is enough here.',
+      doing: 'The “Season dues to collect” figure on the form.',
+      go: function () {
+        setupStage(0);
+        fillRegistration();
+      },
+      ring: function () {
+        var el = document.getElementById('regEstTotal');
+        return el ? el.parentNode : null;
+      }
+    },
+    {
+      screen: 'club-register-4',
+      say: 'The club gets an email link to finish setting up.',
+      note: 'The screen lists what happens next.',
+      doing: 'The screen a club sees after it registers.',
+      go: function () {
+        setupStage(0);
+        if (!isOpen('club-register-1') || !document.getElementById('reg1ClubName').value) fillRegistration();
+        window.regSubmitForm();
+      }
+    },
+    {
+      screen: 'set-password',
+      say: 'The link opens this screen, where the club sets a password.',
+      note: '',
+      doing: 'The set password screen.',
+      go: function () {
+        setupStage(0);
+        window.showScreen('set-password', true);
+        setValue('setPasswordEmail', cfg.adminEmail);
+        setValue('newPasswordInput', 'demo-password');
+        setValue('confirmPasswordInput', 'demo-password');
+      }
+    },
     {
       screen: 'club-select',
-      say: 'Start where your treasurer starts.',
+      say: 'Then the treasurer signs in.',
       note: 'Built for a volunteer treasurer, not a finance team.',
       doing: 'The club sign-in screen, filled in for ' + cfg.clubName + '.',
       go: function () {
+        setupStage(0);
+        try { sessionStorage.removeItem('pf_club_session'); } catch (e) {}
         window.enterClubMode();
         setTimeout(function () {
-          var e = document.getElementById('clubEmailInput');
-          var p = document.getElementById('clubPasswordInput');
-          if (e) e.value = cfg.adminEmail;
-          if (p) p.value = 'demo-password';
+          setValue('clubEmailInput', cfg.adminEmail);
+          setValue('clubPasswordInput', 'demo-password');
         }, 60);
       }
     },
     {
       screen: 'club-overview',
-      say: 'One number first: the club’s payout.',
-      note: 'Under it, how many athletes are funded and the season’s dues.',
-      doing: 'The club dashboard.',
-      go: function () { window.submitClubLogin(); }
+      say: 'A new club’s dashboard asks for one thing first: its bank.',
+      note: 'That is where the club’s payouts land.',
+      doing: 'The dashboard of a club that has just registered.',
+      go: function () {
+        setupStage(0);
+        if (isOpen('club-select') && document.getElementById('clubEmailInput').value) window.submitClubLogin();
+        else newClubOverview(0);
+      },
+      ring: '#stripeConnectBanner'
+    },
+    {
+      screen: 'club-stripe-onboarding',
+      say: 'Bank details go to our payment partner, never to PlayFund.',
+      note: 'The club can stop and come back to this step.',
+      doing: 'A stand-in for the bank connection. Nothing is collected.',
+      go: function () {
+        setupStage(0);
+        asClub();
+        window.startStripeOnboarding();
+      }
+    },
+    {
+      screen: 'club-overview',
+      say: 'With the bank connected, the club is ready to accept payments.',
+      note: 'Next it adds a team and its athletes.',
+      doing: 'The dashboard once the bank is connected.',
+      go: function () { newClubOverview(1); },
+      ring: '#stripeConnectBanner'
+    },
+    // ── B. A team, and what its dues consist of ───────────────────────────
+    {
+      screen: 'add-team',
+      say: 'Next the club adds a team, its season dates and its deadline.',
+      note: 'Payment reminders to families are scheduled from the deadline.',
+      doing: 'The add team form, filled in for 14U Select.',
+      go: function () {
+        fillTeam();
+        window.scrollTo(0, 0);
+      }
+    },
+    {
+      screen: 'add-team',
+      say: 'The club lists what the dues consist of, line by line.',
+      note: 'Families see these same lines before they pay.',
+      doing: 'The fee breakdown on the add team form.',
+      go: function () { fillTeam(); },
+      ring: '#addTeamFeeList'
+    },
+    // ── C. The roster ─────────────────────────────────────────────────────
+    {
+      screen: 'add-athlete-admin',
+      say: 'Add athletes one at a time, each with a parent email.',
+      note: '',
+      doing: 'The add athlete form, filled in for Marcus Bell.',
+      go: function () {
+        setupStage(2);
+        var c = asClub();
+        window.state.team = c.teams[0];
+        fillAthlete();
+        window.scrollTo(0, 0);
+      }
+    },
+    {
+      screen: 'add-athlete-admin',
+      say: 'Or paste the whole roster, or choose a file.',
+      note: 'Or email your roster to admin@playfundai.com and we add it for you.',
+      doing: 'A roster pasted from a sheet, checked before anyone is added.',
+      go: function () {
+        setupStage(2);
+        var c = asClub();
+        window.state.team = c.teams[0];
+        pasteRoster();
+      },
+      ring: '#rosterImportPreview'
+    },
+    {
+      screen: 'roster',
+      say: 'The athletes are on the roster, awaiting payment.',
+      note: '',
+      doing: 'The new team’s roster, with its first athletes.',
+      go: function () {
+        if (rosterIsChecked() && stage === 'new' && !setup.athlete) {
+          window.submitRosterImport();
+          return;
+        }
+        setupStage(3);
+        var c = asClub();
+        window.state.team = c.teams[0];
+        window.openRoster();
+      },
+      ring: function () { return rosterRow('Marcus Bell'); }
+    },
+    // ── D. Sending the payment links ──────────────────────────────────────
+    {
+      screen: 'club-overview',
+      say: 'One button sends every family its payment link.',
+      note: '',
+      doing: 'The “Send payment links to families” button on the dashboard.',
+      go: function () { newClubOverview(3); },
+      ring: '#stripeConnectBanner'
+    },
+    {
+      screen: 'club-overview',
+      say: 'The club confirms before anything is sent.',
+      note: '',
+      doing: 'The question the app asks before it sends.',
+      go: function () {
+        if (!isOpen('club-overview') || stage !== 'new' || !setup.athlete) newClubOverview(3);
+        window.sendPaymentLinks();
+      },
+      ring: '#askBackdrop .ask-sheet',
+      panelTop: true
+    },
+    // ── E. The email a family gets ────────────────────────────────────────
+    {
+      screen: 'club-overview',
+      keepAsk: true,
+      say: 'This is the email each family gets.',
+      note: 'The real email, shown with a made-up family. The demo sends nothing.',
+      doing: 'A stand-in for a family’s inbox, with the payment link email.',
+      go: function () {
+        if (askIsOpen()) document.getElementById('askConfirm').click();
+        else if (!isOpen('club-overview') || stage !== 'new') newClubOverview(3);
+        showEmail('paymentLink');
+      }
+    },
+    // ── F. The family pays ────────────────────────────────────────────────
+    {
+      screen: 'athlete-detail',
+      say: 'The link opens the family’s payment screen. Parents need no account.',
+      note: '',
+      doing: 'Marcus Bell’s link, as the family opens it.',
+      go: function () { familyLink(); }
+    },
+    {
+      screen: 'athlete-detail',
+      say: 'The family sees what the dues cover, line by line.',
+      note: 'That comes before the choice of how to pay.',
+      doing: 'The “What this covers” panel.',
+      go: function () { if (!isOpen('athlete-detail') || stage !== 'season') familyLink(); },
+      ring: '#breakdownPanel'
+    },
+    {
+      screen: 'athlete-detail',
+      say: 'Every family gets 1% back on registration with PlayFund Cash.',
+      note: 'Up to $10 per family, however they pay.',
+      doing: 'The PlayFund Cash line under the price.',
+      go: function () { if (!isOpen('athlete-detail') || stage !== 'season') familyLink(); },
+      ring: '#parentCashback'
+    },
+    {
+      screen: 'combined-plan',
+      say: 'A family with two children sees both in one place.',
+      note: 'Each child is paid for separately.',
+      doing: 'The Bell family’s two athletes.',
+      go: function () {
+        unpay('a-elena-bell');
+        familyLink(function () { window.openCombinedPlan(); });
+      }
+    },
+    {
+      screen: 'embedded-checkout',
+      say: 'Families can pay in full or in installments.',
+      note: 'Commonly 4 interest-free payments, if approved. Installments are subject to approval by our payment partner.',
+      doing: 'A stand-in for the payment sheet. No card is charged.',
+      go: function () {
+        familyLink(function () { window.openStripeCheckout('bnpl'); });
+      }
+    },
+    {
+      screen: 'confirm-terms',
+      say: 'The club gets its money up front.',
+      note: 'Our payment partner handles the installments, so the club is not chasing payments.',
+      doing: 'The family’s confirmation screen.',
+      go: function () {
+        if (payButton()) payButton().click();
+        else familyPaid();
+      }
+    },
+    {
+      screen: 'payment-history',
+      say: 'The family can look up its payments at any time.',
+      note: '',
+      doing: 'Marcus Bell’s payment history.',
+      go: function () {
+        if (isOpen('confirm-terms')) window.openPaymentHistory();
+        else familyPaid(function () { window.openPaymentHistory(); });
+      }
+    },
+    // ── The club, mid-season ──────────────────────────────────────────────
+    {
+      screen: 'club-overview',
+      say: 'Mid-season, one number first: the club’s payout.',
+      note: 'Under it, how many athletes are funded and the season’s dues. A family that has paid counts as funded.',
+      doing: 'The same club’s dashboard, part of the way through its season.',
+      go: function () {
+        seasonStage();
+        dropPendingAthlete();
+        asClub();
+        window.openClubOverview();
+      }
     },
     {
       screen: 'club-overview',
       say: 'Then who has paid and who has not.',
       note: 'Three rows: funded, still deciding, and needs another option.',
       doing: 'The three rows under the payout.',
+      go: function () {
+        if (!dropPendingAthlete() && isOpen('club-overview') && stage === 'season') return;
+        seasonStage();
+        asClub();
+        window.openClubOverview();
+      },
       ring: '.status-buckets'
+    },
+    {
+      screen: 'club-overview',
+      say: 'Founding clubs get a bonus at the start of their first season.',
+      note: 'The bonus is up to $750.',
+      doing: 'The Founding Club Bonus line under the payout.',
+      go: function () {
+        if (!dropPendingAthlete() && isOpen('club-overview') && stage === 'season') return;
+        seasonStage();
+        asClub();
+        window.openClubOverview();
+      },
+      ring: '#overviewCashbackNote'
+    },
+    {
+      screen: 'club-overview',
+      say: 'A parent can add their own child. The club approves first.',
+      note: 'No payment can be collected until the club confirms the athlete is on the roster.',
+      doing: 'An athlete a parent added, waiting for the club.',
+      go: function () {
+        seasonStage();
+        addPendingAthlete();
+        asClub();
+        window.openClubOverview();
+      },
+      ring: '#pendingApprovalOverviewBanner'
     },
     {
       screen: 'roster',
@@ -1178,70 +1840,98 @@
       note: '',
       doing: 'The 14U Select roster.',
       go: function () {
-        window.state.team = teams[1];
+        seasonStage();
+        var c = asClub();
+        window.state.team = c.teams[1];
         window.openRoster();
+        window.scrollTo(0, 0);
       }
     },
     {
       screen: 'roster',
-      say: 'One button emails a reminder to the families on this team who have not paid.',
+      say: 'One button emails a reminder to this team\u2019s unpaid families.',
       note: '',
       doing: 'The reminder button on the roster.',
+      go: function () {
+        if (isOpen('roster') && stage === 'season') return;
+        seasonStage();
+        var c = asClub();
+        window.state.team = c.teams[1];
+        window.openRoster();
+      },
       ring: '#rosterRemindBtn'
     },
     {
-      screen: 'athlete-detail',
-      say: 'Now the same season from the family’s side. This is the link they get by email.',
-      note: 'Parents do not need to create an account to register and pay.',
-      doing: 'Marcus Bell’s link, as his family opens it.',
-      go: function () { parentLink('a-marcus-bell'); }
-    },
-    {
-      screen: 'athlete-detail',
-      say: 'The family sees what the dues cover, line by line.',
-      note: 'That comes before the choice of how to pay.',
-      doing: 'The “What this covers” panel.',
-      ring: '#breakdownPanel'
-    },
-    {
-      screen: 'embedded-checkout',
-      say: 'Families can pay in full or in installments.',
-      note: 'Commonly 4 interest-free payments, if approved. Installments are subject to approval by our payment partner.',
-      doing: 'A stand-in for the payment sheet. No card is charged.',
-      go: function () { window.openStripeCheckout('bnpl'); }
-    },
-    {
-      screen: 'confirm-terms',
-      say: 'The club gets its money up front.',
-      note: 'Our payment partner handles the installments, so the club is not chasing payments.',
-      doing: 'The family’s confirmation screen.',
-      go: function () { clickIn('[data-demo-pay]'); }
-    },
-    {
-      screen: 'club-overview',
-      say: 'Back on the club’s side, a family that has paid counts as funded.',
-      note: 'It leaves “Still deciding”, and the figure at the top goes up.',
-      doing: 'The club dashboard again.',
+      screen: 'invite-admin',
+      say: 'The club can invite a coach to look after one team.',
+      note: 'The coach gets an email to set a password, and sees that team’s roster.',
+      doing: 'The invite form, reached from a team’s roster.',
       go: function () {
-        window.state.club = authorizedClub();
-        window.openClubOverview();
+        seasonStage();
+        var c = asClub();
+        window.showInviteAdminScreen();
+        setValue('inviteAdminName', 'Coach Williams');
+        setValue('inviteAdminEmail', 'coach@example.com');
+        setValue('inviteAdminTeam', c.teams[1].id);
       }
     },
+    // ── A family that is not approved, and the club's plan ────────────────
     {
       screen: 'decline',
       say: 'If a family is not approved, they still have options.',
       note: 'They can pay in 4 payments on the club\u2019s plan, pay in full, or pay the club directly.',
       doing: 'What a family sees when it is not approved.',
       go: function () {
+        seasonStage();
+        unpay('a-elena-bell');
         parentLink('a-elena-bell', function () { window.showDeclineScreen(); });
       }
     },
     {
-      screen: 'club-register-1',
-      say: 'Last, what setting up asks of the club.',
-      note: 'The club’s details come first. Bank details go to our payment partner, never to PlayFund.',
-      doing: 'The first screen of club registration.',
-      go: function () { window.showScreen('club-register-1'); }
+      screen: 'plan-terms',
+      say: 'The family can choose the club\u2019s 4-payment plan.',
+      note: 'Four payments two weeks apart, the first at registration. No fees or interest to the parent, and a reminder before each payment.',
+      doing: 'The plan agreement, with its four dates.',
+      go: function () {
+        seasonStage();
+        unpay('a-elena-bell');
+        parentLink('a-elena-bell', function () {
+          window.showDeclineScreen();
+          window.openPlanTerms();
+        });
+      }
+    },
+    {
+      screen: 'plan-view',
+      say: 'After the first payment: one paid, three scheduled.',
+      note: 'The family sees its plan. A reminder goes out before each payment.',
+      doing: 'Elena Bell\u2019s plan, as the family sees it once the first payment is made.',
+      go: function () {
+        seasonStage();
+        planAfterFirstPayment('a-elena-bell');
+      }
+    },
+    {
+      screen: 'roster',
+      say: 'The club is paid its share as each payment is collected.',
+      note: 'The plan shows on the club\u2019s roster.',
+      doing: 'Elena Bell\u2019s row on the team roster.',
+      go: function () {
+        var a = findAthlete('a-elena-bell');
+        if (!a) return;
+        seasonStage();
+        var c = asClub();
+        window.state.team = c.teams.filter(function (t) { return t.id === a.team_id; })[0];
+        window.openRoster();
+      },
+      ring: function () { return rosterRow('Elena Bell'); }
+    },
+    {
+      screen: 'faq',
+      say: 'The app’s FAQ answers the questions families and clubs ask.',
+      note: '',
+      doing: 'The “How it works” screen.',
+      go: function () { window.showScreen('faq'); window.scrollTo(0, 0); }
     }
   ];
 
@@ -1249,30 +1939,47 @@
   var guideEl = null;
   var ringEl = null;
   var minimised = false;
+  var full = cfg.guideFull;
 
   function clearRing() {
     if (ringEl) ringEl.classList.remove('pfd-ring');
     ringEl = null;
   }
 
+  // The panel is compact unless asked otherwise: the step number, the one
+  // line that makes the step's point, and back and next. The longer lines
+  // (`note`, `doing`, the progress bar and the keys) show with the I key or
+  // with &guide=full.
   function render() {
     if (!guideEl) return;
     if (minimised) {
       guideEl.classList.add('is-min');
+      guideEl.classList.remove('is-full');
       guideEl.innerHTML = '<div class="pfd-step" style="margin:0;">Demo guide &middot; press G</div>';
       return;
     }
     guideEl.classList.remove('is-min');
+    guideEl.classList.toggle('is-full', full);
+    guideEl.classList.toggle('is-top', !!steps[Math.max(0, idx)].panelTop);
     var s = steps[Math.max(0, idx)];
     var n = Math.max(0, idx) + 1;
     guideEl.innerHTML =
-      '<div class="pfd-step">Step ' + n + ' of ' + steps.length + '</div>' +
+      '<div class="pfd-top">' +
+        '<div class="pfd-step">' + (full ? 'Step ' : '') + n + ' of ' + steps.length + '</div>' +
+        '<div class="pfd-nav">' +
+          '<button type="button" data-pfd="prev" aria-label="Back"' + (n <= 1 ? ' disabled' : '') + '>←</button>' +
+          '<button type="button" data-pfd="next" aria-label="Next"' + (n >= steps.length ? ' disabled' : '') + '>→</button>' +
+        '</div>' +
+      '</div>' +
       '<div class="pfd-say"></div>' +
-      '<div class="pfd-note"></div>' +
-      '<div class="pfd-do"></div>' +
-      '<div class="pfd-bar"><i style="width:' + Math.round(n / steps.length * 100) + '%"></i></div>' +
-      '<div class="pfd-keys">→ next · ← back · R reset · G hide</div>';
+      (full
+        ? '<div class="pfd-note"></div>' +
+          '<div class="pfd-do"></div>' +
+          '<div class="pfd-bar"><i style="width:' + Math.round(n / steps.length * 100) + '%"></i></div>' +
+          '<div class="pfd-keys">→ next · ← back · R reset · G hide · I less</div>'
+        : '');
     guideEl.querySelector('.pfd-say').textContent = s.say;
+    if (!full) return;
     var noteEl = guideEl.querySelector('.pfd-note');
     noteEl.textContent = s.note || '';
     noteEl.style.display = s.note ? '' : 'none';
@@ -1284,21 +1991,31 @@
     idx = i;
     clearRing();
     var s = steps[i];
+    // Whatever the last step left over the app is put away first: the email
+    // preview, and a question the app is still asking (answered "Cancel").
+    hideEmail();
+    if (!s.keepAsk && askIsOpen()) document.getElementById('askCancel').click();
     if (typeof s.go === 'function') {
       try { s.go(); } catch (e) { console.warn('[demo] step failed:', e); }
     }
     render();
-    if (s.ring) {
-      setTimeout(function () {
-        var el = document.querySelector(s.ring);
-        if (el && el.offsetParent !== null) {
-          clearRing();
-          ringEl = el;
-          el.classList.add('pfd-ring');
-          el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-        }
-      }, 320);
-    }
+    if (s.ring) ringWhenThere(s, 8);
+  }
+  // The ring goes on once the element is on the page. A roster is drawn a
+  // moment after its screen opens, so this looks again a few times.
+  function ringWhenThere(s, left) {
+    setTimeout(function () {
+      if (steps[idx] !== s) return;            // the presenter has moved on
+      var el = typeof s.ring === 'function' ? s.ring() : document.querySelector(s.ring);
+      if (el && el.offsetParent !== null) {
+        clearRing();
+        ringEl = el;
+        el.classList.add('pfd-ring');
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      } else if (left > 0) {
+        ringWhenThere(s, left - 1);
+      }
+    }, 320);
   }
   function next() { goTo(idx + 1); }
   function prev() { goTo(idx - 1); }
@@ -1321,6 +2038,13 @@
     guideEl.className = 'pfd-guide';
     document.body.appendChild(guideEl);
     render();
+    // Back and next on the panel itself, for a presenter with no keyboard
+    // to hand. The panel is redrawn at each step, so the click is caught here.
+    guideEl.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('[data-pfd]') : null;
+      if (!b || b.disabled) return;
+      if (b.getAttribute('data-pfd') === 'next') next(); else prev();
+    });
 
     document.addEventListener('keydown', function (e) {
       var tag = (e.target && e.target.tagName) || '';
@@ -1332,6 +2056,7 @@
       else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
       else if (e.key === 'r' || e.key === 'R') { reset(); }
       else if (e.key === 'g' || e.key === 'G') { minimised = !minimised; render(); }
+      else if (e.key === 'i' || e.key === 'I') { full = !full; minimised = false; render(); }
       else if (/^[1-9]$/.test(e.key)) { goTo(parseInt(e.key, 10) - 1); }
     });
 

@@ -544,6 +544,60 @@ test("the staff list reads refunds, disputes and what was sent from the processo
   assert.equal(body.club.ready, true);
 });
 
+test("a combined payment is one payment at the processor and one row per child: refunds, disputes and what was sent are read once", async () => {
+  // Two children of one parent, paid for together: $400 and $300.
+  const together = [
+    [`${DB}/clubs`, ({ url }) => ({ data: [selected(CLUB, url)] })],
+    [`${DB}/teams`, () => ({ data: [TEAM] })],
+    [`${DB}/athletes`, () => ({ data: [
+      { id: "a1", name: "Child One", team_id: "team_1", parent_email: "one@example.invalid" },
+      { id: "a2", name: "Child Two", team_id: "team_1", parent_email: "one@example.invalid" }
+    ] })],
+    [`${DB}/payments`, () => ({ data: [
+      { id: "p1", status: "succeeded", payment_method: "card", amount_cents: 40000, athlete_id: "a1", stripe_payment_intent: "ref_both" },
+      { id: "p2", status: "succeeded", payment_method: "card", amount_cents: 30000, athlete_id: "a2", stripe_payment_intent: "ref_both" }
+    ] })]
+  ];
+  const read = async () => (await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...together, ...processor], true)).body;
+  disputes = []; transfers = [];
+
+  // Nothing refunded: 1% of the $700 the family paid.
+  refunds = [];
+  let family = (await read()).families[0];
+  assert.deepEqual([family.paid_cents, family.cashback_cents, family.sent_cents], [70000, 700, 0]);
+  assert.deepEqual(family.athlete_names, ["Child One", "Child Two"]);
+  assert.equal(family.send_against.processor_payment, "ref_both");
+
+  // Child Two's $300 refunded, and $200 of cash back already sent.
+  refunds = [
+    { id: "re_child", payment_intent: "ref_both", amount: 30000, status: "succeeded", metadata: { athlete_id: "a2" } },
+    { id: "re_sent", payment_intent: "ref_both", amount: 200, status: "succeeded", metadata: { playfund_cashback: "family" } }
+  ];
+  family = (await read()).families[0];
+  assert.deepEqual([family.paid_cents, family.refunded_cents, family.cashback_cents, family.sent_cents, family.left_cents], [40000, 30000, 400, 200, 200]);
+  // What is left is sent against the row that still stands.
+  assert.equal(family.send_against.payment_id, "p1");
+
+  // The same refund with no label still comes off the family once.
+  refunds = [{ id: "re_child", payment_intent: "ref_both", amount: 30000, status: "succeeded", metadata: {} }];
+  family = (await read()).families[0];
+  assert.deepEqual([family.paid_cents, family.refunded_cents], [40000, 30000]);
+
+  // Two refunds that together are more than one child's amount.
+  refunds = [
+    { id: "re_a", payment_intent: "ref_both", amount: 35000, status: "succeeded", metadata: {} },
+    { id: "re_b", payment_intent: "ref_both", amount: 15000, status: "succeeded", metadata: {} }
+  ];
+  family = (await read()).families[0];
+  assert.deepEqual([family.paid_cents, family.refunded_cents], [20000, 50000]);
+
+  // A dispute is on the whole payment, so on both children.
+  refunds = [];
+  disputes = [{ id: "dp_open", payment_intent: "ref_both", status: "needs_response" }];
+  assert.equal((await read()).families.length, 0);
+  disputes = [];
+});
+
 test("when the processor cannot be read the staff list says so", async () => {
   const broken = [[`${PROCESSOR}/`, () => ({ status: 500, data: { error: { message: "down" } } })]];
   const { status, body } = await get("/admin/clubs/club_1/cashback", [...signedInAs("playfund_admin"), ...clubData, ...broken], true);

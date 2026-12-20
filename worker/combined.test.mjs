@@ -10,7 +10,7 @@ import { createHmac } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   COMBINED_MAX_ATHLETES, combinedAthleteIds, combinedMetadata, combinedEntries,
-  sessionCoversAthlete, spreadAcrossRows, nameList
+  sessionCoversAthlete, spreadAcrossRows, nameList, isUnpaidStatus
 } from "./combined.js";
 import { applicationFeeCents } from "./fees.js";
 import { familyCashbackList } from "./cashback.js";
@@ -269,6 +269,17 @@ test("installments are refused when the total is over the limit, though each ath
   assert.equal((await checkout({ athlete_ids: [A1, A2], payment_choice: "card" })).status, 200);
   db.teams[1].dues_cents = 80000;
   assert.equal((await checkout({ athlete_ids: [A1, A2], payment_choice: "klarna" })).status, 200);
+});
+
+test("an athlete the database calls unpaid, or whose plan was cancelled, can be paid for", async () => {
+  for (const status of [null, undefined, "", "unpaid", "plan_cancelled"]) assert.equal(isUnpaidStatus(status), true, String(status));
+  for (const status of ["paid_full", "bnpl_active", "bnpl_complete", "plan_active", "plan_paused"]) assert.equal(isUnpaidStatus(status), false, status);
+  reset();
+  db.athletes[0].payment_status = "unpaid";
+  db.athletes[1].payment_status = "plan_cancelled";
+  assert.equal((await checkout({ athlete_ids: [A1, A2], payment_choice: "card" })).status, 200);
+  await webhook("payment_intent.succeeded", payment(TWO));
+  assert.deepEqual(db.athletes.slice(0, 2).map((a) => a.payment_status), ["paid_full", "paid_full"]);
 });
 
 test("off until it is switched on", async () => {

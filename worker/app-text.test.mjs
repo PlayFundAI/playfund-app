@@ -549,6 +549,13 @@ test("several athletes, one payment: an athlete who cannot be part of it is list
   assert.equal(off.byId("combinedPayWrap").style.display, "none");
   assert.match(off.byId("combinedIntro").textContent, /^Each athlete is paid for separately/);
 
+  // An athlete added from a link is 'unpaid' until the next refresh.
+  const linked = togetherPage({ athletes: [{ id: "l1", supabaseId: "s1", name: "Ana", paymentStatus: "unpaid" }, { id: "l2", supabaseId: "s2", name: "Ben" }] });
+  linked.app.openCombinedPlan();
+  linked.shown();
+  assert.equal(linked.byId("combinedTotal").textContent, "$1,000");
+  assert.equal(linked.byId("combinedPayWrap").style.display, "");
+
   // No more than the Worker takes in one payment.
   const many = togetherPage({ athletes: Array.from({ length: 10 }, (_, k) => ({ id: `l${k}`, supabaseId: `s${k}`, name: `Child ${k}` })) });
   many.app.openCombinedPlan();

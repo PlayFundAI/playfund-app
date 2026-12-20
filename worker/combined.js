@@ -97,6 +97,12 @@ export function spreadAcrossRows(rows, cents, firstAthleteId) {
   return out;
 }
 
+// Whether an athlete's payment status means nothing is paid and no plan is
+// running: none on record, "unpaid", or a plan that was cancelled.
+export function isUnpaidStatus(status) {
+  return !status || status === "unpaid" || status === "plan_cancelled";
+}
+
 // A list of names as a sentence reads them: "Ana", "Ana and Ben",
 // "Ana, Ben and Cy".
 export function nameList(names) {

@@ -5,7 +5,7 @@ import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES, PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } from "./plan-config.js";
-import { COMBINED_MIN_ATHLETES, COMBINED_MAX_ATHLETES, combinedAthleteIds, combinedMetadata, combinedEntries, sessionCoversAthlete, spreadAcrossRows, nameList } from "./combined.js";
+import { COMBINED_MIN_ATHLETES, COMBINED_MAX_ATHLETES, combinedAthleteIds, combinedMetadata, combinedEntries, sessionCoversAthlete, spreadAcrossRows, nameList, isUnpaidStatus } from "./combined.js";
 import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote, disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute } from "./plan.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
@@ -2686,7 +2686,7 @@ async function startCombinedCheckout(request, env) {
   }
   // Only athletes with nothing paid and no plan. Anything else is paid for
   // on the athlete's own page, which knows what is left.
-  const started = athletes.filter((a) => a.payment_status);
+  const started = athletes.filter((a) => !isUnpaidStatus(a.payment_status));
   if (started.length) {
     return turnAway(`${nameList(started.map((a) => a.name))} ${started.length === 1 ? "is" : "are"} already paid or being paid. You can pay for the other athletes now.`, "not_unpaid", { athlete_ids: started.map((a) => a.id) });
   }

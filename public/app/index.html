@@ -5930,7 +5930,9 @@ var usStates = ["Virginia"];
   // ---------- sibling / combined plan ----------
   function getUnpaidAthletes(){
     return state.athletes.filter(function(a){
-      return !a.paymentStatus; // null / undefined = not yet paid
+      // Not yet paid: nothing on record, or 'unpaid' as an athlete added
+      // from a link carries it until the next refresh.
+      return !a.paymentStatus || a.paymentStatus === 'unpaid';
     });
   }
 

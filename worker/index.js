@@ -5607,21 +5607,16 @@ var index_default = {
         "GET",
         `/user_profiles?id=eq.${userId}&select=id,role`
       );
-      if (existingProfile.data?.length) {
-        await supabase(env, "PATCH", `/user_profiles?id=eq.${userId}`, {
-          role,
-          club_id,
-          team_id: team_id || null,
-          display_name: inviteName || null
-        });
-      } else {
-        await supabase(env, "POST", "/user_profiles", {
-          id: userId,
-          role,
-          club_id,
-          team_id: team_id || null,
-          display_name: inviteName || null
-        });
+      // The role is what lets the invited person in. If it cannot be saved
+      // there is nothing for the link to open, so no email goes out and the
+      // caller is told.
+      const profileFields = { role, club_id, team_id: team_id || null, display_name: inviteName || null };
+      const savedProfile = existingProfile.data?.length
+        ? await supabase(env, "PATCH", `/user_profiles?id=eq.${userId}`, profileFields)
+        : await supabase(env, "POST", "/user_profiles", { id: userId, ...profileFields });
+      if (!savedProfile.ok) {
+        console.error("Invite profile save failed:", savedProfile.status, JSON.stringify(savedProfile.data));
+        return err("The invite could not be saved, so no email was sent. Please try again, or email admin@playfundai.com.", 500);
       }
       const mailed = await sendInviteEmail(env, inviteAddress, { role, clubName: inviteClub.name, teamName: inviteTeam && inviteTeam.name, displayName: inviteName }, inviteUrl);
       if (!mailed.ok) return err("They were added, but the invite email could not be sent. Invite them again in a moment.", 502);

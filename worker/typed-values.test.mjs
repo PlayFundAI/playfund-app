@@ -66,7 +66,7 @@ const { default: worker } = await import("./index.js");
 // One call to the Worker. `tables` maps a table name to the rows the database
 // stand-in answers a read with. Every write is recorded and echoed back. The
 // caller is signed in as `role` when one is given.
-async function call(path, { method = "POST", body, headers = {}, tables = {}, role, setupLink, raw } = {}) {
+async function call(path, { method = "POST", body, headers = {}, tables = {}, role, setupLink, raw, refuseWrites } = {}) {
   const emails = [];
   const writes = [];
   unexpected = [];
@@ -87,6 +87,7 @@ async function call(path, { method = "POST", body, headers = {}, tables = {}, ro
         return { data: tables[table] || [] };
       }
       const row = sent ? JSON.parse(sent) : null;
+      if (refuseWrites && refuseWrites.includes(table)) return { status: 400, data: { code: "23514", message: "placeholder" } };
       writes.push({ table, verb, row });
       return { status: verb === "POST" ? 201 : 200, data: [{ id: `${table}_new`, ...row }] };
     }]
@@ -485,6 +486,14 @@ test("POST /invite: a team from another club, or a link that could not be made, 
   const noLink = await call("/invite", { body: INVITE, role: "club_admin", tables: STORED, setupLink: { status: 500, data: { msg: "placeholder" } } });
   assert.equal(noLink.status, 502);
   assert.deepEqual([noLink.emails, noLink.writes], [[], []]);
+});
+
+test("POST /invite: when the role cannot be saved, no email goes out and the caller is told", async () => {
+  const INVITE = { email: "coach@club.invalid", display_name: "Coach Kim", role: "team_admin", club_id: "club_1", team_id: "team_1" };
+  const { status, text, emails } = await call("/invite", { body: INVITE, role: "club_admin", tables: STORED, refuseWrites: ["user_profiles"] });
+  assert.equal(status, 500);
+  assert.match(text, /could not be saved, so no email was sent/);
+  assert.deepEqual(emails, []);
 });
 
 // --- The four-payment plan's emails ------------------------------------------

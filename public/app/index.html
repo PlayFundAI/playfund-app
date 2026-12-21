@@ -1218,12 +1218,18 @@
   .pay-method-tag { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: var(--r-pill); background: var(--paper-dim); color: var(--ink-soft); }
   .payment-btn-row { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; padding: 0 16px 16px; }
   .payment-instruction { font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; margin-bottom: 10px; padding: 0 16px; }
-  .payment-section { background: var(--white); border: 1px solid var(--line); border-radius: var(--r-lg); margin-bottom: 10px; overflow: hidden; }
-  .payment-section-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
-  .payment-section-icon { width: 36px; height: 36px; border-radius: var(--r-sm); background: var(--paper-dim); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
-  .payment-section-icon svg { width: 17px; height: 17px; color: var(--ink); }
-  .payment-section-title { font-size: 14px; font-weight: 700; color: var(--ink); }
-  .payment-section-subtitle { font-size: 12px; color: var(--ink-soft); margin-top: 1px; }
+  /* Two ways to pay, told apart at a glance: each is its own card with a
+     solid heading band, and the word "or" sits between them. */
+  .payment-section { background: var(--white); border: 1.5px solid var(--ink); border-radius: var(--r-lg); margin-bottom: 10px; overflow: hidden; }
+  .payment-section + .payment-section { margin-top: 46px; position: relative; overflow: visible; }
+  .payment-section + .payment-section::before { content: 'or'; position: absolute; top: -35px; left: 0; right: 0; text-align: center; font-size: 14px; font-weight: 700; color: var(--ink-soft); }
+  .payment-section + .payment-section .payment-section-header { border-radius: calc(var(--r-lg) - 2px) calc(var(--r-lg) - 2px) 0 0; }
+  .payment-section-header { display: flex; align-items: center; gap: 12px; padding: 14px 16px; background: var(--ink); margin-bottom: 14px; }
+  .payment-section-icon { width: 36px; height: 36px; border-radius: var(--r-sm); background: rgba(255,255,255,0.14); display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+  .payment-section-icon svg { width: 17px; height: 17px; color: var(--white); }
+  .payment-section-title { font-size: 17px; font-weight: 700; color: var(--white); }
+  .payment-section-subtitle { font-size: 12.5px; color: rgba(255,255,255,0.78); margin-top: 1px; }
+  .decline-link { display: block; width: calc(100% - 32px); margin: 4px 16px 14px; padding: 12px 14px; background: var(--paper-dim); border: none; border-radius: var(--r-md); font-family: 'Inter', sans-serif; font-size: 13.5px; font-weight: 600; color: var(--ink); text-align: center; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .payment-schedule-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
   .payment-schedule-info { flex: 1; }
   .payment-schedule-label { font-size: 13px; font-weight: 600; color: var(--ink); }
@@ -1773,7 +1779,7 @@
           <svg class="payment-method-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
         </button>
       </div>
-      <button onclick="showDeclineScreen()" style="background:none; border:none; width:100%; padding:10px 0 4px; font-size:12.5px; color:var(--ink-faint); cursor:pointer; font-family:'Inter',sans-serif; text-align:center;">Klarna couldn't approve me, other options</button>
+      <button class="decline-link" onclick="showDeclineScreen()">Klarna couldn't approve me, other options</button>
     </div>
     </div>
 
@@ -3642,9 +3648,11 @@ var usStates = ["Virginia"];
               if(planOutcome === 'paid') toast('Thank you. Your payment is being confirmed and will show here shortly.');
               else if(planOutcome === 'card_saved') toast('Your new card is saved. It will be used for the remaining payments.');
               else if(planOutcome === 'cancelled') toast('Nothing was changed, and nothing was charged.');
-              // If method specified, go straight into real Stripe checkout —
-              // same flow as the in-app payment buttons.
-              if(method === 'full' || method === 'bnpl'){
+              // "Set up plan" in the email goes straight to installments.
+              // "Pay now" stops here, on the choices: paying in full is by
+              // bank or by card, and opening the card form at once hid the
+              // bank option behind the back arrow.
+              if(method === 'bnpl'){
                 setTimeout(function(){ openStripeCheckout(method); }, 100);
               }
               return;

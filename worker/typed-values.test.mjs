@@ -66,7 +66,7 @@ const { default: worker } = await import("./index.js");
 // One call to the Worker. `tables` maps a table name to the rows the database
 // stand-in answers a read with. Every write is recorded and echoed back. The
 // caller is signed in as `role` when one is given.
-async function call(path, { method = "POST", body, headers = {}, tables = {}, role, setupLink, raw, refuseWrites } = {}) {
+async function call(path, { method = "POST", body, headers = {}, tables = {}, role, setupLink, raw, refuseWrites, session } = {}) {
   const emails = [];
   const writes = [];
   unexpected = [];
@@ -74,6 +74,7 @@ async function call(path, { method = "POST", body, headers = {}, tables = {}, ro
     [WHO_AM_I, () => ({ data: { id: "user_1" } })],
     [SETUP_LINK, () => setupLink || { data: { id: "user_2", hashed_token: "placeholder-token", verification_type: "magiclink" } }],
     [`${PROCESSOR}/accounts/`, () => ({ data: { charges_enabled: true } })],
+    ...(session ? [[`${PROCESSOR}/checkout/sessions/`, () => ({ data: session })]] : []),
     // The card a plan charges, read for the plan's emails.
     [`${PROCESSOR}/payment_methods/`, () => ({ data: { id: "pm_placeholder", card: { brand: "visa", last4: "4242" } } })],
     [MAIL, ({ body: sent }) => {
@@ -494,6 +495,64 @@ test("POST /invite: when the role cannot be saved, no email goes out and the cal
   assert.equal(status, 500);
   assert.match(text, /could not be saved, so no email was sent/);
   assert.deepEqual(emails, []);
+});
+
+// --- A bank payment while it clears -------------------------------------------
+
+const CLEARING = { ...STORED, athletes: [{ ...STORED.athletes[0], bank_pending_at: new Date().toISOString() }] };
+const marks = (writes) => writes.filter((w) => w.table === "athletes" && w.verb === "PATCH" && "bank_pending_at" in w.row).map((w) => w.row.bank_pending_at);
+
+test("a bank payment is put on record when it is submitted, by the processor's report or by the returning page", async () => {
+  const { raw, headers } = signedEvent({ id: "evt_processing", type: "payment_intent.processing", data: { object: { id: "pi_placeholder", metadata: { athlete_id: "ath_1" } } } });
+  const reported = await call("/webhook/stripe", { raw, headers, tables: STORED });
+  assert.equal(reported.status, 200);
+  assert.equal(marks(reported.writes).length, 1);
+  assert.ok(Date.parse(marks(reported.writes)[0]) > 0);
+  assert.deepEqual(reported.emails, []);
+
+  const asked = (session) => call("/checkout/session-status?session_id=cs_placeholder&athlete=ath_1", { method: "GET", tables: STORED, session: { metadata: { athlete_id: "ath_1" }, ...session } });
+  const waiting = await asked({ status: "complete", payment_status: "unpaid" });
+  assert.equal(marks(waiting.writes).length, 1);
+  for (const session of [{ status: "open", payment_status: "unpaid" }, { status: "complete", payment_status: "paid" }]) {
+    assert.deepEqual((await asked(session)).writes, [], JSON.stringify(session));
+  }
+});
+
+test("while a bank payment clears, the family is not reminded and cannot pay a second time", async () => {
+  const again = await call("/athlete/ath_1/checkout", { body: { payment_choice: "card" }, tables: CLEARING });
+  assert.equal(again.status, 409);
+  assert.equal(JSON.parse(again.text).reason, "bank_pending");
+  const plan = await call("/athlete/ath_1/plan", { body: { consent: true, terms_version: "placeholder" }, tables: CLEARING });
+  assert.notEqual(plan.status, 200);
+  assert.deepEqual(plan.writes, []);
+
+  const reminded = await call("/remind", { body: { team_id: "team_1", club_id: "club_1" }, role: "club_admin", tables: CLEARING });
+  assert.deepEqual(reminded.emails, []);
+  const usual = await call("/remind", { body: { team_id: "team_1", club_id: "club_1" }, role: "club_admin", tables: STORED });
+  assert.equal(usual.emails.length, 1, "the same family is reminded when nothing is clearing");
+  // Ten days on with no word from the processor, the family is unpaid again.
+  const stale = { ...STORED, athletes: [{ ...STORED.athletes[0], bank_pending_at: new Date(Date.now() - 11 * 864e5).toISOString() }] };
+  const later = await call("/athlete/ath_1/checkout", { body: { payment_choice: "card" }, tables: stale });
+  assert.notEqual(JSON.parse(later.text).reason, "bank_pending");
+});
+
+test("a bank payment that is turned down clears the mark and tells the parent; a declined card does not email", async () => {
+  const failed = (object) => signedEvent({ id: "evt_failed", type: "payment_intent.payment_failed", data: { object: { id: "pi_placeholder", amount: 50000, metadata: { athlete_id: "ath_1" }, ...object } } });
+  const bank = await call("/webhook/stripe", { ...failed({ payment_method_types: ["us_bank_account"], last_payment_error: { message: "placeholder", payment_method: { type: "us_bank_account" } } }), tables: { ...CLEARING, payments: [] } });
+  assert.equal(bank.status, 200);
+  assert.deepEqual(marks(bank.writes), [null]);
+  assert.equal(bank.emails.length, 1);
+  const [mail] = bank.emails;
+  assert.deepEqual(mail.to, ["parent@family.invalid"]);
+  assertTextOnly(mail.html, "bank payment failed");
+  assert.ok(mail.html.includes(asText("Athlete")) && mail.html.includes("$500.00"));
+  assert.ok(mail.html.includes("code=TESTCLB&athlete=ath_1"));
+  assert.ok(!/—|stripe|klarna/i.test(mail.html + mail.subject));
+  assertOneSender(mail.from);
+
+  const card = await call("/webhook/stripe", { ...failed({ payment_method_types: ["card"], last_payment_error: { message: "placeholder", payment_method: { type: "card" } } }), tables: { ...STORED, payments: [] } });
+  assert.deepEqual(card.emails, []);
+  assert.deepEqual(marks(card.writes), []);
 });
 
 // --- The four-payment plan's emails ------------------------------------------

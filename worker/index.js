@@ -1,6 +1,6 @@
 import { KLARNA_PERCENT, KLARNA_MAX_AMOUNT_CENTS } from "./fee-config.js";
 import { applicationFeeCents, PAYMENT_CHOICES, STRIPE_METHOD_FOR_CHOICE } from "./fees.js";
-import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON } from "./timing-config.js";
+import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON, BANK_CLEARING_DAYS } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
@@ -550,6 +550,82 @@ function typedTextError(what, max, got) {
   return `${what} can't include <, > or control characters, and must be ${max} characters or fewer.`;
 }
 __name(typedTextError, "typedTextError");
+// A bank payment takes days to clear. From the moment the parent submits it
+// until the processor reports a result, the athlete is still "unpaid", with
+// athletes.bank_pending_at saying a payment is on its way. While it is, the
+// club sees "clearing", the family is not reminded, and a second payment is
+// refused. BANK_CLEARING_DAYS bounds it, in case no result is ever reported.
+const BANK_PENDING_MESSAGE = "A bank payment for this registration is on its way and takes a few business days to clear, so there is nothing to pay right now. If you think that is wrong, email admin@playfundai.com.";
+function bankClearing(athlete, now = Date.now()) {
+  if (!athlete || !athlete.bank_pending_at) return false;
+  if (athlete.payment_status && athlete.payment_status !== "unpaid") return false;
+  const since = Date.parse(athlete.bank_pending_at);
+  return Number.isFinite(since) && now - since < BANK_CLEARING_DAYS * 864e5;
+}
+__name(bankClearing, "bankClearing");
+// Only an athlete who is still unpaid is marked, and the first mark stands.
+async function markBankPending(env, athleteId) {
+  if (!athleteId) return;
+  await supabase(
+    env,
+    "PATCH",
+    `/athletes?id=eq.${encodeURIComponent(athleteId)}&bank_pending_at=is.null&or=(payment_status.eq.unpaid,payment_status.is.null)`,
+    { bank_pending_at: new Date().toISOString() }
+  );
+}
+__name(markBankPending, "markBankPending");
+async function clearBankPending(env, athleteId) {
+  if (!athleteId) return;
+  await supabase(env, "PATCH", `/athletes?id=eq.${encodeURIComponent(athleteId)}&bank_pending_at=not.is.null`, { bank_pending_at: null });
+}
+__name(clearBankPending, "clearBankPending");
+// Sent when a bank turns a payment down days after the parent submitted it.
+// A card that is declined is seen at once on the payment page; this is not.
+async function sendBankPaymentFailedEmail(env, club, athlete, amountCents) {
+  const RESEND_API_KEY = env.RESEND_API_KEY;
+  if (!RESEND_API_KEY || !athlete.parent_email) return { ok: false };
+  if (await isHardSuppressed(env, athlete.parent_email)) return { ok: false };
+  const esc = escHtml;
+  const APP_URL = env.APP_URL || "https://www.playfundai.com/app/";
+  const payUrl = `${APP_URL}?code=${encodeURIComponent(club.code || "")}&athlete=${encodeURIComponent(athlete.id)}`;
+  const amount = "$" + (amountCents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:0;background-color:#F4F7F6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background-color:#F4F7F6;"><tr><td align="center" style="padding:32px 16px;">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;overflow:hidden;">
+    <tr><td style="background-color:#004643;padding:20px 32px;">
+      <span style="font-size:22px;font-weight:800;color:#FFFFFF;">Play</span><span style="font-size:22px;font-weight:800;color:#5BA888;">Fund</span>
+    </td></tr>
+    <tr><td style="padding:32px 32px 8px;">
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#5BA888;">${esc(club.name)}</p>
+      <h1 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#004643;line-height:1.25;">Your bank payment didn't go through</h1>
+      <p style="margin:0 0 16px;font-size:15px;color:#374151;line-height:1.6;">Your bank did not complete the ${amount} payment for <strong style="color:#004643;">${esc(athlete.name)}</strong>'s registration. Nothing was taken from your account, and the registration is still unpaid.</p>
+      <p style="margin:0 0 24px;font-size:15px;color:#374151;line-height:1.6;">You can pay again from the same account, or choose another way to pay.</p>
+      <a href="${payUrl}" style="display:inline-block;background-color:#004643;color:#FFFFFF;text-decoration:none;font-size:16px;font-weight:700;padding:14px 26px;border-radius:10px;">Choose how to pay</a>
+    </td></tr>
+    <tr><td style="padding:20px 32px 28px;">
+      <p style="margin:0;padding-top:18px;border-top:1px solid #E8EDEC;font-size:13px;color:#6B7280;line-height:1.6;">Your bank can tell you why it turned the payment down. Questions for us? Reply to this email or write to <a href="mailto:admin@playfundai.com" style="color:#5BA888;text-decoration:none;">admin@playfundai.com</a>.</p>
+    </td></tr>
+  </table>
+</td></tr></table></body></html>`;
+  try {
+    await resendSend(env, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "PlayFund <admin@playfundai.com>",
+        to: [athlete.parent_email],
+        subject: `Your bank payment for ${athlete.name} didn't go through`,
+        html
+      })
+    });
+    return { ok: true };
+  } catch (e) {
+    console.error("Bank payment failed email could not be sent:", e);
+    return { ok: false };
+  }
+}
+__name(sendBankPaymentFailedEmail, "sendBankPaymentFailedEmail");
 // Password reset email. Sent from admin@ through Resend rather than letting
 // Supabase mail it, so it matches every other email the product sends and comes
 // from an address a club already recognises.
@@ -1327,9 +1403,10 @@ async function runScheduledReminders(env) {
       const athRes = await supabase(
         env,
         "GET",
-        `/athletes?team_id=eq.${team.id}&select=id,name,parent_email,payment_status,last_reminder_sent_at&or=(payment_status.eq.unpaid,payment_status.is.null)`
+        `/athletes?team_id=eq.${team.id}&select=id,name,parent_email,payment_status,last_reminder_sent_at,bank_pending_at&or=(payment_status.eq.unpaid,payment_status.is.null)`
       );
-      const athletes = athRes.data || [];
+      // A family whose bank payment is on its way is not reminded.
+      const athletes = (athRes.data || []).filter((a) => !bankClearing(a));
       const today = new Date((/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + "T00:00:00Z");
       const due = new Date(team.dues_due_date + "T00:00:00Z");
       const daysUntilDue = Math.round((due - today) / 864e5);
@@ -2524,9 +2601,10 @@ async function startPlan(request, env, athleteId) {
   if (body.terms_version !== PLAN_TERMS_VERSION) {
     return refuse("The plan terms have changed. Please reload the page and read them again.", "terms_changed");
   }
-  const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,team_id,club_id,approval_status,payment_status,parent_email`);
+  const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,team_id,club_id,approval_status,payment_status,parent_email,bank_pending_at`);
   const athlete = athleteRes.data?.[0];
   if (!athlete) return err("Athlete not found", 404);
+  if (bankClearing(athlete)) return refuse(BANK_PENDING_MESSAGE, "bank_pending");
   if (athlete.approval_status === "pending") {
     return refuse("This athlete is still waiting on the club to confirm they're on the roster before you can pay.", "athlete_pending", 403);
   }
@@ -4580,9 +4658,9 @@ var index_default = {
       const athRes = await supabase(
         env,
         "GET",
-        `/athletes?select=id,name,parent_email,payment_status&team_id=eq.${team_id}&or=(payment_status.eq.unpaid,payment_status.is.null)`
+        `/athletes?select=id,name,parent_email,payment_status,bank_pending_at&team_id=eq.${team_id}&or=(payment_status.eq.unpaid,payment_status.is.null)`
       );
-      const athletes = athRes.data || [];
+      const athletes = (athRes.data || []).filter((a) => !bankClearing(a));
       if (!athletes.length) return json({ sent: 0, message: "No unpaid athletes found" });
       let sent = 0;
       const skipped = [];
@@ -4903,7 +4981,8 @@ var index_default = {
           const teamsRes2 = await supabase(env, "GET", `/teams?club_id=eq.${club.id}&active=eq.true&dues_due_date=not.is.null&select=id,name,dues_due_date`);
           const teams2 = teamsRes2.data || [];
           for (const team of teams2) {
-            const athRes2 = await supabase(env, "GET", `/athletes?team_id=eq.${team.id}&select=id,name,parent_email,last_reminder_sent_at&or=(payment_status.eq.unpaid,payment_status.is.null)`);
+            const athRes2 = await supabase(env, "GET", `/athletes?team_id=eq.${team.id}&select=id,name,parent_email,last_reminder_sent_at,bank_pending_at&or=(payment_status.eq.unpaid,payment_status.is.null)`);
+            if (Array.isArray(athRes2.data)) athRes2.data = athRes2.data.filter((a) => !bankClearing(a));
             const today2 = new Date((/* @__PURE__ */ new Date()).toISOString().slice(0, 10) + "T00:00:00Z");
             const due2 = new Date(team.dues_due_date + "T00:00:00Z");
             trace.push({
@@ -5478,7 +5557,7 @@ var index_default = {
         const athletesRes = await supabase(
           env,
           "GET",
-          `/athletes?team_id=in.(${teamIds.join(",")})&select=id,name,team_id,payment_status,payment_method,approval_status,parent_email,enrolled_at&order=name.asc`
+          `/athletes?team_id=in.(${teamIds.join(",")})&select=id,name,team_id,payment_status,payment_method,approval_status,parent_email,enrolled_at,bank_pending_at&order=name.asc`
         );
         athletes = athletesRes.data || [];
       }
@@ -5972,9 +6051,10 @@ var index_default = {
         const athRes = await supabase(
           env,
           "GET",
-          `/athletes?team_id=eq.${team.id}&approval_status=eq.approved&select=id,name,parent_email,payment_status&or=(payment_status.eq.unpaid,payment_status.is.null)`
+          `/athletes?team_id=eq.${team.id}&approval_status=eq.approved&select=id,name,parent_email,payment_status,bank_pending_at&or=(payment_status.eq.unpaid,payment_status.is.null)`
         );
         for (const athlete of athRes.data || []) {
+          if (bankClearing(athlete)) continue;
           if (!athlete.parent_email) { skipped.push(athlete.name); continue; }
           await sendApprovalEmail(env, club, team, athlete);
           sent++;
@@ -6270,11 +6350,12 @@ var index_default = {
       // payment link.
       const paymentChoice = body.payment_choice || { full: "card", bnpl: "klarna" }[body.payment_type];
       if (!PAYMENT_CHOICES.includes(paymentChoice)) return err("payment_choice must be 'bank', 'card' or 'klarna'");
-      const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,team_id,club_id,approval_status,payment_status`);
+      const athleteRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,team_id,club_id,approval_status,payment_status,bank_pending_at`);
       const athlete = athleteRes.data?.[0];
       if (!athlete) return err("Athlete not found", 404);
       if (athlete.approval_status === "pending") return err("This athlete is still waiting on the club to confirm they're on the roster before you can pay.", 403);
       if (athlete.payment_status === PAID_OUTSIDE) return json({ error: PAID_OUTSIDE_MESSAGE, reason: "paid_outside" }, 409);
+      if (bankClearing(athlete)) return json({ error: BANK_PENDING_MESSAGE, reason: "bank_pending" }, 409);
       // An athlete on a four-payment plan pays through the plan. A second
       // payment for the whole amount here would be on top of it.
       if ((athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused") && await athleteHasRunningPlan(env, athleteId)) {
@@ -6452,6 +6533,10 @@ var index_default = {
       if (!sessionRes.ok) return err("Session not found", 404);
       const session = sessionRes.data;
       if (!sessionCoversAthlete(session.metadata, athleteId)) return err("Forbidden", 403);
+      // Finished with the money still on its way is a bank payment. Recorded
+      // here, from what the processor says, so it is known even if the
+      // processor's own report of it is not delivered.
+      if (session.status === "complete" && session.payment_status === "unpaid") await markBankPending(env, athleteId);
       return json({ status: session.status || null, payment_status: session.payment_status || null });
     }
     if (method === "GET" && path === "/athletes/status") {
@@ -6461,9 +6546,9 @@ var index_default = {
       const statusRes = await supabase(
         env,
         "GET",
-        `/athletes?id=in.(${ids.join(",")})&select=id,payment_status,approval_status`
+        `/athletes?id=in.(${ids.join(",")})&select=id,payment_status,approval_status,bank_pending_at`
       );
-      return json({ statuses: statusRes.data || [] });
+      return json({ statuses: (statusRes.data || []).map(({ bank_pending_at, ...a }) => ({ ...a, bank_pending_at: bankClearing({ ...a, bank_pending_at }) ? bank_pending_at : null })) });
     }
     if (method === "GET" && path.startsWith("/athlete/")) {
       const athleteId = path.split("/")[2];
@@ -6471,9 +6556,10 @@ var index_default = {
       const athleteRes = await supabase(
         env,
         "GET",
-        `/athletes?id=eq.${athleteId}&select=id,name,payment_status,payment_method,approval_status,enrolled_at,team_id,club_id,parent_email`
+        `/athletes?id=eq.${athleteId}&select=id,name,payment_status,payment_method,approval_status,enrolled_at,team_id,club_id,parent_email,bank_pending_at`
       );
       if (!athleteRes.data?.length) return err("Athlete not found", 404);
+      if (!bankClearing(athleteRes.data[0])) athleteRes.data[0].bank_pending_at = null;
       // The parent's address stays here. The page is told only whether
       // there is one, so it knows whether to ask for it.
       const { parent_email: parentEmailOnRecord, ...athlete } = athleteRes.data[0];
@@ -6781,6 +6867,15 @@ var index_default = {
       if (eventType === "payment_intent.succeeded" && combinedEntries(metadata)) {
         return combinedPaymentSucceeded(env, event.data.object, metadata, eventId);
       }
+      // A bank payment the parent has submitted and the bank has not yet
+      // settled. Plan payments keep their own record of this.
+      if (eventType === "payment_intent.processing") {
+        if (!planNumber) {
+          const entries = combinedEntries(metadata);
+          for (const id of entries ? entries.map((e) => e.athlete_id) : [athleteId]) await markBankPending(env, id);
+        }
+        return json({ received: true });
+      }
       if (eventType === "payment_intent.succeeded") {
         const pi = event.data.object;
         const amountCents = pi.amount_received;
@@ -6854,7 +6949,7 @@ var index_default = {
           env,
           "PATCH",
           `/athletes?id=eq.${athleteId}`,
-          { payment_status: newStatus, payment_method: paymentMethod }
+          { payment_status: newStatus, payment_method: paymentMethod, bank_pending_at: null }
         );
         // The registration is now paid, or being paid, outside the plan.
         // Any four-payment plan the athlete has stops here, so nothing more
@@ -6892,6 +6987,20 @@ var index_default = {
             await recordPlanChargeFailed(env, pi, metadata);
           } catch (e) {
             console.error(`Failed plan charge could not be recorded: plan=${metadata.plan_id} payment=${planNumber} ${e && e.message}`);
+          }
+        } else if (!combinedEntries(metadata)) {
+          // A bank payment that was on its way and has now been turned down:
+          // the registration is plainly unpaid again, and the parent, who
+          // left the payment page days ago, is told.
+          const failedRes = await supabase(env, "GET", `/athletes?id=eq.${athleteId}&select=id,name,club_id,parent_email,payment_status,bank_pending_at`);
+          const failedAthlete = failedRes.data?.[0];
+          const byBank = pi.last_payment_error?.payment_method?.type === "us_bank_account" || !!(failedAthlete && failedAthlete.bank_pending_at);
+          if (failedAthlete && byBank) {
+            await clearBankPending(env, athleteId);
+            if (!failedAthlete.payment_status || failedAthlete.payment_status === "unpaid") {
+              const failedClub = (await supabase(env, "GET", `/clubs?id=eq.${failedAthlete.club_id}&select=id,name,code`)).data?.[0];
+              if (failedClub) await sendBankPaymentFailedEmail(env, failedClub, failedAthlete, pi.amount || 0);
+            }
           }
         }
       }

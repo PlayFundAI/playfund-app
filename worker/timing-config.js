@@ -19,3 +19,10 @@ export const BANK_CUTOFF_BUSINESS_DAYS = 7;
 // A team's registration payment deadline defaults to this many calendar days
 // before its season starts. A club can move it earlier, never later.
 export const DEFAULT_DEADLINE_DAYS_BEFORE_SEASON = 7;
+
+// A bank payment a parent has submitted is treated as on its way for this
+// many calendar days. While it is, the family is not reminded and cannot pay
+// a second time. The processor normally reports a result well inside this;
+// the limit is there so a report that never arrives cannot hold a family in
+// "clearing" for good.
+export const BANK_CLEARING_DAYS = 10;

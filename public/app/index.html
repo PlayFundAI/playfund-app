@@ -5599,6 +5599,20 @@ var usStates = ["Virginia"];
     var since = Date.parse(a.bank_pending_at);
     return isFinite(since) && Date.now() - since < BANK_PENDING_DAYS * 86400000;
   }
+  // The line above a roster about bank payments on their way. Numbers only,
+  // so it is safe to write into the page as it stands.
+  function rosterClearingLine(clearing){
+    if(!clearing) return '';
+    return clearing === 1
+      ? ' 1 bank payment is clearing and will show as paid in a few business days. Reminders skip that family.'
+      : ' ' + clearing + ' bank payments are clearing and will show as paid in a few business days. Reminders skip those families.';
+  }
+  // What a roster says when nobody is paid yet.
+  function rosterUnpaidLine(clearing, total){
+    if(!clearing) return 'No families have paid yet. Send a reminder to get things moving.';
+    return 'No payments have cleared yet.' + rosterClearingLine(clearing) +
+      (clearing < total ? ' A reminder goes only to families who have not paid.' : '');
+  }
   function rosterStatusLabel(a, status){
     if(rosterBankClearing(a, status)) return 'Bank payment clearing';
     return ROSTER_STATUS_LABELS[status] || 'Awaiting payment';
@@ -5753,6 +5767,8 @@ var usStates = ["Virginia"];
     });
     var fundedCount = fundedAthletes.length;
     var totalCount = athletes.length;
+    // Families whose bank payment is on its way: not paid yet, not to be chased.
+    var clearingCount = athletes.filter(function(a){ return rosterBankClearing(a, a.payment_status || 'unpaid'); }).length;
     // Every athlete's share, so what a paused plan has paid is counted too.
     var frontedAmt = Math.round(athletes.reduce(function(sum, a){
       return sum + athleteShareCents(a, Math.round(dues * 100));
@@ -5778,10 +5794,10 @@ var usStates = ["Virginia"];
         noteEl.innerHTML = checkIcon + '<span style="color:var(--ink-soft);">Every family on this team has paid.</span>';
       } else if(fundedCount === 0){
         noteEl.style.color = '#F59E0B';
-        noteEl.innerHTML = clockIcon + '<span style="color:var(--ink-soft);">No families have paid yet. Send a reminder to get things moving.</span>';
+        noteEl.innerHTML = clockIcon + '<span style="color:var(--ink-soft);">' + rosterUnpaidLine(clearingCount, totalCount) + '</span>';
       } else {
         noteEl.style.color = '#F59E0B';
-        noteEl.innerHTML = clockIcon + '<span style="color:var(--ink-soft);">' + fundedCount + ' of ' + totalCount + ' families have paid. Your share of each payment is paid out to your bank account after it clears.</span>';
+        noteEl.innerHTML = clockIcon + '<span style="color:var(--ink-soft);">' + fundedCount + ' of ' + totalCount + ' families have paid. Your share of each payment is paid out to your bank account after it clears.' + rosterClearingLine(clearingCount) + '</span>';
       }
     }
 

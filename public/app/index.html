@@ -4862,9 +4862,14 @@ var usStates = ["Virginia"];
     var seen = {};
     (existing || []).forEach(function(a){ seen[key(a.name, a.parent_email)] = 'Already on this roster'; });
     rows.forEach(function(r){
+      // A repeat found on an earlier pass is worked out afresh, so a row
+      // that was edited is judged by what it says now.
+      if(r.repeat){ r.problem = ''; r.repeat = false; }
       if(r.problem) return;
+      // An athlete this import has already added is on the roster as itself.
+      if(r.added) return;
       var k = key(r.name, r.email);
-      if(seen[k]) r.problem = seen[k];
+      if(seen[k]){ r.problem = seen[k]; r.repeat = true; }
       else seen[k] = 'Listed twice';
     });
     return rows;
@@ -4914,12 +4919,16 @@ var usStates = ["Virginia"];
   }
 
   // Draws the checked rows. Everything typed is written as text, never markup.
+  // A row that has not been added yet can be edited in place: the club fixes
+  // a name, an email or a phone here without going back to the pasted text.
   function renderRosterImportPreview(){
     var box = document.getElementById('rosterImportPreview');
     box.innerHTML = '';
     rosterImportRows.forEach(function(r){
       var row = document.createElement('div');
+      row.className = 'roster-import-row';
       row.style.cssText = 'display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid var(--line); font-size:12.5px; line-height:1.4;';
+      if(r.editing){ drawRosterImportEditor(row, r); box.appendChild(row); return; }
       var who = document.createElement('div');
       who.style.cssText = 'min-width:0; overflow-wrap:anywhere;';
       var nameEl = document.createElement('div');
@@ -4930,14 +4939,122 @@ var usStates = ["Virginia"];
       subEl.textContent = [r.email, r.phone].filter(Boolean).join(' · ');
       who.appendChild(nameEl);
       who.appendChild(subEl);
+      var side = document.createElement('div');
+      side.style.cssText = 'flex:none; max-width:45%; text-align:right;';
       var statusEl = document.createElement('div');
       var bad = r.problem || r.failed;
-      statusEl.style.cssText = 'flex:none; max-width:45%; text-align:right; font-weight:700; color:' + (bad ? 'var(--unpaid)' : 'var(--fund-green)') + ';';
+      statusEl.style.cssText = 'font-weight:700; color:' + (bad ? 'var(--unpaid)' : 'var(--fund-green)') + ';';
       statusEl.textContent = r.failed || r.problem || (r.added ? 'Added' : 'Ready');
+      side.appendChild(statusEl);
+      if(!r.added){
+        var editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'roster-import-edit';
+        editBtn.style.cssText = 'background:none; border:none; padding:4px 0 0; font:inherit; font-size:12.5px; color:var(--ink-soft); text-decoration:underline; text-underline-offset:2px; cursor:pointer;';
+        editBtn.textContent = 'Edit';
+        editBtn.addEventListener('click', function(){ editRosterImportRow(r); });
+        side.appendChild(editBtn);
+      }
       row.appendChild(who);
-      row.appendChild(statusEl);
+      row.appendChild(side);
       box.appendChild(row);
     });
+  }
+
+  // The three fields of one row, with Save and Cancel.
+  function drawRosterImportEditor(row, r){
+    row.style.display = 'block';
+    var field = function(cls, type, placeholder, value, autocomplete){
+      var input = document.createElement('input');
+      input.type = type;
+      input.className = cls;
+      input.placeholder = placeholder;
+      input.value = value || '';
+      input.autocomplete = autocomplete;
+      input.style.cssText = 'display:block; width:100%; box-sizing:border-box; margin-bottom:8px; padding:10px 12px; border:1.5px solid var(--line); border-radius:var(--r-md); font-family:\'Inter\',sans-serif; font-size:13px;';
+      row.appendChild(input);
+      return input;
+    };
+    var nameIn  = field('roster-import-name', 'text', 'Athlete name', r.name, 'off');
+    var emailIn = field('roster-import-email', 'email', 'Parent email', r.email, 'off');
+    var phoneIn = field('roster-import-phone', 'tel', 'Parent phone (optional)', r.phone, 'off');
+    var errEl = document.createElement('div');
+    errEl.className = 'roster-import-edit-error';
+    errEl.style.cssText = 'color:var(--unpaid); min-height:16px; margin-bottom:6px;';
+    errEl.textContent = r.editError || '';
+    row.appendChild(errEl);
+    var actions = document.createElement('div');
+    actions.style.cssText = 'display:flex; gap:16px; align-items:center;';
+    var saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'roster-import-save btn btn-secondary';
+    saveBtn.style.cssText = 'width:auto; padding:8px 18px; font-size:12.5px;';
+    saveBtn.textContent = 'Save';
+    saveBtn.addEventListener('click', function(){ saveRosterImportRow(r, nameIn.value, emailIn.value, phoneIn.value); });
+    var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'roster-import-cancel';
+    cancelBtn.style.cssText = 'background:none; border:none; padding:0; font:inherit; font-size:12.5px; color:var(--ink-soft); text-decoration:underline; text-underline-offset:2px; cursor:pointer;';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.addEventListener('click', function(){ r.editing = false; r.editError = ''; renderRosterImportPreview(); });
+    actions.appendChild(saveBtn);
+    actions.appendChild(cancelBtn);
+    row.appendChild(actions);
+  }
+
+  function editRosterImportRow(r){
+    if(rosterImportBusy || r.added) return;
+    rosterImportRows.forEach(function(other){ other.editing = false; other.editError = ''; });
+    r.editing = true;
+    renderRosterImportPreview();
+  }
+
+  // Keeps an edit when it would pass the same checks as a pasted line, then
+  // works out again which rows repeat each other and how many are ready.
+  function saveRosterImportRow(r, name, email, phone){
+    if(rosterImportBusy || r.added) return;
+    name = String(name || '').replace(/\s+/g, ' ').trim();
+    email = String(email || '').trim().toLowerCase();
+    phone = String(phone || '').trim();
+    var em = email.match(ROSTER_EMAIL_RE);
+    var problem = '';
+    if(!name) problem = 'Enter the athlete\u2019s name.';
+    else if(name.length > 120) problem = 'That name is too long.';
+    else if(!em || em[0] !== email) problem = 'Enter one parent email address.';
+    else if(phone && !looksLikePhone(phone)) problem = 'That phone number doesn\u2019t look right. Leave it blank if you don\u2019t have it.';
+    if(problem){ r.editError = problem; renderRosterImportPreview(); return; }
+    r.name = name; r.email = email; r.phone = phone;
+    r.problem = ''; r.repeat = false; r.failed = '';
+    r.editing = false; r.editError = '';
+    markRosterDuplicates(rosterImportRows, rosterImportExisting());
+    renderRosterImportPreview();
+    summarizeRosterImport();
+  }
+
+  // The team's athletes other than the ones this import has just added,
+  // which are in the list above as rows of their own.
+  function rosterImportExisting(){
+    return state.team ? state.team.athletes : [];
+  }
+
+  // The line under the Check button and the Add button's wording.
+  function summarizeRosterImport(){
+    var addBtn = document.getElementById('rosterImportAddBtn');
+    var todo = rosterImportRows.filter(function(r){ return !r.problem && !r.added; });
+    var ready = todo.length;
+    var skipped = rosterImportRows.filter(function(r){ return r.problem; }).length;
+    var msg = ready + (ready === 1 ? ' athlete is' : ' athletes are') + ' ready to add.';
+    if(skipped) msg += ' ' + skipped + (skipped === 1 ? ' line' : ' lines') + ' will be skipped. Press Edit beside ' + (skipped === 1 ? 'it' : 'each one') + ' to fix it, or add what is ready.';
+    if(ready) msg += ' If your club is set up to take payments, each parent is emailed a payment link as their athlete is added.';
+    rosterImportMessage(msg, !ready);
+    if(ready){
+      var retry = todo.some(function(r){ return r.failed; });
+      addBtn.textContent = retry ? 'Try ' + ready + ' again' : 'Add ' + ready + (ready === 1 ? ' athlete' : ' athletes');
+      addBtn.style.display = '';
+      addBtn.disabled = false;
+    } else {
+      addBtn.style.display = 'none';
+    }
   }
 
   function checkRosterImport(){
@@ -4957,19 +5074,9 @@ var usStates = ["Virginia"];
       rosterImportMessage('That is ' + rows.length + ' lines. Add up to ' + ROSTER_IMPORT_MAX + ' athletes at a time.', true);
       return;
     }
-    rosterImportRows = markRosterDuplicates(rows, state.team ? state.team.athletes : []);
+    rosterImportRows = markRosterDuplicates(rows, rosterImportExisting());
     renderRosterImportPreview();
-    var ready = rosterImportRows.filter(function(r){ return !r.problem; }).length;
-    var skipped = rosterImportRows.length - ready;
-    var msg = ready + (ready === 1 ? ' athlete is' : ' athletes are') + ' ready to add.';
-    if(skipped) msg += ' ' + skipped + (skipped === 1 ? ' line' : ' lines') + ' will be skipped. Fix ' + (skipped === 1 ? 'it' : 'them') + ' above and check again, or add what is ready.';
-    if(ready) msg += ' If your club is set up to take payments, each parent is emailed a payment link as their athlete is added.';
-    rosterImportMessage(msg, !ready);
-    if(ready){
-      addBtn.textContent = 'Add ' + ready + (ready === 1 ? ' athlete' : ' athletes');
-      addBtn.style.display = '';
-      addBtn.disabled = false;
-    }
+    summarizeRosterImport();
   }
 
   async function submitRosterImport(){
@@ -4982,6 +5089,7 @@ var usStates = ["Virginia"];
     if(!token){ rosterImportMessage('Session expired. Please sign in again.', true); return; }
 
     rosterImportBusy = true;
+    rosterImportRows.forEach(function(r){ r.editing = false; r.editError = ''; });
     var addBtn = document.getElementById('rosterImportAddBtn');
     var checkBtn = document.getElementById('rosterImportCheckBtn');
     addBtn.disabled = true; checkBtn.disabled = true;

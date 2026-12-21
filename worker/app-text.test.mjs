@@ -541,7 +541,8 @@ test("roster import: each athlete is added with one request, and what was typed 
   const drawn = p.byId("rosterImportPreview").children;
   assert.equal(drawn.length, 3);
   assert.equal(drawn[0].children[0].children[0].textContent, typed("import_name"));
-  assert.equal(drawn[2].children[1].textContent, "No parent email");
+  assert.equal(drawn[2].children[1].children[0].textContent, "No parent email");
+  assert.equal(drawn[2].children[1].children[1].textContent, "Edit", "every row that is not added yet can be edited");
 
   await p.app.submitRosterImport();
   await p.settle();
@@ -562,6 +563,77 @@ test("roster import: each athlete is added with one request, and what was typed 
   assert.equal(sent[4][1].athlete_name, "Sam Lee");
   assert.equal(live.teams[0].athletes.length, 2);
   p.shown();
+});
+
+// A row in the checked list is fixed in place: Edit opens its three fields,
+// Save keeps them if they pass the same checks as a pasted line.
+test("roster import: a checked row is edited in place, and the count and the repeats follow", async () => {
+  const sent = [];
+  const p = openPage({ answers: [
+    [/^\/athlete$/, ({ init }) => { const body = JSON.parse(init.body); sent.push(body); return { status: 201, data: { athlete: { id: `ath_${sent.length}`, name: body.athlete_name, parent_email: body.parent_email }, payment_invite_sent: true } }; }],
+    [/./, { data: {} }]
+  ] });
+  p.app.sessionStorage.setItem("pf_club_session", CLUB_SESSION);
+  const live = club({ teams: [team({ athletes: [] })] });
+  p.app.state.club = live;
+  p.app.state.team = live.teams[0];
+  p.app.showAddAthleteScreen();
+  p.byId("rosterImportText").value = "Jordan Smith, parent@family.invalid\nNo Email Here\nSam Lee, pat@family.invalid";
+  p.app.checkRosterImport();
+  const rows = () => p.byId("rosterImportPreview").children.slice(-3);
+  const status = (r) => r.children[1].children[0].textContent;
+  assert.match(p.byId("rosterImportMsg").textContent, /^2 athletes are ready to add\. 1 line will be skipped\. Press Edit beside it to fix it/);
+
+  // Edit opens the fields with what was read from the line.
+  rows()[1].children[1].children[1].listeners.click[0]();
+  let editor = rows()[1];
+  const [nameIn, emailIn, phoneIn, errEl, actions] = editor.children;
+  assert.deepEqual([nameIn.value, emailIn.value, phoneIn.value], ["No Email Here", "", ""]);
+
+  // A save that would not pass is refused with a sentence, and nothing changes.
+  actions.children[0].listeners.click[0]();
+  editor = rows()[1];
+  assert.equal(editor.children[3].textContent, "Enter one parent email address.");
+  assert.equal(p.byId("rosterImportAddBtn").textContent, "Add 2 athletes");
+
+  // A good save: the row is ready and the count moves.
+  editor.children[0].value = `  ${typed("edited_name")}  `;
+  editor.children[1].value = " New.Parent@Family.invalid ";
+  editor.children[2].value = "804-555-0199";
+  editor.children[4].children[0].listeners.click[0]();
+  assert.equal(status(rows()[1]), "Ready");
+  assert.equal(rows()[1].children[0].children[0].textContent, typed("edited_name"), "the name is drawn as text");
+  assert.equal(rows()[1].children[0].children[1].textContent, "new.parent@family.invalid · 804-555-0199");
+  assert.match(p.byId("rosterImportMsg").textContent, /^3 athletes are ready to add\. If your club/);
+  assert.equal(p.byId("rosterImportAddBtn").textContent, "Add 3 athletes");
+
+  // Editing a row into a copy of another marks it, and editing it back clears it.
+  const edit = (i, name, email) => {
+    rows()[i].children[1].children[1].listeners.click[0]();
+    const e = rows()[i];
+    e.children[0].value = name; e.children[1].value = email;
+    e.children[4].children[0].listeners.click[0]();
+  };
+  edit(2, "jordan  smith", "PARENT@family.invalid");
+  assert.equal(status(rows()[2]), "Listed twice");
+  assert.equal(p.byId("rosterImportAddBtn").textContent, "Add 2 athletes");
+  edit(2, "Sam Lee", "pat@family.invalid");
+  assert.equal(status(rows()[2]), "Ready");
+
+  // Cancel leaves the row as it was.
+  rows()[0].children[1].children[1].listeners.click[0]();
+  rows()[0].children[0].value = "Someone Else";
+  rows()[0].children[4].children[1].listeners.click[0]();
+  assert.equal(rows()[0].children[0].children[0].textContent, "Jordan Smith");
+
+  // What is added is what the rows say now.
+  await p.app.submitRosterImport();
+  await p.settle();
+  assert.deepEqual(sent.map((b) => [b.athlete_name, b.parent_email, b.parent_phone]), [
+    ["Jordan Smith", "parent@family.invalid", null],
+    [typed("edited_name"), "new.parent@family.invalid", "804-555-0199"],
+    ["Sam Lee", "pat@family.invalid", null]
+  ]);
 });
 
 test("team admin roster: every row, and the buttons hand over the stored id and name", async () => {

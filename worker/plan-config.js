@@ -125,8 +125,18 @@ export const PLAN_DATE_MOVE_MAX_DAYS = 14;
 
 // Which wording of the plan terms a parent agreed to. It is stored on the
 // plan. Change the published terms and this together.
-export const PLAN_TERMS_VERSION = "2026-12-18";
+export const PLAN_TERMS_VERSION = "2026-12-21";
 
 // The label put on a transfer at the processor once a person has sent it to
 // a club to make up for a missed payment.
 export const PLAN_SHORTFALL_LABEL = "playfund_plan_shortfall";
+
+// Paying a club in full at the start. For a club with this switched on
+// (clubs.plan_upfront_enabled, off for every club until staff turn it on),
+// the club's share of the three later payments is sent to it when the
+// parent makes the first. Those payments then stay with PlayFund as the
+// parent makes them, and PlayFund carries the loss if one is never made.
+// What is unpaid across every plan is already held under
+// PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, which is the most that can be at
+// risk this way. This is the label put on that transfer at the processor.
+export const PLAN_ADVANCE_LABEL = "playfund_plan_advance";

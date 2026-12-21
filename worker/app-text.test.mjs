@@ -1453,6 +1453,15 @@ test("decline screen: the plan is first when the club has it on, and absent when
   }
 });
 
+test("plan terms: where the club is paid at the start, the parent is told the later payments are owed to PlayFund", async () => {
+  const p = planPage({ offer: { ...PLAN_OFFER, club_paid_upfront: true }, answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: true } } }]] });
+  p.app.clubCache.TESTCLB.name = typed("club_name");
+  p.app.openPlanTerms();
+  await p.settle();
+  assert.equal(p.byId("planTermsOwed").textContent, `${typed("club_name")} provides the registration and the season. PlayFund pays ${typed("club_name")} for all four payments when you make the first. The three payments after today are owed to PlayFund, not to the club. Each one appears on your card statement as PlayFund.`);
+  p.shown();
+});
+
 test("plan terms: the schedule, and the button waits for the box and an email", async () => {
   const p = planPage({ answers: [[/^\/athlete\/ath_1$/, { data: { athlete: { has_parent_email: true } } }]] });
   p.app.clubCache.TESTCLB.name = typed("club_name");

@@ -499,6 +499,22 @@ export function planStatusAfterPayment(plan, installments) {
 // `owed_after_late_payment_cents` is their total. It is not held to the
 // cap, and what is sent for it (shortfall_late_cents) does not count toward
 // the cap either: it is the club's own share of a payment that was made.
+// The payments of a plan a club is paid for ahead of time, where the club
+// is paid in full at the start: each payment after the first that is still
+// unpaid, that nothing was sent for as a shortfall, and that the club has
+// not been sent already. `claimed` is true for one that was set aside on an
+// earlier try that did not finish.
+export function advanceShares(plan, installments, feeBps) {
+  return ofPlan(plan, installments)
+    .filter((i) => i.number > 1 && i.status !== "paid" && !(i.shortfall_sent_cents > 0) && !i.advance_transfer_id)
+    .map((i) => ({ id: i.id, number: i.number, cents: clubShareCents(i.amount_cents, feeBps), claimed: wholeCents(i.advance_cents) > 0 }));
+}
+
+// What a club has been sent ahead of time across these payments.
+export function advancedCents(installments) {
+  return (installments || []).reduce((sum, i) => sum + (i && i.advance_transfer_id ? wholeCents(i.advance_cents) : 0), 0);
+}
+
 export function clubShortfall(installments, feeBps) {
   const rate = typeof feeBps === "function" ? feeBps : () => feeBps;
   const rows = [];
@@ -508,6 +524,8 @@ export function clubShortfall(installments, feeBps) {
   let owedLate = 0;
   for (const i of installments || []) {
     if (!i) continue;
+    // A payment the club was paid for at the start is owed nothing more.
+    if (wholeCents(i.advance_cents) > 0) continue;
     const already = wholeCents(i.shortfall_sent_cents);
     sent += already;
     const share = clubShareCents(i.amount_cents, rate(i.plan_id));

@@ -2441,6 +2441,19 @@
       </div>
     </div>
 
+    <!-- Paying this club in full at the start of each plan. Staff only. -->
+    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+      <div>
+        <div class="admin-fin-label" style="margin-bottom:4px;">Pay the club in full at the start of a plan</div>
+        <p style="font-size:11px; color:var(--ink-soft); margin:0 0 2px;">When a family makes its first payment, the club is also sent its share of the other three, from PlayFund's balance. Only plans started while this is on.</p>
+        <p id="adminDetailUpfrontMsg" style="font-size:11px; min-height:14px; margin:0;"></p>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+        <span id="adminDetailUpfrontState" style="font-size:14px; font-weight:700; color:var(--ink);">Off</span>
+        <button class="btn btn-secondary" id="adminDetailUpfrontBtn" style="padding:6px 12px; font-size:12px; white-space:nowrap;" onclick="saveClubUpfrontSwitch()">Turn on</button>
+      </div>
+    </div>
+
     <div class="roster-section-label">Teams</div>
     <div id="adminTeamList"></div>
 
@@ -2868,7 +2881,7 @@
         <div class="faq-question-text">What is the 4-payment plan?</div>
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="faq-answer">Some clubs offer a 4-payment plan as another way to spread season dues when the installment option isn't available to you. Your dues are split into four payments. You make the first when you register, and the other three are charged automatically to the same card, two weeks apart. The payments are owed to your club, and PlayFund collects them for the club. The four payments add up to your season dues and nothing more.</div>
+      <div class="faq-answer">Some clubs offer a 4-payment plan as another way to spread season dues when the installment option isn't available to you. Your dues are split into four payments. You make the first when you register, and the other three are charged automatically to the same card, two weeks apart. The payments are owed to your club, and PlayFund collects them for the club. At some clubs PlayFund pays the club at the start, and the later payments are then owed to PlayFund. The plan agreement says which before you agree. The four payments add up to your season dues and nothing more.</div>
     </div>
 
     <div class="faq-item" onclick="toggleFaq(this)">
@@ -4081,8 +4094,12 @@ var usStates = ["Virginia"];
     rows[0].note = 'Today';
     document.getElementById('planTermsSchedule').innerHTML =
       '<div class="payment-schedule-title">Your four payments</div>' + rows.map(renderScheduleRow).join('');
-    document.getElementById('planTermsOwed').textContent =
-      ct.club.name + ' provides the registration and the season. These payments are owed to ' + ct.club.name + '. PlayFund collects them for the club, and each one appears on your card statement as PlayFund.';
+    // Where the club is paid in full at the start, the later payments are
+    // owed to PlayFund, and the parent is told so before agreeing.
+    var paidAtStart = !!(ct.club.playfund_plan && ct.club.playfund_plan.club_paid_upfront === true);
+    document.getElementById('planTermsOwed').textContent = paidAtStart
+      ? ct.club.name + ' provides the registration and the season. PlayFund pays ' + ct.club.name + ' for all four payments when you make the first. The three payments after today are owed to PlayFund, not to the club. Each one appears on your card statement as PlayFund.'
+      : ct.club.name + ' provides the registration and the season. These payments are owed to ' + ct.club.name + '. PlayFund collects them for the club, and each one appears on your card statement as PlayFund.';
     var box = document.getElementById('planAgreeBox');
     if(box) box.checked = false;
     var emailEl = document.getElementById('planEmailInput');
@@ -8084,6 +8101,7 @@ var usStates = ["Virginia"];
     // is owed for missed payments.
     adminDetailClub = club;
     renderClubPlanSwitch(club);
+    renderClubUpfrontSwitch(club);
     loadAdminClubPlans(club.id);
     loadAdminClubShortfall(club.id);
     var feeInput = document.getElementById('adminDetailFeeInput');
@@ -8359,6 +8377,55 @@ var usStates = ["Virginia"];
     if(btn){ btn.textContent = on ? 'Turn off' : 'Turn on'; btn.disabled = false; }
     if(msg) msg.textContent = '';
   }
+  // Paying the club in full at the start of each plan. Turning it on asks
+  // first: the money comes from PlayFund's balance, and PlayFund carries
+  // the loss on a payment a family never makes.
+  function renderClubUpfrontSwitch(club){
+    var on = !!club && club.plan_upfront_enabled === true;
+    var stateEl = document.getElementById('adminDetailUpfrontState');
+    var btn = document.getElementById('adminDetailUpfrontBtn');
+    var msg = document.getElementById('adminDetailUpfrontMsg');
+    if(stateEl) stateEl.textContent = on ? 'On' : 'Off';
+    if(btn){ btn.textContent = on ? 'Turn off' : 'Turn on'; btn.disabled = false; }
+    if(msg) msg.textContent = '';
+  }
+  async function saveClubUpfrontSwitch(){
+    var club = adminDetailClub;
+    var msg = document.getElementById('adminDetailUpfrontMsg');
+    var btn = document.getElementById('adminDetailUpfrontBtn');
+    if(!club || !adminDetailClubId || !msg) return;
+    var turnOn = club.plan_upfront_enabled !== true;
+    if(turnOn){
+      var go = await ask({
+        title: 'Pay this club in full at the start of each plan?',
+        body: "Turn it on only once the club's agreement says so. For each new plan, the club's share of the three later payments is sent from PlayFund's balance when the first payment is made. If the balance is too low, the club is paid as each payment is made and staff are emailed.",
+        confirmLabel: 'Turn on'
+      });
+      if(!go) return;
+    }
+    var clubId = adminDetailClubId;
+    msg.textContent = 'Saving…'; msg.style.color = 'var(--ink-soft)';
+    if(btn) btn.disabled = true;
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + adminSession },
+        body: JSON.stringify({ plan_upfront_enabled: turnOn })
+      });
+      var data = await res.json();
+      if(btn) btn.disabled = false;
+      if(!res.ok){ msg.textContent = data.error || 'Failed to save.'; msg.style.color = 'var(--unpaid)'; return; }
+      club.plan_upfront_enabled = turnOn;
+      if(clubId !== adminDetailClubId) return;
+      renderClubUpfrontSwitch(club);
+      msg.textContent = turnOn ? 'Saved. New plans at this club pay the club in full at the start.' : 'Saved. New plans pay the club as each payment is made. Plans already running do not change.';
+      msg.style.color = 'var(--paid)';
+    } catch(e){
+      if(btn) btn.disabled = false;
+      msg.textContent = 'Network error. Nothing was saved.'; msg.style.color = 'var(--unpaid)';
+    }
+  }
+
   async function saveClubPlanSwitch(){
     var club = adminDetailClub;
     var msg = document.getElementById('adminDetailPlanMsg');
@@ -8406,7 +8473,8 @@ var usStates = ["Virginia"];
       var line = '<div class="roster-age">' + escapeHtml(
         'Payment ' + i.number + ' · ' + planMoneyText(i.amount_cents) + ' · ' + planDateText(i.due_date, true) + ' · ' + planStatusText(i.status) +
         (i.attempt_state ? ' · last try: ' + i.attempt_state : '') +
-        (i.shortfall_sent_cents > 0 ? ' · shortfall sent' : '')) + '</div>';
+        (i.shortfall_sent_cents > 0 ? ' · shortfall sent' : '') +
+        (i.advance_transfer_id ? ' · club paid at the start' : (i.advance_cents > 0 ? ' · set aside for the club, not sent' : ''))) + '</div>';
       // A date can be moved on a payment that has not been tried yet.
       if(canMove && i.status === 'due' && !i.attempt_state){
         line += '<div class="plan-move" style="display:flex; gap:6px; margin:4px 0 8px;">' +

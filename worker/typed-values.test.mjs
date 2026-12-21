@@ -530,6 +530,10 @@ test("while a bank payment clears, the family is not reminded and cannot pay a s
   assert.deepEqual(reminded.emails, []);
   const usual = await call("/remind", { body: { team_id: "team_1", club_id: "club_1" }, role: "club_admin", tables: STORED });
   assert.equal(usual.emails.length, 1, "the same family is reminded when nothing is clearing");
+  // A reminder is counted as sent, like every other email.
+  const counted = usual.stored("events").filter((e) => e.event_name === "email_sent");
+  assert.equal(counted.length, 1);
+  assert.equal(counted[0].properties.kind, "Payment reminder");
   // Ten days on with no word from the processor, the family is unpaid again.
   const stale = { ...STORED, athletes: [{ ...STORED.athletes[0], bank_pending_at: new Date(Date.now() - 11 * 864e5).toISOString() }] };
   const later = await call("/athlete/ath_1/checkout", { body: { payment_choice: "card" }, tables: stale });

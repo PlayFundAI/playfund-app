@@ -1668,7 +1668,7 @@ test("paying the registration another way stops the plan, and nothing more is ch
     await cron();
   }
   assert.equal(charges().length, 0);
-  assert.deepEqual(parentEmails().map((m) => m.subject), ["Receipt: $487.5 for Test Athlete — Test Club"]);
+  assert.deepEqual(parentEmails().map((m) => m.subject), ["Receipt: $487.5 for Test Athlete at Test Club"]);
   // The plan had a payment on it, so the family may have paid more than
   // the dues. Staff are told, once, with ids and amounts and no names.
   assert.deepEqual(staffAlerts().map((m) => m.subject), ["ACTION NEEDED: a plan with payments on it was cancelled because the registration was paid another way"]);

@@ -1584,9 +1584,9 @@
     </div>
 
     <div class="date-chips">
-      <div class="date-chip"><b id="seasonStart">&mdash;</b><span>Season starts</span></div>
-      <div class="date-chip"><b id="seasonEnd">&mdash;</b><span>Season ends</span></div>
-      <div class="date-chip is-due"><b id="duesDate">&mdash;</b><span>Payment deadline</span></div>
+      <div class="date-chip"><b id="seasonStart">Not set</b><span>Season starts</span></div>
+      <div class="date-chip"><b id="seasonEnd">Not set</b><span>Season ends</span></div>
+      <div class="date-chip is-due"><b id="duesDate">Not set</b><span>Payment deadline</span></div>
     </div>
 
     <div class="funded-note" id="fundedNote"></div>
@@ -2049,7 +2049,7 @@
       <div class="confirm-reassurance">
         <ul style="margin:0; padding-left:18px;">
           <li>Nothing has been charged, and your spot is not cancelled.</li>
-          <li>You don't have to explain anything &mdash; they already know you're working on it.</li>
+          <li>You don't have to explain anything. They already know you're working on it.</li>
           <li>You can still pay in full here at any time.</li>
         </ul>
       </div>
@@ -2306,15 +2306,15 @@
     <!-- Rollup banner -->
     <div class="overview-rollup" style="margin-bottom:14px;">
       <div class="overview-rollup-stat">
-        <div class="overview-rollup-num" id="adminTotalClubs">—</div>
+        <div class="overview-rollup-num" id="adminTotalClubs">-</div>
         <div class="overview-rollup-label">Clubs</div>
       </div>
       <div class="overview-rollup-stat">
-        <div class="overview-rollup-num" id="adminTotalTeams">—</div>
+        <div class="overview-rollup-num" id="adminTotalTeams">-</div>
         <div class="overview-rollup-label">Teams</div>
       </div>
       <div class="overview-rollup-stat">
-        <div class="overview-rollup-num" id="adminTotalAthletes">—</div>
+        <div class="overview-rollup-num" id="adminTotalAthletes">-</div>
         <div class="overview-rollup-label">Athletes</div>
       </div>
     </div>
@@ -5405,7 +5405,7 @@ var usStates = ["Virginia"];
         banner.style.background = 'var(--paper-dim)';
         banner.style.borderColor = 'var(--line)';
         msg.style.color = 'var(--ink-soft)';
-        msg.innerHTML = '<b>Stripe is connected.</b> PlayFund is finalizing your account before families can pay \u2014 we\'ll be in touch shortly.';
+        msg.innerHTML = '<b>Stripe is connected.</b> PlayFund is finalizing your account before families can pay. We\'ll be in touch shortly.';
         btn.style.display = 'none';
         return;
       }
@@ -5762,9 +5762,9 @@ var usStates = ["Virginia"];
     var startEl = document.getElementById('seasonStart');
     var endEl   = document.getElementById('seasonEnd');
     var dueEl   = document.getElementById('duesDate');
-    if(startEl) startEl.textContent = team.start || formatDate(team.season_start) || '\u2014';
-    if(endEl)   endEl.textContent   = team.end   || formatDate(team.season_end)   || '\u2014';
-    if(dueEl)   dueEl.textContent   = team.due   || formatDate(team.dues_due_date) || '\u2014';
+    if(startEl) startEl.textContent = team.start || formatDate(team.season_start) || 'Not set';
+    if(endEl)   endEl.textContent   = team.end   || formatDate(team.season_end)   || 'Not set';
+    if(dueEl)   dueEl.textContent   = team.due   || formatDate(team.dues_due_date) || 'Not set';
 
     var labelEl = document.querySelector('#screen-roster .roster-section-label');
     if(labelEl) labelEl.textContent = 'Roster \u00b7 ' + athletes.length + ' athlete' + (athletes.length!==1?'s':'');
@@ -6492,7 +6492,7 @@ var usStates = ["Virginia"];
         '<div class="athlete-avatar">' + escapeHtml(athleteInitials(athlete.name)) + '</div>' +
         '<div class="athlete-meta">' +
           '<div class="athlete-name">' + escapeHtml(athlete.name) + '</div>' +
-          '<div class="athlete-sub">' + escapeHtml(ct.club.name) + ' \u2014 ' + escapeHtml(ct.team.name) + '</div>' +
+          '<div class="athlete-sub">' + escapeHtml(ct.club.name) + ' \u00b7 ' + escapeHtml(ct.team.name) + '</div>' +
         '</div>' +
         '<div class="athlete-status-tag ' + (funded ? 'funded' : 'unfunded') + '">' + (athletePaidOutside(athlete) ? 'Paid to your club' : funded ? 'Funded' : 'Action needed') + '</div>';
       card.addEventListener('click', function(){ openAthleteDetail(athlete.id); });
@@ -6946,7 +6946,7 @@ var usStates = ["Virginia"];
 
     var ct = getAthleteClubTeam(athlete);
     document.getElementById('athleteDetailTitle').textContent = athlete.name + "'s season dues";
-    document.getElementById('parentClubLabel').textContent = ct.club.name + ' \u2014 ' + ct.team.name;
+    document.getElementById('parentClubLabel').textContent = ct.club.name + ' \u00b7 ' + ct.team.name;
     document.getElementById('parentDuesAmt').textContent = '$' + ct.team.dues.toLocaleString();
     // The registration payment deadline, stated plainly. A payment after it
     // is still accepted, and the page says so.
@@ -6975,7 +6975,7 @@ var usStates = ["Virginia"];
     refreshFamilyPaid(athlete, ct);
     // Shallow-copy the team so we can safely set a display name without mutating
     // the shared clubs/teams dataset (ct.team is a direct reference into it).
-    state.parentClub = Object.assign({}, ct.team, { name: ct.club.name + ' \u2014 ' + ct.team.name });
+    state.parentClub = Object.assign({}, ct.team, { name: ct.club.name + ' \u00b7 ' + ct.team.name });
     // Populate cost breakdown — always shown, the true-cost receipt leads
     buildBreakdown(ct.team, ct.team.dues);
 
@@ -7369,7 +7369,7 @@ var usStates = ["Virginia"];
       var data = await res.json();
       closeReminderModal();
       if(res.ok){
-        toast('Sent ' + data.sent + ' reminder' + (data.sent !== 1 ? 's' : '') + '.' + (data.skipped && data.skipped.length ? ' ' + data.skipped.length + ' skipped \u2014 no email on file.' : ''), 'good');
+        toast('Sent ' + data.sent + ' reminder' + (data.sent !== 1 ? 's' : '') + '.' + (data.skipped && data.skipped.length ? ' ' + data.skipped.length + ' skipped: no email on file.' : ''), 'good');
       } else {
         toast(data.error || 'Failed to send reminders.', 'bad');
       }
@@ -7395,7 +7395,7 @@ var usStates = ["Virginia"];
       // No payment method chosen yet - nothing to show. Build an empty-state message inline.
       var ct = getAthleteClubTeam(athlete);
       document.getElementById('historyTitle').textContent = 'Payment history';
-      document.getElementById('historySubtitle').textContent = athlete.name + ' \u00b7 ' + ct.club.name + ' \u2014 ' + ct.team.name;
+      document.getElementById('historySubtitle').textContent = athlete.name + ' \u00b7 ' + ct.club.name + ' \u00b7 ' + ct.team.name;
       document.getElementById('historyList').innerHTML =
         '<p style="font-size:13px; color:var(--ink-soft); text-align:center; margin-top:32px;">No payments yet. Choose a payment method to see your schedule here.</p>';
       showScreen('payment-history');
@@ -7403,7 +7403,7 @@ var usStates = ["Virginia"];
     }
     var ct = getAthleteClubTeam(athlete);
     document.getElementById('historyTitle').textContent = 'Payment history';
-    document.getElementById('historySubtitle').textContent = athlete.name + ' \u00b7 ' + ct.club.name + ' \u2014 ' + ct.team.name;
+    document.getElementById('historySubtitle').textContent = athlete.name + ' \u00b7 ' + ct.club.name + ' \u00b7 ' + ct.team.name;
 
     var paidItems = athlete.history.filter(function(h){ return h.status === 'paid'; });
     var upcomingItems = athlete.history.filter(function(h){ return h.status === 'upcoming'; });
@@ -7446,7 +7446,7 @@ var usStates = ["Virginia"];
         '<div class="athlete-avatar">' + escapeHtml(athleteInitials(athlete.name)) + '</div>' +
         '<div class="athlete-meta">' +
           '<div class="athlete-name">' + escapeHtml(athlete.name) + '</div>' +
-          '<div class="athlete-sub">' + escapeHtml(ct.club.name) + ' \u2014 ' + escapeHtml(ct.team.name) + '</div>' +
+          '<div class="athlete-sub">' + escapeHtml(ct.club.name) + ' \u00b7 ' + escapeHtml(ct.team.name) + '</div>' +
         '</div>';
       listEl.appendChild(card);
     });
@@ -8019,7 +8019,7 @@ var usStates = ["Virginia"];
         });
         needsAction.forEach(function(club){
           var reasons = [];
-          if(club.needs_fee)    reasons.push({ t: 'Set fee \u2014 blocks all payments', c: 'var(--unpaid)' });
+          if(club.needs_fee)    reasons.push({ t: 'Set fee: blocks all payments', c: 'var(--unpaid)' });
           if(club.needs_stripe) reasons.push({ t: 'Stripe not connected', c: 'var(--ink-soft)' });
           if(club.pending_approvals > 0){
             reasons.push({ t: club.pending_approvals + ' athlete' + (club.pending_approvals === 1 ? '' : 's') + ' awaiting club approval', c: 'var(--ink-soft)' });
@@ -8084,7 +8084,7 @@ var usStates = ["Virginia"];
         feeMsgEl.textContent = 'Rate set ' + when + '. Payments enabled.';
         feeMsgEl.style.color = 'var(--ink-soft)';
       } else {
-        feeMsgEl.textContent = 'No rate set yet \u2014 this club cannot take payments until you save one.';
+        feeMsgEl.textContent = 'No rate set yet. This club cannot take payments until you save one.';
         feeMsgEl.style.color = 'var(--unpaid)';
       }
     }
@@ -8754,7 +8754,7 @@ var usStates = ["Virginia"];
       // Saving the rate is what unlocks checkout for this club (the Worker
       // stamps fee_agreed_at on this PATCH), so say that plainly rather than
       // just "Saved."
-      msg.textContent = 'Saved \u2014 this club can now take payments.'; msg.style.color = 'var(--paid)';
+      msg.textContent = 'Saved. This club can now take payments.'; msg.style.color = 'var(--paid)';
     } catch(e){ msg.textContent = 'Network error.'; msg.style.color = 'var(--unpaid)'; }
   }
 
@@ -9142,7 +9142,7 @@ var usStates = ["Virginia"];
     }
 
     trackEvent('checkout_unresolved', {});
-    toast("We're still confirming your payment. This can take a minute \u2014 check back shortly and your registration will update on its own.");
+    toast("We're still confirming your payment. This can take a minute. Check back shortly and your registration will update on its own.");
     showScreen('home', true);
   }
 

@@ -4318,6 +4318,25 @@ var usStates = ["Virginia"];
       PLAN_CANCELLED_TAIL;
     el.style.display = '';
   }
+  // What this device holds about an athlete can be behind the Worker: a
+  // bank payment made on another device, or one that has since cleared.
+  // Each time the athlete's page opens, the Worker is asked, and if its
+  // answer differs the page is drawn again from it. The second drawing asks
+  // again, hears the same thing and stops there.
+  function athleteOpenKey(a){
+    return [a.paymentStatus || '', a.planState || '', a.bankSubmittedAt || '', a.approvalStatus || ''].join('|');
+  }
+  async function refreshAthleteOnOpen(athlete){
+    if(!athlete || !athlete.supabaseId) return false;
+    var before = athleteOpenKey(athlete);
+    try { await syncPaymentStatuses(state.athletes); } catch(e){ return false; }
+    if(athleteOpenKey(athlete) === before) return false;
+    var onPage = false;
+    try { onPage = document.querySelector('.screen.active').id === 'screen-athlete-detail'; } catch(e){}
+    if(onPage && state.activeAthleteId === athlete.id) openAthleteDetail(athlete.id);
+    return true;
+  }
+
   async function refreshPlanCancelledNote(athlete){
     if(!athlete || !athlete.supabaseId) return;
     try {
@@ -6892,6 +6911,7 @@ var usStates = ["Virginia"];
     }
     state.planViewFor = null;
     renderBankPendingNote(athlete);
+    refreshAthleteOnOpen(athlete);
 
     // Already paid — show their receipt/confirmation, not the payment picker again.
     if(athlete.paymentStatus === 'full' || athlete.paymentStatus === 'bnpl'){

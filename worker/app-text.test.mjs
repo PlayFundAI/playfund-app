@@ -704,6 +704,13 @@ test("bank payment: the club's roster says clearing, and the note follows the Wo
   assert.equal(p.app.rosterStatusLabel({ bank_pending_at: old }, "unpaid"), "Awaiting payment", "not for ever");
   assert.equal(p.app.rosterStatusLabel({ bank_pending_at: now }, "paid_full"), "Paid");
   assert.equal(p.app.rosterStatusLabel({}, "unpaid"), "Awaiting payment");
+  // A refund made at the processor shows on the roster and leaves the club's totals.
+  assert.equal(p.app.rosterStatusLabel({ refunded_cents: 500, refund_full: true }, "paid_full"), "Refunded");
+  assert.equal(p.app.rosterStatusLabel({ refunded_cents: 200, refund_full: false }, "paid_full"), "Partly refunded");
+  assert.equal(p.app.rosterPillClass({ refunded_cents: 500, refund_full: true }, true), "status-refunded");
+  assert.equal(p.app.rosterPillClass({}, true), "status-paid");
+  assert.equal(p.app.rosterPillClass({}, false), "status-unpaid");
+  assert.equal(p.app.athleteShareCents({ payment_status: "paid_full", payment_method: "card", refunded_cents: 50000, refund_full: true }, 50000, {}), 0);
   assert.equal(p.app.paidOutsideLink(p.app.rosterBankClearing({ bank_pending_at: now }, "unpaid") ? "" : "unpaid"), "", "no marking as paid directly while a payment clears");
 
   // The line above the roster does not ask the club to chase a family that has paid.

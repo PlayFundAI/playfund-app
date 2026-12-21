@@ -15,7 +15,7 @@ import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { planSchedule, clubShareCents } from "./plan.js";
-import { PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL } from "./plan-config.js";
+import { PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_ADVANCE_LABEL } from "./plan-config.js";
 import { CASHBACK_OFFER_VERSION } from "./cashback-config.js";
 
 const ENV = {
@@ -70,7 +70,8 @@ const NEW_ROW = {
     attempts: 0, attempt_state: null, last_error: null, last_attempt_at: null, paid_at: null,
     first_attempt_at: null, attempt_customer: null, stuck_runs: 0, shortfall_late_cents: 0, shortfall_late_transfer_id: null,
     stripe_payment_intent: null, checkout_session: null, reminder_sent_at: null, reminder_claimed_at: null,
-    failed_email_sent_at: null, retry_email_sent_at: null, shortfall_sent_cents: 0, shortfall_transfer_id: null
+    failed_email_sent_at: null, retry_email_sent_at: null, shortfall_sent_cents: 0, shortfall_transfer_id: null,
+    advance_cents: 0, advance_transfer_id: null
   }
 };
 
@@ -86,7 +87,8 @@ function database(url, method, init) {
   if (migrationMissing) {
     if (table === "payment_plans" || table === "plan_installments") return reply(404, { message: "relation does not exist" });
     const names = `${u.searchParams.get("select") || ""} ${[...u.searchParams.keys()].join(" ")} ${sent ? Object.keys(sent).join(" ") : ""}`;
-    if (table === "clubs" && names.includes("playfund_plan_enabled")) return reply(400, { message: "column does not exist" });
+    if (table === "clubs" && (names.includes("playfund_plan_enabled") || names.includes("plan_upfront_enabled"))) return reply(400, { message: "column does not exist" });
+    if (names.includes("advance_")) return reply(400, { message: "column does not exist" });
   }
   if (dbFails && dbFails(table, method, sent, u)) return reply(500, { message: "the write failed" });
   const rows = db[table] || (db[table] = []);
@@ -2944,9 +2946,12 @@ test("the migration adds every column on its own as well, in one transaction, an
   // The existing list of statuses is replaced, not refused.
   assert.ok(code.includes("drop constraint"));
   assert.ok(code.includes("add constraint"));
-  // Every column the Worker writes is in it.
-  for (const column of Object.keys(NEW_ROW.plan_installments)) assert.ok(code.includes(`add column if not exists ${column} `), column);
+  // Every column the Worker writes is in it, or in the later migration
+  // for paying a club in full at the start.
+  const later = readFileSync(new URL("../migrations/2026-12-21-plan-club-paid-upfront.sql", import.meta.url), "utf8");
+  for (const column of Object.keys(NEW_ROW.plan_installments)) assert.ok((code + later).includes(`add column if not exists ${column} `), column);
   for (const column of Object.keys(NEW_ROW.payment_plans)) assert.ok(code.includes(`add column if not exists ${column} `), column);
+  for (const column of ["clubs add column if not exists plan_upfront_enabled boolean not null default false", "payment_plans add column if not exists club_paid_upfront boolean not null default false"]) assert.ok(later.includes(column), column);
 });
 
 // --- What the screens read ---------------------------------------------------
@@ -4313,4 +4318,156 @@ test("if the processor refuses the brand restriction, the missed payment's page 
   stripeReply = refusing(400, { type: "invalid_request_error" }, () => true);
   assert.equal((await payLink(plan, 2)).status, 502);
   assert.equal(sessions().length, 1);
+});
+
+// --- Paying a club in full at the start --------------------------------------
+
+// The processor, also making transfers from PlayFund's balance. The same
+// idempotency key gets the first answer again.
+function transferring(call) {
+  if (call.method === "POST" && call.path === "/transfers") {
+    held.transfers = held.transfers || {};
+    const key = call.headers["Idempotency-Key"];
+    if (!held.transfers[key]) held.transfers[key] = { id: `tr_start_${Object.keys(held.transfers).length + 1}`, amount: Number(call.params.amount) };
+    return { data: held.transfers[key] };
+  }
+  return processor(call);
+}
+const transfers = () => stripeCalls.filter((c) => c.method === "POST" && c.path === "/transfers");
+
+test("paying a club in full at the start is off unless staff switch it on", async () => {
+  reset();
+  stripeReply = transferring;
+  const page = await api("/club/TEST123");
+  assert.equal("club_paid_upfront" in page.body.club.playfund_plan, false);
+  await startPlan();
+  const plan = db.payment_plans[0];
+  assert.equal("club_paid_upfront" in plan, false);
+  await webhook("payment_intent.succeeded", planPayment(plan, 1));
+  assert.equal(transfers().length, 0);
+  assert.deepEqual([2, 3, 4].map((n) => installment(plan, n).advance_cents), [0, 0, 0]);
+  assert.equal(staffAlerts().length, 0);
+});
+
+test("with it on, the first payment also sends the club its share of the other three, once", async () => {
+  reset();
+  stripeReply = transferring;
+  db.clubs[0].plan_upfront_enabled = true;
+  const page = await api("/club/TEST123");
+  assert.equal(page.body.club.playfund_plan.club_paid_upfront, true);
+  await startPlan();
+  const plan = db.payment_plans[0];
+  assert.equal(plan.club_paid_upfront, true);
+  // The first payment itself still reaches the club in the ordinary way.
+  assert.equal(sessions()[0].params["payment_intent_data[transfer_data][destination]"], "acct_club");
+
+  await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_first");
+  const share = clubShareCents(16250, 1000);
+  assert.equal(transfers().length, 1);
+  assert.deepEqual(transfers()[0].params, {
+    "amount": String(share * 3),
+    "currency": "usd",
+    "destination": "acct_club",
+    "transfer_group": `plan_${plan.id}`,
+    "description": "Payment plan: the club's share of the payments still to come",
+    [`metadata[${PLAN_ADVANCE_LABEL}]`]: plan.id,
+    "metadata[athlete_id]": "ath_1"
+  });
+  assert.equal(transfers()[0].headers["Idempotency-Key"], `plan-advance-${plan.id}`);
+  for (const n of [2, 3, 4]) {
+    assert.equal(installment(plan, n).advance_cents, share);
+    assert.equal(installment(plan, n).advance_transfer_id, "tr_start_1");
+  }
+  assert.equal(installment(plan, 1).advance_cents, 0);
+  assert.equal(staffAlerts().length, 0);
+  assert.equal(parentEmails().length, 2, "the receipt and the schedule, as on any plan");
+
+  // The same event again, and a second report of the same payment.
+  await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_first");
+  await webhook("payment_intent.succeeded", planPayment(plan, 1), "evt_again");
+  assert.equal(transfers().length, 1);
+
+  // The roster counts the club as paid for all four.
+  role = "club_admin";
+  db.teams[0].active = true;
+  const roster = await api("/club/TEST123", { signedIn: true });
+  const row = roster.body.club.teams[0].athletes.find((a) => a.id === "ath_1");
+  assert.equal(row.plan.club_share_paid_cents, clubShareCents(16251, 1000) + share * 3);
+  assert.equal(row.plan.paid_count, 1, "the parent has still made one payment");
+});
+
+test("a later payment of a plan the club was paid for at the start stays with PlayFund", async () => {
+  reset();
+  stripeReply = transferring;
+  db.clubs[0].plan_upfront_enabled = true;
+  await startPlan();
+  const plan = db.payment_plans[0];
+  await webhook("payment_intent.succeeded", planPayment(plan, 1));
+  Object.assign(plan, { stripe_customer: "cus_parent", stripe_payment_method: "pm_card" });
+  installment(plan, 2).reminder_sent_at = morning("2026-03-13");
+  setNow(morning("2026-03-15"));
+  await cron();
+  assert.equal(charges().length, 1);
+  const sent = charges()[0].params;
+  assert.equal(sent.amount, "16250");
+  assert.equal(Object.keys(sent).some((k) => k.includes("transfer_data")), false);
+  assert.equal(Object.keys(sent).some((k) => k.includes("application_fee")), false);
+  assert.equal(transfers().length, 1, "nothing more is sent to the club");
+});
+
+test("when the transfer at the start is refused, the club is paid as each payment is made and staff are told", async () => {
+  reset();
+  stripeReply = (call) => (call.method === "POST" && call.path === "/transfers"
+    ? { status: 400, data: { error: { type: "invalid_request_error", code: "balance_insufficient" } } }
+    : processor(call));
+  db.clubs[0].plan_upfront_enabled = true;
+  await startPlan();
+  const plan = db.payment_plans[0];
+  const res = await webhook("payment_intent.succeeded", planPayment(plan, 1));
+  assert.equal(res.status, 200);
+  assert.deepEqual([2, 3, 4].map((n) => installment(plan, n).advance_cents), [0, 0, 0]);
+  assert.deepEqual([2, 3, 4].map((n) => installment(plan, n).advance_transfer_id), [null, null, null]);
+  assert.equal(staffAlerts().length, 1);
+  assert.ok(staffAlerts()[0].html.includes("balance_insufficient"));
+  assert.ok(staffAlerts()[0].html.includes("The club is paid for each of this plan&#39;s payments as the parent makes it.") ||
+    staffAlerts()[0].html.includes("The club is paid for each of this plan's payments as the parent makes it."));
+  assert.equal(parentEmails().length, 2, "the parent's emails are unchanged");
+
+  Object.assign(plan, { stripe_customer: "cus_parent", stripe_payment_method: "pm_card" });
+  installment(plan, 2).reminder_sent_at = morning("2026-03-13");
+  setNow(morning("2026-03-15"));
+  await cron();
+  assert.equal(charges()[0].params["transfer_data[destination]"], "acct_club");
+  assert.equal(charges()[0].params["application_fee_amount"], "1625");
+});
+
+test("a missed payment the club was paid for at the start leaves the club owed nothing", async () => {
+  reset({ now: morning("2026-04-02") });
+  const plan = seedPlan({ status: "paused" });
+  plan.club_paid_upfront = true;
+  for (const n of [2, 3, 4]) Object.assign(installment(plan, n), { advance_cents: 14625, advance_transfer_id: "tr_start_1" });
+  installment(plan, 2).status = "missed";
+  const owed = await api("/admin/clubs/club_1/shortfall", { signedIn: true });
+  assert.equal(owed.status, 200);
+  assert.equal(owed.body.left_cents, 0);
+  assert.deepEqual(owed.body.installments, []);
+  // And the parent paying it late sends nothing to the club.
+  const res = await payLink(plan, 2);
+  assert.equal(res.status, 303);
+  assert.equal(Object.keys(sessions()[0].params).some((k) => k.includes("transfer_data") || k.includes("application_fee")), false);
+});
+
+test("only staff can switch paying a club at the start, and only on or off", async () => {
+  reset();
+  const on = await api("/admin/clubs/club_1", { method: "PATCH", signedIn: true, body: { plan_upfront_enabled: true } });
+  assert.equal(on.status, 200);
+  assert.equal(db.clubs[0].plan_upfront_enabled, true);
+  const list = await api("/admin/clubs", { signedIn: true });
+  assert.equal(list.body.clubs[0].plan_upfront_enabled, true);
+  const wrong = await api("/admin/clubs/club_1", { method: "PATCH", signedIn: true, body: { plan_upfront_enabled: "yes" } });
+  assert.equal(wrong.status, 400);
+  role = "club_admin";
+  const asClub = await api("/admin/clubs/club_1", { method: "PATCH", signedIn: true, body: { plan_upfront_enabled: false } });
+  assert.equal(asClub.status, 403);
+  assert.equal(db.clubs[0].plan_upfront_enabled, true);
 });

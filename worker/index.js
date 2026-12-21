@@ -4,9 +4,9 @@ import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON, BANK_CLEARING_DAYS } from "./timin
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
 import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
-import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES, PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } from "./plan-config.js";
+import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_ADVANCE_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES, PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } from "./plan-config.js";
 import { COMBINED_MIN_ATHLETES, COMBINED_MAX_ATHLETES, combinedAthleteIds, combinedMetadata, combinedEntries, sessionCoversAthlete, spreadAcrossRows, nameList, isUnpaidStatus } from "./combined.js";
-import { planSchedule, planAmountAllowed, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote, disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute } from "./plan.js";
+import { planSchedule, planAmountAllowed, advanceShares, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote, disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute } from "./plan.js";
 var __defProp = Object.defineProperty;
 var __name = (target, value) => __defProp(target, "name", { value, configurable: true });
 
@@ -1744,10 +1744,24 @@ async function clubPlanEnabled(env, clubId) {
 }
 __name(clubPlanEnabled, "clubPlanEnabled");
 // What a page needs to offer the plan, or null when the club has it off.
+// Whether staff have switched on paying this club in full at the start of
+// each plan. Read by itself, so a database without the column reads as off.
+async function clubPaidUpfront(env, clubId) {
+  try {
+    const res = await supabase(env, "GET", `/clubs?select=plan_upfront_enabled&id=eq.${clubId}`);
+    return res.ok && Array.isArray(res.data) && res.data[0]?.plan_upfront_enabled === true;
+  } catch (e) {
+    return false;
+  }
+}
+__name(clubPaidUpfront, "clubPaidUpfront");
 async function clubPlanOffer(env, clubId) {
   if (!(await clubPlanEnabled(env, clubId))) return null;
+  const upfront = await clubPaidUpfront(env, clubId);
   return {
     enabled: true,
+    // The parent is told who the later payments are owed to.
+    ...(upfront ? { club_paid_upfront: true } : {}),
     max_amount_cents: PLAN_MAX_AMOUNT_CENTS,
     payments: PLAN_PAYMENTS,
     spacing_days: PLAN_SPACING_DAYS,
@@ -1852,6 +1866,14 @@ async function planRosterFigures(env, clubIds) {
     const clubs = await selectIn(env, "clubs", "id", plans.map((p) => p.club_id), "id,fee_bps");
     const paid = await selectIn(env, "plan_installments", "plan_id", plans.map((p) => p.id), "plan_id,amount_cents", "&status=eq.paid");
     if (!clubs || !paid) return figures;
+    // What a club was sent at the start for payments not made yet. Read by
+    // itself, so a database without the columns still gives the rest.
+    let ahead = [];
+    try {
+      ahead = await selectIn(env, "plan_installments", "plan_id", plans.map((p) => p.id), "plan_id,advance_cents", "&advance_transfer_id=not.is.null&status=neq.paid") || [];
+    } catch (e) {
+      ahead = [];
+    }
     // The newest plan of each athlete.
     plans.sort((a, b) => (a.created_at < b.created_at ? 1 : a.created_at > b.created_at ? -1 : 0));
     for (const plan of plans) {
@@ -1863,7 +1885,8 @@ async function planRosterFigures(env, clubIds) {
         payments: PLAN_PAYMENTS,
         paid_count: own.length,
         paid_cents: own.reduce((sum, i) => sum + i.amount_cents, 0),
-        club_share_paid_cents: own.reduce((sum, i) => sum + i.amount_cents - installmentFeeCents(i.amount_cents, rate), 0)
+        club_share_paid_cents: own.reduce((sum, i) => sum + i.amount_cents - installmentFeeCents(i.amount_cents, rate), 0) +
+          ahead.filter((i) => i.plan_id === plan.id).reduce((sum, i) => sum + (Number.isInteger(i.advance_cents) ? i.advance_cents : 0), 0)
       });
     }
   } catch (e) {
@@ -2153,10 +2176,10 @@ function planPaymentMetadata(plan, athleteId, number, extra) {
 __name(planPaymentMetadata, "planPaymentMetadata");
 // The club's account as the destination, and PlayFund's fee, for one plan
 // payment. Empty once the club has already been sent money for this payment
-// as a shortfall: the payment then stays with PlayFund, so the club is not
-// paid twice.
+// as a shortfall, or at the start of the plan: the payment then stays with
+// PlayFund, so the club is not paid twice.
 function planDestination(plan, club, installment) {
-  if (installment.shortfall_sent_cents > 0) return {};
+  if (installment.shortfall_sent_cents > 0 || installment.advance_cents > 0) return {};
   const fee = installmentFeeCents(installment.amount_cents, planRate(plan, club));
   return {
     application_fee_amount: fee,
@@ -2737,6 +2760,8 @@ async function startPlan(request, env, athleteId) {
       total_cents: duesCents,
       // The club's rate today, for every payment of this plan.
       fee_bps: feeBps,
+      // Kept on the plan: it is what the parent agreed to.
+      ...((await clubPaidUpfront(env, club.id)) ? { club_paid_upfront: true } : {}),
       status: "pending",
       terms_version: PLAN_TERMS_VERSION,
       consented_at: now.toISOString(),
@@ -3364,6 +3389,91 @@ __name(recordPlanPayment, "recordPlanPayment");
 // A payment whose athlete is no longer on record cannot be recorded at all.
 // Asking for it again would never help, so staff are told and the answer is
 // an ordinary one.
+// Pays a club in full at the start. Called when the first payment of a plan
+// is on record, for a plan made while its club had that switched on. The
+// club's share of the payments still to come is sent in one transfer from
+// PlayFund's balance at the processor. Each payment is first set aside
+// (advance_cents), which is what keeps it with PlayFund when the parent
+// makes it, then the transfer is made, then its reference is written.
+//
+// If the transfer cannot be made, for example because the balance is too
+// low, what was set aside is released, staff are told, and the club is paid
+// for each payment as the parent makes it, as on any other plan. Safe to
+// call again: a payment already sent is left alone, and the processor
+// answers a repeat of the same transfer with the first one.
+async function advanceClubShare(env, plan, installments) {
+  if (!advanceShares(plan, installments, 0).length) return;
+  const told = (what, lines) => alertPlanStaff(env, what, [`Plan: ${plan.id}`, ...lines]);
+  const asUsual = "The club is paid for each of this plan's payments as the parent makes it.";
+  let claimedNow = [];
+  try {
+    const clubRes = await supabase(env, "GET", `/clubs?id=eq.${plan.club_id}&select=id,name,stripe_account_id,fee_bps`);
+    const club = clubRes.data?.[0];
+    if (!club || !club.stripe_account_id) {
+      await told("a club that is paid in full at the start could not be paid, because its account at the processor could not be read", [asUsual]);
+      return;
+    }
+    const rows = advanceShares(plan, installments, planRate(plan, club));
+    const groups = new Map();
+    for (const r of rows) {
+      if (r.claimed || r.cents <= 0) continue;
+      groups.set(r.cents, [...(groups.get(r.cents) || []), r.id]);
+    }
+    for (const [cents, ids] of groups) {
+      const got = await supabaseReturning(env, "PATCH", `/plan_installments?id=in.(${ids.join(",")})&advance_cents=eq.0&status=neq.paid&shortfall_sent_cents=eq.0`, { advance_cents: cents });
+      for (const g of got || []) claimedNow.push(g.id);
+    }
+    const covered = rows.filter((r) => r.cents > 0 && (r.claimed || claimedNow.includes(r.id)));
+    const total = covered.reduce((sum, r) => sum + r.cents, 0);
+    if (!covered.length || total <= 0) return;
+    const sent = await stripe(env, "POST", "/transfers", {
+      amount: total,
+      currency: "usd",
+      destination: club.stripe_account_id,
+      transfer_group: `plan_${plan.id}`,
+      description: "Payment plan: the club's share of the payments still to come",
+      metadata: { [PLAN_ADVANCE_LABEL]: plan.id, athlete_id: plan.athlete_id }
+    }, { idempotencyKey: `plan-advance-${plan.id}` });
+    if (!sent.ok || !sent.data || !sent.data.id) {
+      const reason = sent.data && sent.data.error ? (sent.data.error.code || sent.data.error.type || "") : "";
+      let released = !claimedNow.length;
+      if (claimedNow.length) {
+        const back = await supabaseReturning(env, "PATCH", `/plan_installments?id=in.(${claimedNow.join(",")})&advance_transfer_id=is.null`, { advance_cents: 0 });
+        released = !!back && back.length === claimedNow.length;
+      }
+      claimedNow = [];
+      await told("a club that is paid in full at the start was not sent its share of a plan's later payments", [
+        `Club: ${club.name}`,
+        `Amount that was to be sent: ${planMoney(total)}`,
+        `The processor's answer: ${reason || "none"}`,
+        released && covered.every((r) => !r.claimed)
+          ? asUsual
+          : "Some of this plan's payments are still set aside as if the club had been sent them. Look at the plan in the staff screen before its next payment is due."
+      ]);
+      return;
+    }
+    const ids = covered.map((r) => r.id);
+    const written = await supabaseReturning(env, "PATCH", `/plan_installments?id=in.(${ids.join(",")})`, { advance_transfer_id: sent.data.id });
+    for (const i of installments) {
+      const row = covered.find((r) => r.id === i.id);
+      if (row) Object.assign(i, { advance_cents: row.cents, advance_transfer_id: sent.data.id });
+    }
+    if (!written || written.length !== ids.length) {
+      await told("a club was sent its share of a plan's later payments, and the transfer's reference could not be written on the plan", [
+        `Club: ${club.name}`,
+        `Transfer at the processor: ${sent.data.id}`,
+        `Amount: ${planMoney(total)}`,
+        "The payments stay with PlayFund as the parent makes them. Nothing needs sending again."
+      ]);
+    }
+  } catch (e) {
+    console.error(`Advance for plan ${plan.id} did not finish: ${e && e.message}`);
+    await told("paying a club in full at the start did not finish, and it is not known whether the club was sent the money", [
+      "Look for a transfer for this plan at the processor, and at the plan in the staff screen, before its next payment is due."
+    ]);
+  }
+}
+__name(advanceClubShare, "advanceClubShare");
 async function planPaymentSucceeded(env, pi, metadata, eventId) {
   const athleteId = metadata.athlete_id;
   const number = planInstallmentNumber(metadata);
@@ -3424,6 +3534,12 @@ async function planPaymentSucceeded(env, pi, metadata, eventId) {
     };
     const paid = await recordPlanPayment(env, pi, metadata, athlete, writeRow);
     if (paid.kind !== "recorded") return json({ received: true, plan: paid.kind });
+    // A club that is paid in full at the start is sent its share of the
+    // later payments now. Before the check below, so a delivery that was
+    // cut short is finished by the next one.
+    if (number === 1 && paid.plan && paid.plan.club_paid_upfront === true && paid.plan.status === "active") {
+      await advanceClubShare(env, paid.plan, paid.installments || []);
+    }
     // Delivered before, and nothing was left to write: the emails went out
     // then.
     if (!paid.fresh && !paid.changed) return json({ received: true, duplicate: true });
@@ -5095,6 +5211,12 @@ var index_default = {
         if (typeof body.playfund_plan_enabled !== "boolean") return err("playfund_plan_enabled must be a boolean");
         updateData.playfund_plan_enabled = body.playfund_plan_enabled;
       }
+      // Paying this club in full at the start of each plan, on or off.
+      // It changes plans started from now on, not ones already running.
+      if (body.plan_upfront_enabled !== void 0) {
+        if (typeof body.plan_upfront_enabled !== "boolean") return err("plan_upfront_enabled must be a boolean");
+        updateData.plan_upfront_enabled = body.plan_upfront_enabled;
+      }
       if (body.reminders_enabled !== void 0) {
         if (typeof body.reminders_enabled !== "boolean") return err("reminders_enabled must be a boolean");
         updateData.reminders_enabled = body.reminders_enabled;
@@ -5138,6 +5260,12 @@ var index_default = {
       // until the plan's migration is applied the column is not there, and
       // every club then reads as off.
       const planOn = new Set();
+      const upfrontOn = new Set();
+      try {
+        const upRes = await supabase(env, "GET", "/clubs?select=id&plan_upfront_enabled=eq.true");
+        if (upRes.ok && Array.isArray(upRes.data)) for (const c of upRes.data) upfrontOn.add(c.id);
+      } catch (e) {
+      }
       try {
         const planRes = await supabase(env, "GET", "/clubs?select=id,playfund_plan_enabled");
         if (planRes.ok && Array.isArray(planRes.data)) {
@@ -5234,6 +5362,7 @@ var index_default = {
           ...clubFields,
           stripe_connected: !!stripe_account_id,
           playfund_plan_enabled: planOn.has(club.id),
+          plan_upfront_enabled: upfrontOn.has(club.id),
           plan_count: planCounts.get(club.id) || 0,
           needs_fee,
           needs_stripe,

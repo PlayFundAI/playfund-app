@@ -641,7 +641,7 @@ async function sendPasswordResetEmail(env, email, resetUrl) {
       <h1 style="margin:0 0 12px;font-size:22px;color:#004643;">Reset your password</h1>
       <p style="margin:0 0 20px;font-size:15px;color:#374151;">Use the button below to choose a new password. The link expires in 24 hours and can only be used once.</p>
       <a href="${resetUrl}" style="display:inline-block;background:#004643;color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:700;padding:12px 22px;border-radius:10px;">Reset password</a>
-      <p style="margin:20px 0 0;font-size:13px;color:#6B7280;">If you didn't ask for this, you can ignore this email — your password won't change until you use the link.</p>
+      <p style="margin:20px 0 0;font-size:13px;color:#6B7280;">If you didn't ask for this, you can ignore this email. Your password won't change until you use the link.</p>
     </td></tr>
     <tr><td style="padding:0 28px 28px;">
       <p style="margin:18px 0 0;font-size:13px;color:#6B7280;">Questions? Reply to this email or reach <a href="mailto:admin@playfundai.com" style="color:#5BA888;text-decoration:none;">admin@playfundai.com</a>.</p>
@@ -862,7 +862,7 @@ async function sendParentRegistrationEmail(env, club, team, athlete) {
     <tr><td style="padding:32px 28px 24px;">
       <p style="margin:0 0 6px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#5BA888;">Registration received</p>
       <h1 style="margin:0 0 12px;font-size:24px;font-weight:800;color:#004643;line-height:1.25;">${escHtml(athlete.name)} is registered with ${escHtml(club.name)}.</h1>
-      <p style="margin:0;font-size:15px;color:#6B7280;line-height:1.6;">${escHtml(club.name)} needs to confirm ${escHtml(athlete.name)} is on the roster. Once they do, we'll email you a link to pay \u2014 there's nothing to do until then.</p>
+      <p style="margin:0;font-size:15px;color:#6B7280;line-height:1.6;">${escHtml(club.name)} needs to confirm ${escHtml(athlete.name)} is on the roster. Once they do, we'll email you a link to pay. There's nothing to do until then.</p>
     </td></tr>
     <tr><td style="padding:0 28px 24px;">
       <table cellpadding="0" cellspacing="0" width="100%" style="background:#F4F7F6;border-radius:10px;">
@@ -1038,7 +1038,7 @@ async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, 
         </td></tr>
       </table>
       <p style="margin:16px 0 0;font-size:12px;color:#9CA3AF;text-align:center;">
-        This charge was processed by Stripe, PlayFund's payment processor${stripePaymentIntentId ? ` — keep the transaction ID above if you need to reference this payment with Stripe, your card issuer, or ${escHtml(club.name)}` : ""}.
+        This charge was processed by Stripe, PlayFund's payment processor.${stripePaymentIntentId ? ` Keep the transaction ID above if you need to reference this payment with Stripe, your card issuer, or ${escHtml(club.name)}.` : ""}
       </p>
       <p style="margin:8px 0 0;font-size:12px;color:#9CA3AF;text-align:center;">
         Questions about this payment? Reply to this email, contact ${escHtml(club.name)} directly, or reach <a href="mailto:admin@playfundai.com" style="color:#5BA888;text-decoration:none;">admin@playfundai.com</a>.
@@ -1054,7 +1054,7 @@ async function sendReceiptEmail(env, club, athlete, amountCents, paymentMethod, 
       body: JSON.stringify({
         from: `${fromName(club.name)} via PlayFund <admin@playfundai.com>`,
         to: [athlete.parent_email],
-        subject: planSubject || `Receipt: $${amount} for ${paidFor} — ${club.name}`,
+        subject: planSubject || `Receipt: $${amount} for ${paidFor} at ${club.name}`,
         html
       })
     });
@@ -1187,10 +1187,10 @@ async function alertIfClubAwaitingFee(env, club) {
       body: JSON.stringify({
         from: "PlayFund Alerts <admin@playfundai.com>",
         to: ["admin@playfundai.com"],
-        subject: `ACTION NEEDED \u2014 set a rate for ${club.name}, families can't pay yet`,
+        subject: `ACTION NEEDED: set a rate for ${club.name}, families can't pay yet`,
         html: `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;max-width:520px;">
-  <p style="margin:0 0 16px;font-size:15px;color:#B42318;"><strong>${escHtml(club.name)}</strong> has finished Stripe onboarding and can accept charges, but no PlayFund rate has been set \u2014 so every family is being turned away at checkout.</p>
-  <p style="margin:0 0 8px;font-size:14px;color:#374151;">Club code: <strong>${escHtml(club.code || "\u2014")}</strong>${where ? ` &middot; ${escHtml(where)}` : ""}</p>
+  <p style="margin:0 0 16px;font-size:15px;color:#B42318;"><strong>${escHtml(club.name)}</strong> has finished Stripe onboarding and can accept charges, but no PlayFund rate has been set, so every family is being turned away at checkout.</p>
+  <p style="margin:0 0 8px;font-size:14px;color:#374151;">Club code: <strong>${escHtml(club.code || "none")}</strong>${where ? ` &middot; ${escHtml(where)}` : ""}</p>
   <p style="margin:0 0 16px;font-size:14px;color:#374151;">Set the rate in PlayFund Admin \u2192 ${escHtml(club.name)} \u2192 "PlayFund fee for this club". Saving it unlocks payments immediately.</p>
   <p style="margin:0;font-size:12px;color:#9CA3AF;">Sent once per club. The club cannot resolve this themselves.</p>
 </div>`
@@ -1371,7 +1371,7 @@ async function sendInternalClubAlert(env, club, inviteError) {
         from: "PlayFund Alerts <admin@playfundai.com>",
         to: ["admin@playfundai.com"],
         subject: inviteError
-          ? `ACTION NEEDED — setup link failed for ${club.name} (${location})`
+          ? `ACTION NEEDED: setup link failed for ${club.name} (${location})`
           : `New club: ${club.name} (${location}), est. $${payout > 0 ? payout.toLocaleString() : "TBD"} payout`,
         html: inviteError
           ? `<p style="margin:0 0 16px;font-family:sans-serif;font-size:14px;color:#B42318;"><strong>Their welcome email went out with no setup link.</strong> They can't get into their account until someone sends them one. Error: ${escHtml(inviteError)}</p>${html}`
@@ -5807,11 +5807,11 @@ var index_default = {
       const offerBanner = `<p style="margin:0 0 16px;padding:11px 14px;border-radius:8px;background:#E6F1E8;color:#2F6B45;font-size:14px;">
            <strong>Referral offer attached.</strong> ${esc(parentName)} was shown the referral offer
            (version ${esc(offerVersion || "unknown")}) before sending this. <strong>Before promising anything,
-           search these alerts for "${esc(club)}"</strong> — only the first person to name a club qualifies, and
+           search these alerts for "${esc(club)}"</strong>. Only the first person to name a club qualifies, and
            nothing checks that automatically.</p>`;
 
       const contactWarning = `<p style="margin:14px 0 0;font-size:12.5px;color:#9CA3AF;">The club contact below was
-           supplied by the parent, not by that person. They have not opted in to hearing from us — treat a first
+           supplied by the parent, not by that person. They have not opted in to hearing from us, so treat a first
            approach accordingly.</p>`;
 
       const sent = await resendSend(env, {
@@ -6376,7 +6376,7 @@ var index_default = {
       // agreed to and the club was never shown. This is deliberately checked
       // server-side at the point of charging, not just hidden in the UI.
       if (!club.fee_agreed_at) {
-        return err("This club isn't set up to take payments yet. PlayFund is finalizing their account \u2014 nothing has been charged. Please check back shortly or contact your club.", 409);
+        return err("This club isn't set up to take payments yet. PlayFund is finalizing their account, and nothing has been charged. Please check back shortly or contact your club.", 409);
       }
       const duesCents = team.dues_cents;
       if (!duesCents) return err("Team has no dues configured", 400);
@@ -6403,7 +6403,7 @@ var index_default = {
         const minFeeBpsAtCharge = parseInt(env.MIN_FEE_BPS, 10);
         if (Number.isInteger(minFeeBpsAtCharge) && klarnaBps < minFeeBpsAtCharge) {
           console.error(`Blocked checkout: club ${club.code} has fee_bps ${klarnaBps}, below floor ${minFeeBpsAtCharge}`);
-          return err("This club isn't set up to take payments yet. PlayFund is finalizing their account \u2014 nothing has been charged. Please check back shortly or contact your club.", 409);
+          return err("This club isn't set up to take payments yet. PlayFund is finalizing their account, and nothing has been charged. Please check back shortly or contact your club.", 409);
         }
       }
       const applicationFeeAmount = applicationFeeCents(duesCents, paymentChoice, { klarnaPercent: klarnaBps / 1e4 });
@@ -6424,7 +6424,7 @@ var index_default = {
         line_items: [{
           price_data: {
             currency: "usd",
-            product_data: { name: `${athlete.name} — ${team.name} season dues` },
+            product_data: { name: `${team.name} season dues for ${athlete.name}` },
             unit_amount: duesCents
           },
           quantity: 1
@@ -6493,7 +6493,7 @@ var index_default = {
             reason: "bank_unavailable"
           }, 409);
         }
-        return err("We couldn't start checkout just now. Nothing has been charged — please try again in a moment.", 502);
+        return err("We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.", 502);
       }
       return json({ client_secret: sessionRes.data.client_secret });
     }

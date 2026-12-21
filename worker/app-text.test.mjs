@@ -1435,6 +1435,50 @@ test("status sync: plan statuses become a plan, and a cancelled plan is unpaid a
   }
 });
 
+// The club marked the athlete as paid outside PlayFund. The parent is told
+// that, and is shown no receipt, nothing to pay and no cash back, because no
+// payment was made here.
+test("a parent sees an athlete the club marked as paid as paid to the club, not paid in full here", async () => {
+  const p = planPage({ athlete: { paymentStatus: "full", history: [{ label: "Season dues paid in full" }] }, answers: [[/^\/athletes\/status/, { data: { statuses: [{ id: "ath_1", payment_status: "paid_outside" }] } }]] });
+  await p.app.syncPaymentStatuses(p.app.state.athletes);
+  const a = p.app.state.athletes[0];
+  assert.equal(a.paymentStatus, "outside");
+  assert.equal(a.history, null, "no payment history is made up for it");
+  assert.equal(p.app.athletePlanState(a), null);
+  assert.equal(p.app.getUnpaidAthletes().length, 0, "it is not asked to pay again");
+
+  p.app.renderAthleteList();
+  p.shown();
+  const card = p.byId("athleteList").children.filter((c) => c.innerHTML).pop();
+  assert.match(card.innerHTML, /athlete-status-tag funded">Paid to your club</);
+
+  p.app.openAthleteDetail("a1");
+  await p.settle();
+  p.shown();
+  assert.equal(p.app.state.screen || "athlete-detail", "athlete-detail");
+  assert.equal(p.byId("paidOutsideBanner").style.display, "block");
+  assert.equal(p.byId("paymentOptionsWrap").style.display, "none", "nothing to pay with");
+  assert.equal(p.byId("parentCashback").style.display, "none", "no cash back is offered");
+  assert.equal(p.byId("athleteDetailSub").style.display, "none", "no prompt to choose a way to pay");
+  assert.equal(p.byId("athleteDetailHistoryBtn").style.display, "none", "no payment history to open");
+  assert.equal(p.byId("parentDeadline").style.display, "none", "no deadline to meet");
+  assert.equal(p.byId("pendingApprovalBanner").style.display, "none");
+
+  // An athlete loaded from a link carries the Worker's own name for it.
+  assert.equal(p.app.athletePaidOutside({ paymentStatus: "paid_outside" }), true);
+  assert.equal(p.app.athletePaidOutside({ paymentStatus: "full" }), false);
+
+  // The club takes the mark back: the athlete is unpaid again and can pay.
+  const q = planPage({ athlete: { paymentStatus: "outside" }, answers: [[/^\/athletes\/status/, { data: { statuses: [{ id: "ath_1", payment_status: "unpaid" }] } }]] });
+  await q.app.syncPaymentStatuses(q.app.state.athletes);
+  assert.equal(q.app.state.athletes[0].paymentStatus, null);
+  q.app.openAthleteDetail("a1");
+  await q.settle();
+  q.shown();
+  assert.equal(q.byId("paidOutsideBanner").style.display, "none");
+  assert.equal(q.byId("paymentOptionsWrap").style.display, "");
+});
+
 test("plan view: active, paused, complete and cancelled", async () => {
   const view = async (status, statuses, { session = false, links = null, typedPlan = false } = {}) => {
     const plan = typedPlan ? { status, installments: [row({ due_date: typedDate("due_date") })] } : { status, installments: installments(statuses) };

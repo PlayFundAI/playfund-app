@@ -1662,7 +1662,7 @@
       <div class="step-progress-item"><div class="step-progress-dot"></div>Confirmed</div>
     </div>
     <h1 class="title" id="athleteDetailTitle" style="margin-bottom:0;">Season dues</h1>
-    <p class="subtitle">Choose how you'd like to pay. You'll complete payment securely on Stripe's checkout page.</p>
+    <p class="subtitle" id="athleteDetailSub">Choose how you'd like to pay. You'll complete payment securely on Stripe's checkout page.</p>
 
     <div class="due-banner">
       <div class="due-banner-top">
@@ -1681,6 +1681,14 @@
     <div id="pendingApprovalBanner" style="display:none; background:var(--flag-bg,#FFF7E6); border:1.5px solid var(--flag-border,#E8B800); border-radius:10px; padding:16px 18px; margin-bottom:20px; font-size:13.5px; color:var(--flag-text,#7A5C00); line-height:1.6;">
       <b style="display:block; margin-bottom:4px; font-size:14px;">Waiting on the club to confirm this athlete</b>
       This athlete was added directly by a parent rather than through a club-issued link, so the club needs to confirm they're actually on the roster before any payment can be collected. You'll be able to pay once that's done, no action needed from you right now.
+    </div>
+
+    <!-- Shown when the club has marked this athlete as paid outside PlayFund
+         (cash, a check, a payment app). Nothing was paid here, so there is
+         no receipt to show and nothing to pay. -->
+    <div id="paidOutsideBanner" style="display:none; background:var(--paper-dim); border-radius:10px; padding:16px 18px; margin-bottom:20px; font-size:13.5px; color:var(--ink-soft); line-height:1.6;">
+      <b style="display:block; margin-bottom:4px; font-size:14px; color:var(--ink);">Your club has marked this registration as paid</b>
+      Your club told us it was paid directly, outside PlayFund, so there is nothing to pay here. PlayFund has no receipt for it. If that is not right, contact your club.
     </div>
 
     <!-- Shown when this athlete had a 4-payment plan that was cancelled
@@ -1769,7 +1777,7 @@
     </div>
     </div>
 
-    <button class="btn btn-secondary" onclick="openPaymentHistory()" style="margin-top:8px;">View payment history</button>
+    <button class="btn btn-secondary" id="athleteDetailHistoryBtn" onclick="openPaymentHistory()" style="margin-top:8px;">View payment history</button>
     <button class="btn btn-secondary" id="managePlanBtn" onclick="openPaymentMgmt()" style="margin-top:8px; display:none;">Manage payment plan</button>
     <button onclick="showScreen('faq')" style="background:none; border:none; margin-top:14px; font-size:12.5px; color:var(--ink-soft); cursor:pointer; font-family:'Inter',sans-serif; text-decoration:underline;">How does PlayFund work?</button>
   </div>
@@ -3955,6 +3963,11 @@ var usStates = ["Virginia"];
   // Which state an athlete's plan is in on this device: 'active', 'paused',
   // 'cancelled', or null when there is no plan. Athletes loaded from a
   // parent's account carry the Worker's own status names.
+  // The club marked this athlete as paid outside PlayFund. No payment was
+  // made here, so the athlete is neither unpaid nor paid in full.
+  function athletePaidOutside(athlete){
+    return !!athlete && (athlete.paymentStatus === 'outside' || athlete.paymentStatus === 'paid_outside');
+  }
   function athletePlanState(athlete){
     if(!athlete) return null;
     var s = athlete.paymentStatus;
@@ -4267,8 +4280,9 @@ var usStates = ["Virginia"];
         athlete.plan = null;
         athlete.planState = status === 'plan_cancelled' ? 'cancelled' : null;
         athlete.paymentStatus = (status === 'bnpl_active' || status === 'bnpl_complete') ? 'bnpl'
-          : (status === 'unpaid' || status === 'plan_cancelled') ? null : 'full';
-        athlete.history = athlete.paymentStatus ? buildAthleteHistory(athlete) : null;
+          : (status === 'unpaid' || status === 'plan_cancelled') ? null
+          : status === 'paid_outside' ? 'outside' : 'full';
+        athlete.history = athlete.paymentStatus && !athletePaidOutside(athlete) ? buildAthleteHistory(athlete) : null;
         saveAthletes(state.athletes);
         if(state.planViewFor === athlete.id && state.activeAthleteId === athlete.id){
           state.planViewFor = null;
@@ -5998,12 +6012,13 @@ var usStates = ["Virginia"];
     var method = (status === 'bnpl_active' || status === 'bnpl_complete') ? 'bnpl'
                 : (planState === 'active' || planState === 'paused') ? 'plan'
                 : planState === 'cancelled' ? null
+                : status === 'paid_outside' ? 'outside'
                 : (status && status !== 'unpaid') ? 'full' : null;
     if(method === a.paymentStatus && planState === (a.planState || null)) return false;
     if(method !== 'plan') a.plan = null;
     a.paymentStatus = method;
     a.planState = planState;
-    a.history = method ? buildAthleteHistory(a) : null;
+    a.history = method && method !== 'outside' ? buildAthleteHistory(a) : null;
     return true;
   }
 
@@ -6296,7 +6311,7 @@ var usStates = ["Virginia"];
           '<div class="athlete-name">' + escapeHtml(athlete.name) + '</div>' +
           '<div class="athlete-sub">' + escapeHtml(ct.club.name) + ' \u2014 ' + escapeHtml(ct.team.name) + '</div>' +
         '</div>' +
-        '<div class="athlete-status-tag ' + (funded ? 'funded' : 'unfunded') + '">' + (funded ? 'Funded' : 'Action needed') + '</div>';
+        '<div class="athlete-status-tag ' + (funded ? 'funded' : 'unfunded') + '">' + (athletePaidOutside(athlete) ? 'Paid to your club' : funded ? 'Funded' : 'Action needed') + '</div>';
       card.addEventListener('click', function(){ openAthleteDetail(athlete.id); });
       listEl.appendChild(card);
     });
@@ -6720,7 +6735,7 @@ var usStates = ["Virginia"];
       if(!(cents >= 0) || cents === athlete.familyPaidElsewhereCents) return;
       athlete.familyPaidElsewhereCents = cents;
       saveAthletes(state.athletes);
-      if(state.activeAthleteId === athlete.id) renderParentCashback(athlete, ct);
+      if(state.activeAthleteId === athlete.id && !athletePaidOutside(athlete)) renderParentCashback(athlete, ct);
     } catch(e){}
   }
 
@@ -6791,8 +6806,28 @@ var usStates = ["Virginia"];
     var pendingBanner = document.getElementById('pendingApprovalBanner');
     var paymentWrap = document.getElementById('paymentOptionsWrap');
     var isPending = athlete.approvalStatus === 'pending';
-    if(pendingBanner) pendingBanner.style.display = isPending ? 'block' : 'none';
-    if(paymentWrap) paymentWrap.style.display = isPending ? 'none' : '';
+    // Marked by the club as paid outside PlayFund: say so, and offer nothing
+    // to pay and no cash back, since no payment was made here.
+    var paidOutside = athletePaidOutside(athlete);
+    var outsideBanner = document.getElementById('paidOutsideBanner');
+    if(outsideBanner) outsideBanner.style.display = paidOutside ? 'block' : 'none';
+    if(paidOutside){
+      var cashbackBox = document.getElementById('parentCashback');
+      if(cashbackBox) cashbackBox.style.display = 'none';
+      if(mgmtBtn) mgmtBtn.style.display = 'none';
+      // No deadline to meet, and no prompt to choose a way to pay.
+      ['parentDeadline', 'parentDeadlinePassed'].forEach(function(id){
+        var el = document.getElementById(id);
+        if(el) el.style.display = 'none';
+      });
+    }
+    // Nor a payment history, since no payment was made here.
+    ['athleteDetailSub', 'athleteDetailHistoryBtn'].forEach(function(id){
+      var el = document.getElementById(id);
+      if(el) el.style.display = paidOutside ? 'none' : '';
+    });
+    if(pendingBanner) pendingBanner.style.display = isPending && !paidOutside ? 'block' : 'none';
+    if(paymentWrap) paymentWrap.style.display = isPending || paidOutside ? 'none' : '';
 
     // A plan that was cancelled with payments made on it: say what was paid.
     renderPlanCancelledNote(athlete, planState === 'cancelled');

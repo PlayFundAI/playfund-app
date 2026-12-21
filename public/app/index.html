@@ -6583,7 +6583,7 @@ var usStates = ["Virginia"];
     if(!group) return null;
     var skip = state.combinedSkip || {};
     var together = group.club.combined_checkout === true ? group.athletes.filter(function(entry){
-      return entry.athlete.supabaseId && !skip[entry.athlete.supabaseId] &&
+      return entry.athlete.supabaseId && !skip[entry.athlete.supabaseId] && !bankPendingSince(entry.athlete) &&
         entry.athlete.approvalStatus !== 'pending' && entry.team && entry.team.dues > 0;
     }).slice(0, COMBINED_MAX_ATHLETES) : [];
     group.together = together.length >= 2 ? together : [];
@@ -6818,11 +6818,15 @@ var usStates = ["Virginia"];
       return;
     }
 
+    // A bank payment often comes back by a redirect, with nothing to say it
+    // was by bank. The checkout session says so: finished, money on its way.
+    if(!isBank && opts && opts.returned) isBank = await checkoutAwaitingBank(ids[0]);
     if(isBank){
       try { sessionStorage.removeItem(COMBINED_IDS_KEY); } catch(e){}
       trackEvent('checkout_bank_submitted', { combined: ids.length });
-      toast("Bank payment submitted. It takes a few business days to clear, and your registrations will update on their own once it does. You don't need to pay again.");
-      showScreen('home', true);
+      // Asking about the session is also what puts the payment on record.
+      if(!(opts && opts.returned)) checkoutAwaitingBank(ids[0]);
+      showBankSubmittedTogether(locals);
       return;
     }
 
@@ -9098,6 +9102,18 @@ var usStates = ["Virginia"];
     saveAthletes(state.athletes);
     var sub = document.getElementById('confirmBankSub');
     if(sub) sub.textContent = 'Your payment for ' + localAthlete.name + ' is on its way from your bank account.';
+    showScreen('confirm-bank', true);
+  }
+
+  // The same screen for one bank payment that covers several athletes.
+  function showBankSubmittedTogether(locals){
+    var when = new Date().toISOString();
+    var ids = locals.map(function(a){ return a.id; });
+    state.athletes.forEach(function(a){ if(ids.indexOf(a.id) !== -1) a.bankSubmittedAt = when; });
+    locals.forEach(function(a){ a.bankSubmittedAt = when; });
+    saveAthletes(state.athletes);
+    var sub = document.getElementById('confirmBankSub');
+    if(sub) sub.textContent = 'Your payment for ' + listNames(locals.map(function(a){ return a.name; })) + ' is on its way from your bank account.';
     showScreen('confirm-bank', true);
   }
 

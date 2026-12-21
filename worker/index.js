@@ -581,7 +581,10 @@ async function clearBankPending(env, athleteId) {
 __name(clearBankPending, "clearBankPending");
 // Sent when a bank turns a payment down days after the parent submitted it.
 // A card that is declined is seen at once on the payment page; this is not.
-async function sendBankPaymentFailedEmail(env, club, athlete, amountCents) {
+async function sendBankPaymentFailedEmail(env, club, athlete, amountCents, names) {
+  // names: every athlete the payment covered, when it was for several.
+  const several = Array.isArray(names) && names.length > 1;
+  const paidFor = several ? nameList(names) : athlete.name;
   const RESEND_API_KEY = env.RESEND_API_KEY;
   if (!RESEND_API_KEY || !athlete.parent_email) return { ok: false };
   if (await isHardSuppressed(env, athlete.parent_email)) return { ok: false };
@@ -599,7 +602,7 @@ async function sendBankPaymentFailedEmail(env, club, athlete, amountCents) {
     <tr><td style="padding:32px 32px 8px;">
       <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#5BA888;">${esc(club.name)}</p>
       <h1 style="margin:0 0 16px;font-size:24px;font-weight:800;color:#004643;line-height:1.25;">Your bank payment didn't go through</h1>
-      <p style="margin:0 0 16px;font-size:15px;color:#374151;line-height:1.6;">Your bank did not complete the ${amount} payment for <strong style="color:#004643;">${esc(athlete.name)}</strong>'s registration. Nothing was taken from your account, and the registration is still unpaid.</p>
+      <p style="margin:0 0 16px;font-size:15px;color:#374151;line-height:1.6;">Your bank did not complete the ${amount} payment for <strong style="color:#004643;">${esc(paidFor)}</strong>${several ? ". Nothing was taken from your account, and their registrations are still unpaid." : "'s registration. Nothing was taken from your account, and the registration is still unpaid."}</p>
       <p style="margin:0 0 24px;font-size:15px;color:#374151;line-height:1.6;">You can pay again from the same account, or choose another way to pay.</p>
       <a href="${payUrl}" style="display:inline-block;background-color:#004643;color:#FFFFFF;text-decoration:none;font-size:16px;font-weight:700;padding:14px 26px;border-radius:10px;">Choose how to pay</a>
     </td></tr>
@@ -615,7 +618,7 @@ async function sendBankPaymentFailedEmail(env, club, athlete, amountCents) {
       body: JSON.stringify({
         from: "PlayFund <admin@playfundai.com>",
         to: [athlete.parent_email],
-        subject: `Your bank payment for ${athlete.name} didn't go through`,
+        subject: `Your bank payment for ${paidFor} didn't go through`,
         html
       })
     });
@@ -2878,7 +2881,7 @@ async function startCombinedCheckout(request, env) {
   const ids = combinedAthleteIds(body.athlete_ids);
   if (!ids) return err(`athlete_ids must list ${COMBINED_MIN_ATHLETES} to ${COMBINED_MAX_ATHLETES} different athletes`);
 
-  const athleteRes = await supabase(env, "GET", `/athletes?id=in.(${ids.join(",")})&select=id,name,team_id,club_id,approval_status,payment_status`);
+  const athleteRes = await supabase(env, "GET", `/athletes?id=in.(${ids.join(",")})&select=id,name,team_id,club_id,approval_status,payment_status,bank_pending_at`);
   const found = athleteRes.ok && Array.isArray(athleteRes.data) ? athleteRes.data : [];
   const athletes = ids.map((id) => found.find((a) => String(a.id).toLowerCase() === id));
   if (athletes.some((a) => !a)) return err("Athlete not found", 404);
@@ -2895,6 +2898,12 @@ async function startCombinedCheckout(request, env) {
   const started = athletes.filter((a) => !isUnpaidStatus(a.payment_status));
   if (started.length) {
     return turnAway(`${nameList(started.map((a) => a.name))} ${started.length === 1 ? "is" : "are"} already paid or being paid. You can pay for the other athletes now.`, "not_unpaid", { athlete_ids: started.map((a) => a.id) });
+  }
+  // A bank payment already on its way for one of them: paying again would
+  // charge the family twice.
+  const clearing = athletes.filter((a) => bankClearing(a));
+  if (clearing.length) {
+    return turnAway(`A bank payment for ${nameList(clearing.map((a) => a.name))} is on its way and takes a few business days to clear, so there is nothing to pay for ${clearing.length === 1 ? "that registration" : "those registrations"} right now. You can pay for the other athletes now.`, "bank_pending", { athlete_ids: clearing.map((a) => a.id) });
   }
   const teamIds = [...new Set(athletes.map((a) => a.team_id))];
   const teamRes = await supabase(env, "GET", `/teams?id=in.(${teamIds.join(",")})&select=id,name,dues_cents`);
@@ -3067,7 +3076,7 @@ async function combinedPaymentSucceeded(env, pi, metadata, eventId) {
     (byStatus[status] || (byStatus[status] = [])).push(a.id);
   }
   for (const [status, list] of Object.entries(byStatus)) {
-    const saved = await supabase(env, "PATCH", `/athletes?id=in.(${list.join(",")})`, { payment_status: status, payment_method: paymentMethod });
+    const saved = await supabase(env, "PATCH", `/athletes?id=in.(${list.join(",")})`, { payment_status: status, payment_method: paymentMethod, bank_pending_at: null });
     if (!saved.ok) return again(`athlete statuses could not be written, http=${saved.status}`);
   }
   // A four-payment plan one of them had stops here, as for one athlete.
@@ -6565,7 +6574,10 @@ var index_default = {
       // Finished with the money still on its way is a bank payment. Recorded
       // here, from what the processor says, so it is known even if the
       // processor's own report of it is not delivered.
-      if (session.status === "complete" && session.payment_status === "unpaid") await markBankPending(env, athleteId);
+      if (session.status === "complete" && session.payment_status === "unpaid") {
+        const covered = combinedEntries(session.metadata);
+        for (const id of covered ? covered.map((e) => e.athlete_id) : [athleteId]) await markBankPending(env, id);
+      }
       return json({ status: session.status || null, payment_status: session.payment_status || null });
     }
     if (method === "GET" && path === "/athletes/status") {
@@ -6867,9 +6879,24 @@ var index_default = {
         const intent = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
         const refunded = charge.amount_refunded;
         if (/^pi_[A-Za-z0-9_]+$/.test(intent || "") && Number.isInteger(refunded) && refunded >= 0) {
-          const saved = await supabase(env, "PATCH", `/payments?stripe_payment_intent=eq.${intent}&status=eq.succeeded`, { refunded_cents: refunded });
-          // Not recorded: say so, and the processor sends the event again.
-          if (!saved.ok) return err("The refund could not be recorded", 500);
+          const rowsRes = await supabase(env, "GET", `/payments?stripe_payment_intent=eq.${intent}&status=eq.succeeded&select=id,athlete_id,amount_cents&order=id`);
+          if (!rowsRes.ok) return err("The refund could not be recorded", 500);
+          const rows = Array.isArray(rowsRes.data) ? rowsRes.data : [];
+          if (rows.length > 1) {
+            // One payment for several athletes is a row each. The refunded
+            // total is shared among the rows in a fixed order, each taking
+            // what it holds, so the same total always gives the same split.
+            // The event does not say which athlete a part refund was for.
+            const shares = spreadAcrossRows(rows, refunded);
+            for (const row of rows) {
+              const saved = await supabase(env, "PATCH", `/payments?id=eq.${row.id}`, { refunded_cents: shares[row.id] || 0 });
+              if (!saved.ok) return err("The refund could not be recorded", 500);
+            }
+          } else {
+            const saved = await supabase(env, "PATCH", `/payments?stripe_payment_intent=eq.${intent}&status=eq.succeeded`, { refunded_cents: refunded });
+            // Not recorded: say so, and the processor sends the event again.
+            if (!saved.ok) return err("The refund could not be recorded", 500);
+          }
         }
         return json({ received: true });
       }
@@ -7033,7 +7060,23 @@ var index_default = {
           } catch (e) {
             console.error(`Failed plan charge could not be recorded: plan=${metadata.plan_id} payment=${planNumber} ${e && e.message}`);
           }
-        } else if (!combinedEntries(metadata)) {
+        } else if (combinedEntries(metadata)) {
+          // One bank payment for several athletes was turned down: none of
+          // them is clearing any more, and the parent is told once.
+          const failedIds = combinedEntries(metadata).map((e) => e.athlete_id);
+          const failedRes = await supabase(env, "GET", `/athletes?id=in.(${failedIds.join(",")})&select=id,name,club_id,parent_email,payment_status,bank_pending_at`);
+          const failedAthletes = Array.isArray(failedRes.data) ? failedRes.data : [];
+          const byBank = pi.last_payment_error?.payment_method?.type === "us_bank_account" || failedAthletes.some((a) => a.bank_pending_at);
+          if (failedAthletes.length && byBank) {
+            for (const a of failedAthletes) await clearBankPending(env, a.id);
+            const unpaid = failedAthletes.filter((a) => !a.payment_status || a.payment_status === "unpaid");
+            const toTell = unpaid.find((a) => a.parent_email);
+            if (toTell) {
+              const failedClub = (await supabase(env, "GET", `/clubs?id=eq.${toTell.club_id}&select=id,name,code`)).data?.[0];
+              if (failedClub) await sendBankPaymentFailedEmail(env, failedClub, toTell, pi.amount || 0, unpaid.map((a) => a.name));
+            }
+          }
+        } else {
           // A bank payment that was on its way and has now been turned down:
           // the registration is plainly unpaid again, and the parent, who
           // left the payment page days ago, is told.

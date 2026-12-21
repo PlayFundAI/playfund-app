@@ -996,6 +996,25 @@ test("several athletes, one payment: the confirmation names every athlete and li
   }
 });
 
+test("several athletes, one payment: a bank payment lands on the submitted screen, naming every athlete, and neither is offered again", async () => {
+  // Back from the bank's page by a redirect: only the checkout session says it was a bank payment.
+  const p = togetherPage({ answers: [
+    [/^\/athlete\/s[12]$/, { data: { athlete: { payment_status: "unpaid" }, payments: [] } }],
+    [/^\/checkout\/session-status/, { data: { status: "complete", payment_status: "unpaid" } }]
+  ] });
+  p.app.saveAthletes(p.app.state.athletes);
+  p.app.state.checkoutSessionId = "cs_placeholder";
+  // The page waits between looks at the Worker. Here it has looked, and the money has not arrived.
+  p.app.pollAthleteFunded = async () => null;
+  assert.equal(p.app.combinedGroup().together.length, 2, "both can be paid for together beforehand");
+  await p.app.resolveCombinedAfterCheckout(["s1", "s2"], { returned: true });
+  await p.settle();
+  assert.equal(p.byId("confirmBankSub").textContent, `Your payment for ${typed("first_child")} and Ben is on its way from your bank account.`);
+  assert.equal(p.app.state.athletes.every((a) => !!a.bankSubmittedAt), true, "each athlete carries the note");
+  assert.equal(p.app.combinedGroup().together.length, 0, "a second combined payment is not offered while it clears");
+  assert.equal(p.app.combinedCheckoutIds("s1"), null, "the kept list is cleared");
+});
+
 test("athlete detail: the club's fee list, itemised or not", () => {
   const itemised = parentPage([{ id: "a1" }], { fees: [row({ label: typed("fee_label"), amount: 250 })] });
   itemised.app.openAthleteDetail("a1");

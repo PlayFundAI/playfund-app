@@ -66,10 +66,20 @@ function reset() {
 function matches(row, params) {
   for (const [key, value] of params) {
     if (["select", "order", "limit"].includes(key)) continue;
+    // or=(a.eq.x,b.is.null): any one of them.
+    if (key === "or") {
+      const any = value.slice(1, -1).split(",").some((part) => {
+        const [name, ...rest] = part.split(".");
+        return matches(row, [[name, rest.join(".")]]);
+      });
+      if (!any) return false;
+      continue;
+    }
     const field = row[key] === undefined ? null : row[key];
     if (value.startsWith("eq.")) { if (String(field) !== value.slice(3)) return false; }
     else if (value.startsWith("in.(")) { if (!value.slice(4, -1).split(",").includes(String(field))) return false; }
     else if (value === "is.null") { if (field !== null) return false; }
+    else if (value === "not.is.null") { if (field === null) return false; }
     else throw new Error(`the stand-in database does not know the filter ${key}=${value}`);
   }
   return true;
@@ -458,6 +468,50 @@ test("a declined combined payment is one failed row, and nobody is marked paid",
   assert.deepEqual(db.payments.map((p) => [p.athlete_id, p.status, p.amount_cents]), [[A1, "failed", 110000]]);
   assert.match(db.payments[0].notes, /^Combined payment for 2 athletes\. declined$/);
   assert.deepEqual(db.athletes.map((a) => a.payment_status), [null, null, null]);
+});
+
+test("a bank payment on its way: both athletes are clearing, a second payment is refused, and clearing ends when it arrives", async () => {
+  reset();
+  assert.equal((await webhook("payment_intent.processing", payment(TWO, { amount_received: 0 }))).status, 200);
+  assert.ok(db.athletes[0].bank_pending_at && db.athletes[1].bank_pending_at, "both are marked");
+  assert.equal(db.athletes[2].bank_pending_at || null, null);
+  const again = await checkout({ athlete_ids: [A1, A2], payment_choice: "card" });
+  assert.equal(again.status, 409);
+  assert.equal(again.body.reason, "bank_pending");
+  assert.deepEqual(again.body.athlete_ids, [A1, A2]);
+  assert.match(again.body.error, /^A bank payment for Ana Bell and Ben Bell is on its way/);
+  assert.equal(sessions.length, 0, "no second checkout page");
+  await webhook("payment_intent.succeeded", payment(TWO));
+  assert.deepEqual(db.athletes.slice(0, 2).map((a) => [a.payment_status, a.bank_pending_at]), [["paid_full", null], ["paid_full", null]]);
+});
+
+test("a combined bank payment the bank turns down: nobody is clearing any more and the parent gets one email naming both", async () => {
+  reset();
+  await webhook("payment_intent.processing", payment(TWO, { amount_received: 0 }));
+  emails.length = 0;
+  const res = await webhook("payment_intent.payment_failed", payment(TWO, { amount_received: 0, last_payment_error: { message: "insufficient funds", payment_method: { type: "us_bank_account" } } }));
+  assert.equal(res.status, 200);
+  assert.deepEqual(db.athletes.slice(0, 2).map((a) => a.bank_pending_at), [null, null]);
+  assert.equal(emails.length, 1);
+  assert.equal(emails[0].subject, "Your bank payment for Ana Bell and Ben Bell didn't go through");
+  assert.match(emails[0].html, /their registrations are still unpaid/);
+  // A declined card on a combined payment sends nothing.
+  reset();
+  await webhook("payment_intent.payment_failed", payment(TWO, { amount_received: 0, last_payment_error: { message: "declined" } }));
+  assert.equal(emails.length, 0);
+});
+
+test("a refund on a combined payment is shared among its rows, and the same total always gives the same split", async () => {
+  reset();
+  await webhook("payment_intent.succeeded", payment(TWO));
+  const refund = (cents) => webhook("charge.refunded", { id: "ch_placeholder", payment_intent: payment(TWO).id, amount: 110000, amount_refunded: cents });
+  const split = () => succeeded().map((p) => [p.athlete_id, p.refunded_cents || 0]);
+  assert.equal((await refund(70000)).status, 200);
+  assert.deepEqual(split(), [[A1, 65000], [A2, 5000]]);
+  await refund(70000);
+  assert.deepEqual(split(), [[A1, 65000], [A2, 5000]], "sent twice, same record");
+  await refund(110000);
+  assert.deepEqual(split(), [[A1, 65000], [A2, 45000]]);
 });
 
 test("a payment for one athlete is recorded as it always was", async () => {

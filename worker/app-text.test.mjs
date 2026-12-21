@@ -706,6 +706,12 @@ test("bank payment: the club's roster says clearing, and the note follows the Wo
   assert.equal(p.app.rosterStatusLabel({}, "unpaid"), "Awaiting payment");
   assert.equal(p.app.paidOutsideLink(p.app.rosterBankClearing({ bank_pending_at: now }, "unpaid") ? "" : "unpaid"), "", "no marking as paid directly while a payment clears");
 
+  // The line above the roster does not ask the club to chase a family that has paid.
+  assert.equal(p.app.rosterUnpaidLine(0, 3), "No families have paid yet. Send a reminder to get things moving.");
+  assert.equal(p.app.rosterUnpaidLine(1, 3), "No payments have cleared yet. 1 bank payment is clearing and will show as paid in a few business days. Reminders skip that family. A reminder goes only to families who have not paid.");
+  assert.equal(p.app.rosterUnpaidLine(2, 2), "No payments have cleared yet. 2 bank payments are clearing and will show as paid in a few business days. Reminders skip those families.");
+  assert.equal(p.app.rosterClearingLine(0), "");
+
   // Opening the athlete's page asks the Worker, and says whether anything changed.
   const opened = { id: "p2", supabaseId: "ath_1", name: "Sam", paymentStatus: null, approvalStatus: "approved" };
   p.app.state.athletes = [opened];

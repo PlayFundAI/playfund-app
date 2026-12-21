@@ -2570,7 +2570,10 @@
     <div style="padding:24px 24px 0; flex:1; display:flex; flex-direction:column; overflow-y:auto;">
       <div class="field" style="margin-bottom:14px;">
         <label style="color:var(--ink-soft);">Your email</label>
-        <input type="email" id="setPasswordEmail" readonly style="background:var(--paper-dim); color:var(--ink-soft); cursor:default;" placeholder="your@email.com">
+        <!-- Text, not a field: a password manager fills an email field with
+             its saved address, which showed the wrong account here and then
+             signed in with it. The address comes from the link itself. -->
+        <div id="setPasswordEmail" style="background:var(--paper-dim); color:var(--ink-soft); border-radius:10px; padding:12px 14px; font-size:14px; min-height:20px; overflow-wrap:anywhere;"></div>
       </div>
       <div class="field" style="margin-bottom:14px;">
         <label>New password</label>
@@ -3414,8 +3417,9 @@ var usStates = ["Virginia"];
       try {
         var payload = JSON.parse(atob(token.split('.')[1]));
         var email   = payload.email || '';
+        state.authEmail = email;
         var emailEl = document.getElementById('setPasswordEmail');
-        if(emailEl && email) emailEl.value = email;
+        if(emailEl) emailEl.textContent = email;
       } catch(e){}
 
       if(type === 'invite'){
@@ -7306,7 +7310,7 @@ var usStates = ["Virginia"];
         var sessRes = await fetch(WORKER_URL + '/auth/login', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: document.getElementById('setPasswordEmail').value, password: pw1 })
+          body: JSON.stringify({ email: state.authEmail || '', password: pw1 })
         });
         var sessData = await sessRes.json();
         if(sessRes.ok){ role = sessData?.user?.role || null; session = sessData; }
@@ -7331,9 +7335,9 @@ var usStates = ["Virginia"];
         showScreen('admin-login');
       } else {
         // Club admin or unknown — go to club login
-        var emailEl = document.getElementById('setPasswordEmail');
         var clubEmailEl = document.getElementById('clubEmailInput');
-        if(emailEl && clubEmailEl) clubEmailEl.value = emailEl.value;
+        if(clubEmailEl && state.authEmail) clubEmailEl.value = state.authEmail;
+        state.authEmail = null;
         showScreen('club-select');
       }
     } catch(e){

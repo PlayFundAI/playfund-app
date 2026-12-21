@@ -1228,6 +1228,14 @@
   .payment-section-icon { display: none; }
   .payment-section-title { font-size: 19px; font-weight: 800; color: var(--ink); }
   .payment-section-subtitle { font-size: 13px; color: var(--ink-soft); margin-top: 2px; }
+  /* The ways forward after a decline: the same solid buttons as the ways to pay. */
+  .decline-option { background: var(--ink); border: 1px solid var(--ink); border-radius: var(--r-lg); padding: 18px; margin-bottom: 10px; cursor: pointer; box-shadow: 0 2px 6px rgba(0,70,67,0.18); }
+  .decline-option:hover { background: #00585A; border-color: #00585A; }
+  .decline-option-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .decline-option-label { font-size: 15.5px; font-weight: 700; color: var(--white); }
+  .decline-option-amt { font-family: 'Anton', sans-serif; font-size: 18px; color: var(--white); }
+  .decline-option-side { font-size: 12px; color: rgba(255,255,255,0.8); }
+  .decline-option-sub { font-size: 12.5px; color: rgba(255,255,255,0.8); line-height: 1.5; }
   .payment-section .payment-method-btn { background: var(--ink); border-color: var(--ink); box-shadow: 0 2px 6px rgba(0,70,67,0.18); }
   .payment-section .payment-method-btn:hover { background: #00585A; border-color: #00585A; }
   .payment-section .payment-method-icon { background: rgba(255,255,255,0.14); }
@@ -1896,7 +1904,7 @@
       <b style="color:var(--ink);">Automatic payments.</b> The first payment is made today. The other three are charged automatically to the card you use today, on the dates above. We'll email you a reminder two days before each one. We use this card only for these payments and the retries described below. Your card issuer may update the card's details automatically.
     </div>
     <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
-      <b style="color:var(--ink);">If a payment does not go through.</b> We email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until it is paid, and your club can see that. Once a payment is missed, the page to pay it does not take American Express cards.
+      <b style="color:var(--ink);">If a payment does not go through.</b> We email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until it is paid, and your club is shown that the plan is paused. Once a payment is missed, the page to pay it does not take American Express cards.
     </div>
     <div class="confirm-reassurance" style="font-size:13px; color:var(--ink-soft); line-height:1.6;">
       <b style="color:var(--ink);">Cancelling and refunds.</b> Whether you get a refund, and how much, follows your club's cancellation and refund policy. Your club decides. To cancel or ask for a refund, contact your club or email admin@playfundai.com. Cancelling stops the charges still to come. <a href="../terms-of-service.html#payment-plan" target="_blank" rel="noopener" style="color:inherit;">Read the plan terms</a>
@@ -1992,35 +2000,35 @@
     <!-- The club's 4-payment plan. Shown first, and only when the club has
          the plan on and the dues are within its limit. Filled in by
          showDeclineScreen. -->
-    <div id="declinePlanOption" onclick="openPlanTerms()" style="display:none; background:var(--white); border-radius:var(--r-lg); padding:18px; margin-bottom:8px; cursor:pointer; border:1px solid var(--line);">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
-        <div style="font-size:13px; font-weight:700; color:var(--ink);">Pay in 4 payments</div>
-        <div style="font-family:'Anton',sans-serif; font-size:18px; color:var(--ink);" id="declinePlanToday"></div>
+    <div id="declinePlanOption" class="decline-option" role="button" tabindex="0" onclick="openPlanTerms()" style="display:none;">
+      <div class="decline-option-head">
+        <div class="decline-option-label">Pay in 4 payments</div>
+        <div class="decline-option-amt" id="declinePlanToday"></div>
       </div>
-      <div style="font-size:12.5px; color:var(--ink-soft); line-height:1.5;" id="declinePlanLater"></div>
+      <div class="decline-option-sub" id="declinePlanLater"></div>
     </div>
 
     <!-- Option 1: Pay in full -->
-    <div onclick="backToPaymentChoices()" style="background:var(--white); border-radius:var(--r-lg); padding:18px; margin-bottom:8px; cursor:pointer; border:1px solid var(--line);">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
-        <div style="font-size:13px; font-weight:700; color:var(--ink);">Pay in full</div>
-        <div style="font-family:'Anton',sans-serif; font-size:18px; color:var(--ink);" id="declineFullAmt">$950</div>
+    <div class="decline-option" role="button" tabindex="0" onclick="backToPaymentChoices()">
+      <div class="decline-option-head">
+        <div class="decline-option-label">Pay in full</div>
+        <div class="decline-option-amt" id="declineFullAmt">$950</div>
       </div>
-      <div style="font-size:12.5px; color:var(--ink-soft); line-height:1.5;">One charge, by bank or card.</div>
+      <div class="decline-option-sub">One charge, by bank or card.</div>
     </div>
 
 
     <!-- Option 3: Contact club -->
-    <div onclick="showDeclineClubContact()" style="background:var(--white); border-radius:var(--r-lg); padding:18px; margin-bottom:20px; cursor:pointer; border:1px solid var(--line);">
-      <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:4px;">
-        <div style="font-size:13px; font-weight:700; color:var(--ink);">Pay the club directly</div>
-        <div style="font-size:12px; color:var(--ink-soft);">Monthly plan →</div>
+    <div class="decline-option" role="button" tabindex="0" onclick="showDeclineClubContact()" style="margin-bottom:20px;">
+      <div class="decline-option-head">
+        <div class="decline-option-label">Pay the club directly</div>
+        <div class="decline-option-side">Monthly plan →</div>
       </div>
-      <div style="font-size:12.5px; color:var(--ink-soft); line-height:1.5;" id="declineClubSub">The club offers their own payment plan. We'll pass your details along so you don't start over.</div>
+      <div class="decline-option-sub" id="declineClubSub">The club offers their own payment plan. We'll pass your details along so you don't start over.</div>
     </div>
 
     <div style="background:var(--paper-dim); border-radius:10px; padding:12px 14px;">
-      <p style="margin:0; font-size:12px; color:var(--ink-soft); line-height:1.5;"><b style="color:var(--ink);">Your club can see you tried.</b> Nobody has to make an awkward phone call, the club already knows you're working on it.</p>
+      <p style="margin:0; font-size:12px; color:var(--ink-soft); line-height:1.5;"><b style="color:var(--ink);">Your club can see you tried.</b> The club already knows you're working on it.</p>
     </div>
 
     <div class="footer-spacer"></div>
@@ -2867,7 +2875,7 @@
         <div class="faq-question-text">What if I miss a payment on the 4-payment plan?</div>
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="faq-answer">We email you a reminder two days before each payment. If a payment does not go through, we email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until that payment is made, and your club can see that it is paused. Once you pay it, the plan picks up again. If you know a date will be hard, email admin@playfundai.com before it comes.</div>
+      <div class="faq-answer">We email you a reminder two days before each payment. If a payment does not go through, we email you a link to pay or change your card, and we try the card again over the following two weeks. If it is still unpaid after that, the plan is paused until that payment is made, and your club is shown that the plan is paused. Once you pay it, the plan picks up again. If you know a date will be hard, email admin@playfundai.com before it comes.</div>
     </div>
 
     <div class="faq-item" onclick="toggleFaq(this)">

@@ -663,6 +663,36 @@ test("roster import: a checked row is edited in place, and the count and the rep
   ]);
 });
 
+// A bank payment comes back from the processor finished but not yet paid.
+// The parent is told it was submitted, never that it was paid, and the
+// athlete's screen says so until it clears.
+test("bank payment: a finished checkout still awaiting its money shows as submitted", async () => {
+  let session = { status: "complete", payment_status: "unpaid" };
+  const p = openPage({ answers: [[/^\/checkout\/session-status/, () => ({ data: session })], [/./, { data: {} }]] });
+  p.app.state.checkoutSessionId = "cs_placeholder";
+  assert.equal(await p.app.checkoutAwaitingBank("ath_1"), true);
+  assert.equal(await p.app.checkoutWasAbandoned("ath_1"), false);
+  session = { status: "open", payment_status: "unpaid" };
+  assert.equal(await p.app.checkoutAwaitingBank("ath_1"), false, "an open session was not submitted");
+  assert.equal(await p.app.checkoutWasAbandoned("ath_1"), true);
+  session = { status: "complete", payment_status: "paid" };
+  assert.equal(await p.app.checkoutAwaitingBank("ath_1"), false, "a paid session is not waiting");
+  p.app.state.checkoutSessionId = null;
+  assert.equal(await p.app.checkoutAwaitingBank("ath_1"), false, "no session, no claim");
+
+  const a = { id: "p1", supabaseId: "ath_1", name: typed("bank_athlete"), paymentStatus: null };
+  p.app.state.athletes = [a];
+  p.app.showBankSubmitted(a);
+  assert.equal(p.byId("confirmBankSub").textContent, `Your payment for ${typed("bank_athlete")} is on its way from your bank account.`);
+  p.app.renderBankPendingNote(a);
+  assert.match(p.byId("bankPendingNote").textContent, /^A bank payment for this registration was submitted on \w+ \d+\. .* You don\u2019t need to pay again\.$/);
+  // Once it is paid, or long after, the note is gone.
+  p.app.renderBankPendingNote({ ...a, paymentStatus: "full" });
+  assert.equal(p.byId("bankPendingNote").style.display, "none");
+  p.app.renderBankPendingNote({ ...a, bankSubmittedAt: new Date(Date.now() - 11 * 86400000).toISOString() });
+  assert.equal(p.byId("bankPendingNote").style.display, "none");
+});
+
 test("team admin roster: every row, and the buttons hand over the stored id and name", async () => {
   const live = club();
   const p = openPage({ answers: [[/^\/club\/TESTCLB$/, { data: { club: live } }]] });

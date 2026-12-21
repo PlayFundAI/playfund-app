@@ -1705,6 +1705,7 @@
 
     <!-- Shown when this athlete had a 4-payment plan that was cancelled
          with payments already made on it. -->
+    <div id="bankPendingNote" style="display:none; background:var(--paid-bg); border-radius:10px; padding:12px 14px; margin-bottom:16px; font-size:13.5px; color:var(--ink); line-height:1.5;"></div>
     <div id="planCancelledNote" style="display:none; background:var(--paper-dim); border-radius:10px; padding:12px 14px; margin-bottom:16px; font-size:13px; color:var(--ink-soft); line-height:1.5;"></div>
 
     <div id="paymentOptionsWrap">
@@ -1818,6 +1819,35 @@
         <b>Receipt emailed.</b> Nothing else is due, you're registered for the full season.
       </div>
       <div class="confirm-reassurance" id="confirmNowCashback" style="display:none;"></div>
+    </div>
+    <div class="footer-spacer"></div>
+    <button class="btn btn-primary" onclick="offerParentAccount()">Done</button>
+  </div>
+
+  <!-- SCREEN: bank payment submitted. The money has not arrived yet, so this
+       says "submitted" and never "paid". -->
+  <div class="screen" id="screen-confirm-bank">
+    <div class="step-progress">
+      <div class="step-progress-item done"><div class="step-progress-dot"></div>Add athlete</div>
+      <div class="step-progress-sep">›</div>
+      <div class="step-progress-item done"><div class="step-progress-dot"></div>Choose payment</div>
+      <div class="step-progress-sep">›</div>
+      <div class="step-progress-item done"><div class="step-progress-dot"></div>Pay</div>
+      <div class="step-progress-sep">›</div>
+      <div class="step-progress-item active"><div class="step-progress-dot"></div>Submitted</div>
+    </div>
+    <div class="confirm-wrap" style="justify-content:flex-start; padding-top:16px;">
+      <div class="confirm-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+      </div>
+      <h1 class="title" style="margin-bottom:4px;">Bank payment submitted</h1>
+      <p id="confirmBankSub" style="margin-bottom:0;">Your payment is on its way from your bank account.</p>
+      <div class="confirm-reassurance">
+        <b>What happens next.</b> Bank payments take a few business days to clear. Your registration will show as paid once it does, and your receipt is emailed then.
+      </div>
+      <div class="confirm-reassurance">
+        <b>You don't need to pay again.</b> If your bank turns the payment down, this registration will show as unpaid and you can choose another way to pay.
+      </div>
     </div>
     <div class="footer-spacer"></div>
     <button class="btn btn-primary" onclick="offerParentAccount()">Done</button>
@@ -6841,6 +6871,7 @@ var usStates = ["Virginia"];
       return;
     }
     state.planViewFor = null;
+    renderBankPendingNote(athlete);
 
     // Already paid — show their receipt/confirmation, not the payment picker again.
     if(athlete.paymentStatus === 'full' || athlete.paymentStatus === 'bnpl'){
@@ -8944,15 +8975,52 @@ var usStates = ["Virginia"];
   // cancelled or were turned down, and leaves the session open in the last
   // two cases. Any doubt (no session id, a failed lookup) answers false, so a
   // payment that is merely slow to confirm is never described as abandoned.
-  async function checkoutWasAbandoned(athId){
-    if(!state.checkoutSessionId) return false;
+  async function checkoutSessionState(athId){
+    if(!state.checkoutSessionId) return null;
     try {
       var res = await fetch(WORKER_URL + '/checkout/session-status?session_id=' + encodeURIComponent(state.checkoutSessionId) +
                             '&athlete=' + encodeURIComponent(athId));
-      if(!res.ok) return false;
-      var data = await res.json();
-      return data.status === 'open';
-    } catch(e){ return false; }
+      if(!res.ok) return null;
+      return await res.json();
+    } catch(e){ return null; }
+  }
+  async function checkoutWasAbandoned(athId){
+    var data = await checkoutSessionState(athId);
+    return !!data && data.status === 'open';
+  }
+  // A checkout that finished while its money is still on the way: that is a
+  // bank payment, which the processor accepts first and collects over days.
+  async function checkoutAwaitingBank(athId){
+    var data = await checkoutSessionState(athId);
+    return !!data && data.status === 'complete' && data.payment_status === 'unpaid';
+  }
+
+  // How long a submitted bank payment is mentioned on this device. Past
+  // this, either it cleared (the athlete shows as paid) or it did not.
+  var BANK_PENDING_DAYS = 10;
+  function bankPendingSince(athlete){
+    if(!athlete || !athlete.bankSubmittedAt || athlete.paymentStatus) return null;
+    var when = new Date(athlete.bankSubmittedAt);
+    if(isNaN(when.getTime()) || Date.now() - when.getTime() > BANK_PENDING_DAYS * 86400000) return null;
+    return when;
+  }
+  function renderBankPendingNote(athlete){
+    var el = document.getElementById('bankPendingNote');
+    if(!el) return;
+    var when = bankPendingSince(athlete);
+    if(!when){ el.style.display = 'none'; el.textContent = ''; return; }
+    el.textContent = 'A bank payment for this registration was submitted on ' +
+      when.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) +
+      '. Bank payments take a few business days to clear, and this page will show it as paid once it does. You don\u2019t need to pay again.';
+    el.style.display = '';
+  }
+  function showBankSubmitted(localAthlete){
+    localAthlete.bankSubmittedAt = new Date().toISOString();
+    state.athletes.forEach(function(a){ if(a.id === localAthlete.id) a.bankSubmittedAt = localAthlete.bankSubmittedAt; });
+    saveAthletes(state.athletes);
+    var sub = document.getElementById('confirmBankSub');
+    if(sub) sub.textContent = 'Your payment for ' + localAthlete.name + ' is on its way from your bank account.';
+    showScreen('confirm-bank', true);
   }
 
   // opts.bank: the parent just submitted a bank payment. Those take days to
@@ -8975,10 +9043,12 @@ var usStates = ["Virginia"];
       return;
     }
 
+    // A bank payment often comes back by a redirect, with nothing to say it
+    // was by bank. The checkout session says so: finished, money on its way.
+    if(!isBank && opts && opts.returned) isBank = await checkoutAwaitingBank(athId);
     if(isBank){
       trackEvent('checkout_bank_submitted', {});
-      toast("Bank payment submitted. It takes a few business days to clear, and your registration will update on its own once it does. You don't need to pay again.");
-      showScreen('home', true);
+      showBankSubmitted(localAthlete);
       return;
     }
 

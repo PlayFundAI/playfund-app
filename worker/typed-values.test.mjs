@@ -456,6 +456,37 @@ test("POST /invite refuses markup in the name or the address", async () => {
   }
 });
 
+// The invite is our own email: it names the club and the team as text, links
+// to our page and never to the database's own verify address.
+test("POST /invite sends one PlayFund email naming the club and the team", async () => {
+  // The Worker refuses markup in a typed name, so the stored club and team carry the marks.
+  const INVITE = { email: "Coach@Club.invalid", display_name: "Kim O'Neil", role: "team_admin", club_id: "club_1", team_id: "team_1" };
+  const { status, emails, stored } = await call("/invite", { body: INVITE, role: "club_admin", tables: STORED });
+  assert.equal(status, 201);
+  assert.equal(emails.length, 1);
+  const [mail] = emails;
+  assert.deepEqual(mail.to, ["coach@club.invalid"]);
+  assert.equal(mail.from, "PlayFund <admin@playfundai.com>");
+  assert.equal(mail.subject, `${mark("Club")} invited you to manage ${mark("Team")} on PlayFund`);
+  assertTextOnly(mail.html, "invite");
+  assert.ok(mail.html.includes(asText("Club")) && mail.html.includes(asText("Team")));
+  assert.ok(mail.html.includes("Hi Kim. "));
+  assert.match(mail.html, /href="https:\/\/[^"?]+\?club_verify=placeholder-token&verify_type=magiclink"/);
+  assert.ok(!mail.html.includes("/auth/v1/verify"), "the link is to our page");
+  assert.ok(!/—|stripe|klarna/i.test(mail.html + mail.text + mail.subject));
+  assert.deepEqual(stored("user_profiles"), []);
+});
+
+test("POST /invite: a team from another club, or a link that could not be made, sends nothing", async () => {
+  const INVITE = { email: "coach@club.invalid", display_name: "Coach Kim", role: "team_admin", club_id: "club_1", team_id: "team_1" };
+  const noTeam = await call("/invite", { body: INVITE, role: "club_admin", tables: { clubs: STORED.clubs } });
+  assert.equal(noTeam.status, 404);
+  assert.deepEqual([noTeam.emails, noTeam.writes], [[], []]);
+  const noLink = await call("/invite", { body: INVITE, role: "club_admin", tables: STORED, setupLink: { status: 500, data: { msg: "placeholder" } } });
+  assert.equal(noLink.status, 502);
+  assert.deepEqual([noLink.emails, noLink.writes], [[], []]);
+});
+
 // --- The four-payment plan's emails ------------------------------------------
 
 // A plan as it might sit in the database, for the athlete and club above.

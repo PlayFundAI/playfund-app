@@ -589,6 +589,76 @@ async function sendPasswordResetEmail(env, email, resetUrl) {
   }
 }
 __name(sendPasswordResetEmail, "sendPasswordResetEmail");
+// The invitation a coach or club admin gets when a club adds them. Sent from
+// admin@ through Resend, like every other email here, so it names the club
+// and the team and looks like the rest of the product. The link goes to our
+// own page, which exchanges the token only on a real click.
+function inviteEmailParts({ role, clubName, teamName, displayName }) {
+  const esc = escHtml;
+  const club = clubName || "your club";
+  const isCoach = role === "team_admin" && teamName;
+  const what = isCoach ? teamName : club;
+  const first = (displayName || "").trim().split(/\s+/)[0];
+  const subject = isCoach ? `${club} invited you to manage ${teamName} on PlayFund` : `You're invited to manage ${club} on PlayFund`;
+  const lead = isCoach
+    ? `${esc(club)} added you to help manage <strong style="color:#004643;">${esc(teamName)}</strong> on PlayFund, which the club uses to collect its registration payments.`
+    : `You've been added as an administrator for <strong style="color:#004643;">${esc(club)}</strong> on PlayFund, which the club uses to collect its registration payments.`;
+  const can = isCoach
+    ? ["See your team's roster", "See which families have paid and which haven't", "Add athletes to the roster"]
+    : ["Set up teams and rosters", "See which families have paid and which haven't", "Follow the club's payouts"];
+  return { esc, club, what, first, subject, lead, can };
+}
+__name(inviteEmailParts, "inviteEmailParts");
+function inviteEmailHtml(invite, setupUrl) {
+  const { esc, club, what, first, lead, can } = inviteEmailParts(invite);
+  const rows = can.map((line) => `<tr><td width="22" valign="top" style="padding:5px 0;font-size:15px;color:#5BA888;font-weight:700;">&#10003;</td><td style="padding:5px 0;font-size:15px;color:#374151;line-height:1.5;">${line}</td></tr>`).join("");
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:0;background-color:#F4F7F6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;">
+<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="background-color:#F4F7F6;"><tr><td align="center" style="padding:32px 16px;">
+  <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:560px;background-color:#FFFFFF;border-radius:16px;overflow:hidden;">
+    <tr><td style="background-color:#004643;padding:20px 32px;">
+      <span style="font-size:22px;font-weight:800;color:#FFFFFF;">Play</span><span style="font-size:22px;font-weight:800;color:#5BA888;">Fund</span>
+    </td></tr>
+    <tr><td style="padding:32px 32px 8px;">
+      <p style="margin:0 0 8px;font-size:13px;font-weight:700;color:#5BA888;">${esc(club)}</p>
+      <h1 style="margin:0 0 16px;font-size:26px;font-weight:800;color:#004643;line-height:1.25;">You're invited to manage ${esc(what)}</h1>
+      <p style="margin:0 0 20px;font-size:15px;color:#374151;line-height:1.6;">${first ? `Hi ${esc(first)}. ` : ""}${lead}</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="margin:0 0 24px;">${rows}</table>
+      <a href="${setupUrl}" style="display:inline-block;background-color:#004643;color:#FFFFFF;text-decoration:none;font-size:16px;font-weight:700;padding:14px 26px;border-radius:10px;">Set up your account</a>
+      <p style="margin:20px 0 0;font-size:13px;color:#6B7280;line-height:1.6;">You'll choose a password, then sign in with this email address. The link works once. If it has stopped working, ask ${esc(club)} to invite you again.</p>
+    </td></tr>
+    <tr><td style="padding:20px 32px 28px;">
+      <p style="margin:0;padding-top:18px;border-top:1px solid #E8EDEC;font-size:13px;color:#6B7280;line-height:1.6;">Not expecting this? You can ignore this email and nothing will happen. Questions? Reply to this email or write to <a href="mailto:admin@playfundai.com" style="color:#5BA888;text-decoration:none;">admin@playfundai.com</a>.</p>
+    </td></tr>
+  </table>
+  <p style="margin:16px 0 0;font-size:12px;color:#9CA3AF;">PlayFund &middot; <a href="https://www.playfundai.com" style="color:#9CA3AF;">playfundai.com</a></p>
+</td></tr></table></body></html>`;
+}
+__name(inviteEmailHtml, "inviteEmailHtml");
+async function sendInviteEmail(env, email, invite, setupUrl) {
+  const RESEND_API_KEY = env.RESEND_API_KEY;
+  if (!RESEND_API_KEY) return { ok: false, error: "RESEND_API_KEY not configured" };
+  const { club, what, subject } = inviteEmailParts(invite);
+  const text = `${club} invited you to manage ${what} on PlayFund, which the club uses to collect its registration payments.\n\nSet up your account: ${setupUrl}\n\nYou'll choose a password, then sign in with this email address. The link works once.\n\nNot expecting this? You can ignore this email. Questions: admin@playfundai.com`;
+  try {
+    await resendSend(env, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from: "PlayFund <admin@playfundai.com>",
+        to: [email],
+        subject,
+        html: inviteEmailHtml(invite, setupUrl),
+        text
+      })
+    });
+    return { ok: true };
+  } catch (e) {
+    console.error("Invite email failed:", e);
+    return { ok: false, error: String(e) };
+  }
+}
+__name(sendInviteEmail, "sendInviteEmail");
 // One of four equal payments, for the installments box in a family's email.
 // The installment provider sets the real plan; four payments is the common one.
 function emailQuarter(dues) {
@@ -5498,30 +5568,39 @@ var index_default = {
       } else if (callerProfile.role !== "playfund_admin") {
         return err("Forbidden", 403);
       }
-      const inviteRes = await fetch(`${env.SUPABASE_URL}/auth/v1/invite`, {
+      // The club and team named in the email are read from the database, not
+      // taken from the request, and a team has to belong to the club.
+      const inviteAddress = inviteEmail.toLowerCase();
+      const clubRes = await supabase(env, "GET", `/clubs?id=eq.${encodeURIComponent(club_id)}&select=id,name`);
+      const inviteClub = clubRes.data?.[0];
+      if (!inviteClub) return err("Club not found", 404);
+      let inviteTeam = null;
+      if (team_id) {
+        const teamRes = await supabase(env, "GET", `/teams?id=eq.${encodeURIComponent(team_id)}&club_id=eq.${encodeURIComponent(club_id)}&select=id,name`);
+        inviteTeam = teamRes.data?.[0] || null;
+        if (!inviteTeam) return err("Team not found", 404);
+      }
+      if (await isHardSuppressed(env, inviteAddress)) return err("Email to that address has bounced before, so the invite can't be sent. Check the address or use another one.");
+      // "magiclink", not the invite endpoint: that one makes the database's
+      // own mailer send its stock email. This creates the account if there is
+      // none and sends nothing, so the only email is ours below.
+      const APP_URL = env.APP_URL || "https://www.playfundai.com/app/";
+      const inviteRes = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/generate_link`, {
         method: "POST",
         headers: {
           "apikey": env.SUPABASE_SERVICE_KEY,
           "Authorization": `Bearer ${env.SUPABASE_SERVICE_KEY}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ email })
+        body: JSON.stringify({ type: "magiclink", email: inviteAddress, options: { redirect_to: APP_URL } })
       });
-      const inviteData = await inviteRes.json();
-      let userId = inviteData?.id;
-      if (!inviteRes.ok) {
-        if (inviteData?.error_code === "email_exists") {
-          const usersRes = await fetch(`${env.SUPABASE_URL}/auth/v1/admin/users?per_page=1000`, {
-            headers: { "apikey": env.SUPABASE_SERVICE_KEY, "Authorization": `Bearer ${env.SUPABASE_SERVICE_KEY}` }
-          });
-          const usersData = await usersRes.json();
-          const existingUser = (usersData.users || []).find((u) => u.email?.toLowerCase() === email.toLowerCase());
-          if (!existingUser) return err("A user with this email already exists but couldn't be found.", 500);
-          userId = existingUser.id;
-        } else {
-          return err(inviteData?.msg || inviteData?.message || inviteData?.error_description || "Failed to invite user", 400);
-        }
+      const inviteData = await inviteRes.json().catch(() => null);
+      if (!inviteRes.ok || !inviteData?.id || !inviteData?.hashed_token) {
+        console.error("Invite link failed:", inviteRes.status, inviteData?.error_code || "", inviteData?.msg || inviteData?.message || "");
+        return err("The invite could not be created. Please try again.", 502);
       }
+      const userId = inviteData.id;
+      const inviteUrl = `${APP_URL}?club_verify=${encodeURIComponent(inviteData.hashed_token)}&verify_type=${encodeURIComponent(inviteData.verification_type || "magiclink")}`;
       if (!userId) return err("Could not retrieve user ID after invite", 500);
       const existingProfile = await supabase(
         env,
@@ -5544,7 +5623,9 @@ var index_default = {
           display_name: inviteName || null
         });
       }
-      return json({ success: true, message: `Invite sent to ${email}` }, 201);
+      const mailed = await sendInviteEmail(env, inviteAddress, { role, clubName: inviteClub.name, teamName: inviteTeam && inviteTeam.name, displayName: inviteName }, inviteUrl);
+      if (!mailed.ok) return err("They were added, but the invite email could not be sent. Invite them again in a moment.", 502);
+      return json({ success: true, message: `Invite sent to ${inviteAddress}` }, 201);
     }
     // Marketing site contact form (public/index.html). Every CTA on that page
     // points here — it is the only way in until real self-serve onboarding

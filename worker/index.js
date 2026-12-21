@@ -820,7 +820,9 @@ async function sendReminderEmail(env, club, team, athlete) {
   </table>
   </td></tr></table>
   </body></html>`;
-  const res = await fetch("https://api.resend.com/emails", {
+  // Through the shared sender, so a reminder is counted as sent like every
+  // other email and a club can be told when one went out.
+  const res = await resendSend(env, {
     method: "POST",
     headers: { "Authorization": `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -830,11 +832,7 @@ async function sendReminderEmail(env, club, team, athlete) {
       html
     })
   });
-  if (!res.ok) {
-    const errText = await res.text();
-    console.error("Resend failed for", athlete.parent_email, errText);
-    return { ok: false, error: errText, status: res.status };
-  }
+  if (!res.ok) return { ok: false, error: res.error, status: res.status };
   await supabase(env, "PATCH", `/athletes?id=eq.${athlete.id}`, { last_reminder_sent_at: (/* @__PURE__ */ new Date()).toISOString() });
   return { ok: true };
 }
@@ -6275,7 +6273,7 @@ var index_default = {
       </td></tr></table>
       </body></html>`;
       try {
-        const res = await fetch("https://api.resend.com/emails", {
+        const res = await resendSend(env, {
           method: "POST",
           headers: { "Authorization": `Bearer ${RESEND_API_KEY}`, "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -6286,7 +6284,7 @@ var index_default = {
             html
           })
         });
-        if (!res.ok) return err("Failed to send notification: " + await res.text(), 500);
+        if (!res.ok) return err("Failed to send notification: " + res.error, 500);
       } catch (e) {
         return err("Failed to send notification", 500);
       }

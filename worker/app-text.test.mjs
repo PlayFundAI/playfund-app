@@ -464,6 +464,11 @@ test("adding a team: fee rows keep what was typed", () => {
   const p = openPage();
   p.app.state.club = club();
   p.app.showAddTeamScreen();
+  // The form opens with one empty row per example, each showing its example.
+  assert.equal(p.app.addTeamFees.length, 6);
+  assert.ok(p.app.addTeamFees.every((f) => f.label === "" && f.amount === 0), "every example row starts empty");
+  const opened = p.byId("addTeamFeeList").children.filter((c) => c.innerHTML).slice(-6).map((r) => r.innerHTML.match(/placeholder="([^"]*)"/)[1]);
+  assert.deepEqual(opened, ["e.g. Registration", "e.g. Uniforms", "e.g. Coaching", "e.g. Facilities", "e.g. Equipment", "e.g. Tournament entry"]);
   p.app.addTeamFees = [{ label: typed("fee_label"), amount: 250 }, { label: "", amount: 0 }];
   p.app.renderAddTeamFees();
   showsAsTyped(p.shown(), typed("fee_label"), "the fee name in its input");
@@ -476,6 +481,28 @@ test("adding a team: fee rows keep what was typed", () => {
 // ---------------------------------------------------------------------------
 
 const rosterRows = (p, text) => JSON.parse(JSON.stringify(p.app.parseRosterText(text))).map((r) => [r.name, r.email, r.phone, r.problem]);
+
+test("adding a team: blank example rows are left out, and an amount with no name is asked for", async () => {
+  const sent = [];
+  const p = openPage({ answers: [[/^\/team$/, ({ init }) => { sent.push(JSON.parse(init.body)); return { data: { team: { id: "team_new", name: "New team", dues_cents: 500, athletes: [] } } }; }], [/./, { data: {} }]] });
+  p.app.sessionStorage.setItem("pf_club_session", CLUB_SESSION);
+  p.app.state.club = club({ default_deadline_days_before_season: 7 });
+  p.app.showAddTeamScreen();
+  p.byId("addTeamName").value = "New team";
+  p.byId("addTeamStart").value = "2027-03-01";
+
+  p.app.addTeamFees[2].amount = 5;
+  await p.app.submitAddTeam();
+  assert.match(p.byId("addTeamError").textContent, /^Give the \$5 fee a name/);
+  assert.equal(sent.length, 0, "nothing is saved until it has a name");
+
+  p.app.addTeamFees[2].label = "Coaching";
+  await p.app.submitAddTeam();
+  await p.settle();
+  assert.equal(sent.length, 1);
+  assert.deepEqual(plain(sent[0].fees), [{ label: "Coaching", amount: 5 }], "only the row that was filled in is sent");
+  assert.equal(sent[0].dues_cents, 500);
+});
 
 test("roster import: pasted lines, spreadsheet rows and a CSV file all read the same", () => {
   const p = openPage();

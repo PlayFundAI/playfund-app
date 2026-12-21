@@ -1875,6 +1875,8 @@ __name(planRosterFigures, "planRosterFigures");
 // payments actually made. A paused plan is not funded.
 const FUNDED_PAYMENT_STATUSES = ["paid_full", "bnpl_active", "bnpl_complete", "plan_active"];
 function athleteClubShareCents(athlete, duesCents, club, figures) {
+  // Refunded in full: the club's share went back with it.
+  if (athlete.refund_full === true) return 0;
   const plan = figures.get(athlete.id);
   if (athlete.payment_status === "plan_active" || athlete.payment_status === "plan_paused") {
     return plan ? plan.club_share_paid_cents : 0;
@@ -1884,6 +1886,32 @@ function athleteClubShareCents(athlete, duesCents, club, figures) {
   return clubPayoutCents(duesCents, club);
 }
 __name(athleteClubShareCents, "athleteClubShareCents");
+// What has been refunded on each athlete's payments, for the athletes that
+// have had a refund: { refunded_cents, refund_full }. refund_full is true
+// when everything the family paid has gone back. An empty map when the
+// payments cannot be read, so a roster still loads without it.
+async function refundsByAthlete(env, athleteIds) {
+  const found = new Map();
+  if (!athleteIds.length) return found;
+  let rows = null;
+  try {
+    rows = await selectIn(env, "payments", "athlete_id", athleteIds, "athlete_id,amount_cents,refunded_cents", "&status=eq.succeeded");
+  } catch (e) {
+  }
+  if (!rows) return found;
+  const totals = new Map();
+  for (const r of rows) {
+    const t = totals.get(r.athlete_id) || { paid: 0, refunded: 0 };
+    t.paid += r.amount_cents || 0;
+    t.refunded += r.refunded_cents || 0;
+    totals.set(r.athlete_id, t);
+  }
+  for (const [id, t] of totals) {
+    if (t.refunded > 0) found.set(id, { refunded_cents: t.refunded, refund_full: t.refunded >= t.paid });
+  }
+  return found;
+}
+__name(refundsByAthlete, "refundsByAthlete");
 // Tells staff about something on a plan that a person has to put right.
 // Neither the email nor the log line names anyone: callers pass ids,
 // amounts and counts only.
@@ -5565,6 +5593,9 @@ var index_default = {
       const planInUse = !!planOffer || athletes.some((a) => String(a.payment_status || "").startsWith("plan_"));
       const planFigures = planInUse ? await planRosterFigures(env, [club.id]) : new Map();
       athletes = athletes.map((a) => (planFigures.has(a.id) ? { ...a, plan: planFigures.get(a.id) } : a));
+      // What has been refunded to each family, so the roster can say so.
+      const refunds = await refundsByAthlete(env, athletes.map((a) => a.id));
+      athletes = athletes.map((a) => (refunds.has(a.id) ? { ...a, ...refunds.get(a.id) } : a));
       const teamsWithAthletes = teams.map((team) => ({
         ...team,
         dues: team.dues_cents / 100,
@@ -5572,7 +5603,7 @@ var index_default = {
       }));
       const totalAthletes = athletes.length;
       const fundedAthletes = athletes.filter(
-        (a) => FUNDED_PAYMENT_STATUSES.includes(a.payment_status)
+        (a) => FUNDED_PAYMENT_STATUSES.includes(a.payment_status) && a.refund_full !== true
       ).length;
       let fronted_cents = 0;
       athletes.forEach((a) => {
@@ -6823,6 +6854,22 @@ var index_default = {
           );
           const club = clubRes.data?.[0];
           if (club) await alertIfClubAwaitingFee(env, club);
+        }
+        return json({ received: true });
+      }
+      // A refund made at the processor. The charge says how much of it has
+      // been refunded in all, so the same event twice writes the same
+      // number. A refund carries no athlete, so it is handled before the
+      // check below. Nothing here moves money or changes whether the
+      // athlete counts as registered: the club's roster is shown the fact.
+      if (eventType === "charge.refunded") {
+        const charge = event.data?.object || {};
+        const intent = typeof charge.payment_intent === "string" ? charge.payment_intent : charge.payment_intent?.id;
+        const refunded = charge.amount_refunded;
+        if (/^pi_[A-Za-z0-9_]+$/.test(intent || "") && Number.isInteger(refunded) && refunded >= 0) {
+          const saved = await supabase(env, "PATCH", `/payments?stripe_payment_intent=eq.${intent}&status=eq.succeeded`, { refunded_cents: refunded });
+          // Not recorded: say so, and the processor sends the event again.
+          if (!saved.ok) return err("The refund could not be recorded", 500);
         }
         return json({ received: true });
       }

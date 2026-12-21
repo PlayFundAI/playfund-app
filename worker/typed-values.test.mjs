@@ -497,6 +497,28 @@ test("POST /invite: when the role cannot be saved, no email goes out and the cal
   assert.deepEqual(emails, []);
 });
 
+// --- A refund made at the processor --------------------------------------------
+
+test("a refund at the processor is put on the payment's record, as the charge's own total", async () => {
+  const refund = (amount) => signedEvent({ id: "evt_refund", type: "charge.refunded", data: { object: { id: "ch_placeholder", payment_intent: "pi_placeholder", amount: 500, amount_refunded: amount } } });
+  const first = refund(200);
+  const part = await call("/webhook/stripe", { raw: first.raw, headers: first.headers, tables: STORED });
+  assert.equal(part.status, 200);
+  const written = part.writes.filter((w) => w.table === "payments");
+  assert.deepEqual(written.map((w) => [w.verb, w.row]), [["PATCH", { refunded_cents: 200 }]]);
+  assert.deepEqual(part.writes.filter((w) => w.table === "athletes"), [], "the athlete's status is left alone");
+  assert.deepEqual(part.emails, []);
+  // Not recorded: the processor is told, so it sends the event again.
+  const again = refund(500);
+  const lost = await call("/webhook/stripe", { raw: again.raw, headers: again.headers, tables: STORED, refuseWrites: ["payments"] });
+  assert.equal(lost.status, 500);
+  // A charge with no payment on it is taken and nothing is written.
+  const odd = signedEvent({ id: "evt_refund_odd", type: "charge.refunded", data: { object: { id: "ch_placeholder", payment_intent: null, amount_refunded: 500 } } });
+  const none = await call("/webhook/stripe", { raw: odd.raw, headers: odd.headers, tables: STORED });
+  assert.equal(none.status, 200);
+  assert.deepEqual(none.writes, []);
+});
+
 // --- A bank payment while it clears -------------------------------------------
 
 const CLEARING = { ...STORED, athletes: [{ ...STORED.athletes[0], bank_pending_at: new Date().toISOString() }] };

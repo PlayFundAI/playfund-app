@@ -637,6 +637,7 @@
   }
   .status-paid   { background: var(--paid-bg);   color: var(--paid); }
   .status-unpaid { background: var(--unpaid-bg); color: var(--unpaid); }
+  .status-refunded { background: var(--paper-dim); color: var(--ink-soft); }
   /* Marks a family that paid the club directly, or takes the mark back. */
   .roster-mark-link {
     display: inline-block; margin-top: 3px; padding: 0; border: 0; background: none;
@@ -5621,7 +5622,17 @@ var usStates = ["Virginia"];
     return 'No payments have cleared yet.' + rosterClearingLine(clearing) +
       (clearing < total ? ' A reminder goes only to families who have not paid.' : '');
   }
+  // A refund made at the processor. In full, the athlete no longer counts
+  // as paid in the club's totals. Whether the athlete stays on the team is
+  // the club's decision and nothing here changes it.
+  function rosterRefunded(a){ return !!a && typeof a.refunded_cents === 'number' && a.refunded_cents > 0; }
+  function rosterRefundedInFull(a){ return rosterRefunded(a) && a.refund_full === true; }
+  function rosterPillClass(a, isPaid){
+    if(rosterRefunded(a)) return 'status-refunded';
+    return isPaid ? 'status-paid' : 'status-unpaid';
+  }
   function rosterStatusLabel(a, status){
+    if(rosterRefunded(a)) return rosterRefundedInFull(a) ? 'Refunded' : 'Partly refunded';
     if(rosterBankClearing(a, status)) return 'Bank payment clearing';
     return ROSTER_STATUS_LABELS[status] || 'Awaiting payment';
   }
@@ -5641,6 +5652,7 @@ var usStates = ["Virginia"];
   // of the payments made so far, as the Worker worked it out at the club's
   // rate. Otherwise it follows how the family paid.
   function athleteShareCents(a, duesCents, club){
+    if(rosterRefundedInFull(a)) return 0;
     var s = a.payment_status || 'unpaid';
     if(athleteOnPlan(a)) return a.plan && a.plan.club_share_paid_cents > 0 ? a.plan.club_share_paid_cents : 0;
     if(!rosterFunded(s)) return 0;
@@ -5771,7 +5783,7 @@ var usStates = ["Virginia"];
 
     // Funded stats \u2014 computed from real per-athlete status, not placeholders.
     var fundedAthletes = athletes.filter(function(a){
-      return rosterPaid(a.payment_status || 'unpaid');
+      return rosterPaid(a.payment_status || 'unpaid') && !rosterRefundedInFull(a);
     });
     var fundedCount = fundedAthletes.length;
     var totalCount = athletes.length;
@@ -5894,7 +5906,7 @@ var usStates = ["Virginia"];
             paidOutsideLink(rosterBankClearing(a, status) ? '' : status)+
           '</div>'+
           '<div class="roster-right">'+
-            '<div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+rosterStatusLabel(a, status)+'</div>'+
+            '<div class="status-pill '+rosterPillClass(a, isPaid)+'">'+rosterStatusLabel(a, status)+'</div>'+
             methodTag+
           '</div>'+
           '<button class="roster-action-btn danger" title="Remove athlete">'+trashIcon+'</button>';
@@ -7783,7 +7795,7 @@ var usStates = ["Virginia"];
         row.innerHTML =
           '<div class="roster-icon">'+(isPaid?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="13"/></svg>')+'</div>'+
           '<div class="roster-name-block"><div class="roster-name">'+escapeHtml(a.name)+'</div>'+planProgressLine(a)+'</div>'+
-          '<div class="roster-right"><div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+rosterStatusLabel(a, status)+'</div>'+(athleteOnPlan(a)?'<div class="pay-method-tag">4 payments</div>':'')+'</div>'+
+          '<div class="roster-right"><div class="status-pill '+rosterPillClass(a, isPaid)+'">'+rosterStatusLabel(a, status)+'</div>'+(athleteOnPlan(a)?'<div class="pay-method-tag">4 payments</div>':'')+'</div>'+
           '<button class="roster-action-btn danger" title="Remove athlete">'+taTrashIcon+'</button>';
         wireRosterRow(row, a, approveAthleteTeamAdmin, deleteAthleteTeamAdmin);
         return row;
@@ -8922,7 +8934,7 @@ var usStates = ["Virginia"];
             paidOutsideLink(rosterBankClearing(a, status) ? '' : status) +
           '</div>' +
           '<div class="roster-right">' +
-            '<div class="status-pill ' + (isPaid ? 'status-paid' : 'status-unpaid') + '">' + rosterStatusLabel(a, status) + '</div>' +
+            '<div class="status-pill ' + rosterPillClass(a, isPaid) + '">' + rosterStatusLabel(a, status) + '</div>' +
             (athleteOnPlan(a) ? '<div class="pay-method-tag">4 payments</div>' : '') +
           '</div>' +
           '<button class="roster-action-btn danger" title="Remove athlete">' + adminTrashIcon + '</button>';

@@ -685,12 +685,32 @@ test("bank payment: a finished checkout still awaiting its money shows as submit
   p.app.showBankSubmitted(a);
   assert.equal(p.byId("confirmBankSub").textContent, `Your payment for ${typed("bank_athlete")} is on its way from your bank account.`);
   p.app.renderBankPendingNote(a);
-  assert.match(p.byId("bankPendingNote").textContent, /^A bank payment for this registration was submitted on \w+ \d+\. .* You don\u2019t need to pay again\.$/);
+  assert.match(p.byId("bankPendingNote").textContent, /^A bank payment for this registration was submitted on \w+ \d+\. .* You don\u2019t need to pay again\. If your bank turns it down, we\u2019ll email you and the ways to pay will be back here\.$/);
   // Once it is paid, or long after, the note is gone.
   p.app.renderBankPendingNote({ ...a, paymentStatus: "full" });
   assert.equal(p.byId("bankPendingNote").style.display, "none");
   p.app.renderBankPendingNote({ ...a, bankSubmittedAt: new Date(Date.now() - 11 * 86400000).toISOString() });
   assert.equal(p.byId("bankPendingNote").style.display, "none");
+});
+
+test("bank payment: the club's roster says clearing, and the note follows the Worker", async () => {
+  const p = openPage({ answers: [[/^\/athletes\/status/, () => ({ data: { statuses: [{ id: "ath_1", payment_status: "unpaid", approval_status: "approved", bank_pending_at: answer }] } })], [/./, { data: {} }]] });
+  let answer = new Date().toISOString();
+  const now = new Date().toISOString(), old = new Date(Date.now() - 11 * 86400000).toISOString();
+  assert.equal(p.app.rosterStatusLabel({ bank_pending_at: now }, "unpaid"), "Bank payment clearing");
+  assert.equal(p.app.rosterStatusLabel({ bank_pending_at: old }, "unpaid"), "Awaiting payment", "not for ever");
+  assert.equal(p.app.rosterStatusLabel({ bank_pending_at: now }, "paid_full"), "Paid");
+  assert.equal(p.app.rosterStatusLabel({}, "unpaid"), "Awaiting payment");
+  assert.equal(p.app.paidOutsideLink(p.app.rosterBankClearing({ bank_pending_at: now }, "unpaid") ? "" : "unpaid"), "", "no marking as paid directly while a payment clears");
+
+  // Another device: the Worker's answer puts the note there, and takes it away.
+  const a = { id: "p1", supabaseId: "ath_1", name: "Sam", paymentStatus: null, approvalStatus: "approved" };
+  await p.app.syncPaymentStatuses([a]);
+  assert.equal(a.bankSubmittedAt, answer);
+  answer = null;
+  a.bankSubmittedAt = old;
+  await p.app.syncPaymentStatuses([a]);
+  assert.equal(a.bankSubmittedAt, null);
 });
 
 test("team admin roster: every row, and the buttons hand over the stored id and name", async () => {
@@ -1498,6 +1518,7 @@ test("plan terms: every refusal is a kind sentence with a way forward, and two o
     plan_amount: [/isn't available for this amount\. You can still pay in full, or ask your club/, true],
     already_paid: [/already paid/, false],
     paid_outside: [/club has marked this registration as paid/, false],
+    bank_pending: [/bank payment for this registration is on its way/, false],
     email_required: [/enter your email/, false],
     plan_exists: [/already has a 4-payment plan/, false],
     family_plan_paused: [/plan that is paused.*You can still pay in full, or ask your club/, true]

@@ -1,0 +1,11 @@
+-- A bank payment takes days to clear. Until the processor reports a result
+-- the athlete is still unpaid, and this column says a payment is on its way:
+-- the time the parent submitted it. It is cleared when the payment succeeds
+-- or is turned down.
+--
+-- While it is set, and for no longer than BANK_CLEARING_DAYS in
+-- worker/timing-config.js, the club sees the registration as clearing, the
+-- family is not reminded and a second payment is refused.
+--
+-- Null for every existing row. No payment status is added or changed.
+alter table athletes add column if not exists bank_pending_at timestamptz;

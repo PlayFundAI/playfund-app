@@ -1846,7 +1846,7 @@
         <b>What happens next.</b> Bank payments take a few business days to clear. Your registration will show as paid once it does, and your receipt is emailed then.
       </div>
       <div class="confirm-reassurance">
-        <b>You don't need to pay again.</b> If your bank turns the payment down, this registration will show as unpaid and you can choose another way to pay.
+        <b>You don't need to pay again.</b> If your bank turns the payment down, we'll email you and you can choose another way to pay.
       </div>
     </div>
     <div class="footer-spacer"></div>
@@ -4015,6 +4015,7 @@ var usStates = ["Virginia"];
     plan_amount: "The 4-payment plan isn't available for this amount. You can still pay in full, or ask your club about other options.",
     already_paid: 'This registration is already paid, or is being paid in installments. There is nothing more to pay here.',
     paid_outside: 'Your club has marked this registration as paid, so there is nothing to pay here. If that is not right, contact your club.',
+    bank_pending: 'A bank payment for this registration is on its way and takes a few business days to clear, so there is nothing to pay right now. If you think that is wrong, email admin@playfundai.com.',
     email_required: 'Please enter your email address so we can send your reminders and receipts.',
     plan_exists: 'This athlete already has a 4-payment plan. Go back to your athletes to see it.',
     family_plan_paused: 'Your family has a 4-payment plan that is paused. Once its missed payment is made, you can start a new one. You can still pay in full, or ask your club about other options.'
@@ -5572,6 +5573,17 @@ var usStates = ["Virginia"];
     plan_active: 'Plan active', plan_paused: 'Plan paused', plan_cancelled: 'Awaiting payment',
     paid_outside: 'Paid outside'
   };
+  // A bank payment the family has submitted that has not cleared yet. The
+  // athlete is still unpaid, and the club is shown that money is on its way.
+  function rosterBankClearing(a, status){
+    if(!a || !a.bank_pending_at || (status && status !== 'unpaid')) return false;
+    var since = Date.parse(a.bank_pending_at);
+    return isFinite(since) && Date.now() - since < BANK_PENDING_DAYS * 86400000;
+  }
+  function rosterStatusLabel(a, status){
+    if(rosterBankClearing(a, status)) return 'Bank payment clearing';
+    return ROSTER_STATUS_LABELS[status] || 'Awaiting payment';
+  }
   function rosterFunded(status){
     return status === 'paid_full' || status === 'bnpl_active' || status === 'bnpl_complete' || status === 'plan_active';
   }
@@ -5836,10 +5848,10 @@ var usStates = ["Virginia"];
             '<div class="roster-name">'+escapeHtml(a.name||'')+'</div>'+
             planProgressLine(a)+
             (isPaid && status !== 'paid_outside' ? '<div class="roster-age" data-payout-for="'+escapeHtml(a.id)+'"></div>' : '')+
-            paidOutsideLink(status)+
+            paidOutsideLink(rosterBankClearing(a, status) ? '' : status)+
           '</div>'+
           '<div class="roster-right">'+
-            '<div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+(statusLabels[status]||'Awaiting payment')+'</div>'+
+            '<div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+rosterStatusLabel(a, status)+'</div>'+
             methodTag+
           '</div>'+
           '<button class="roster-action-btn danger" title="Remove athlete">'+trashIcon+'</button>';
@@ -6157,6 +6169,14 @@ var usStates = ["Virginia"];
         var s = byId[a.supabaseId];
         if(!s) return;
         if(applyServerPaymentStatus(a, s.payment_status)) changed = true;
+        // A bank payment on its way, as the Worker knows it, so the note
+        // shows on any device. A note set here moments ago is kept until
+        // the Worker has had time to hear of the payment.
+        if('bank_pending_at' in s){
+          var localFresh = a.bankSubmittedAt && Date.now() - Date.parse(a.bankSubmittedAt) < 15 * 60000;
+          var next = s.bank_pending_at || (localFresh ? a.bankSubmittedAt : null);
+          if(next !== (a.bankSubmittedAt || null)){ a.bankSubmittedAt = next; changed = true; }
+        }
         if(s.approval_status && s.approval_status !== a.approvalStatus){
           a.approvalStatus = s.approval_status;
           changed = true;
@@ -6948,7 +6968,9 @@ var usStates = ["Virginia"];
       if(el) el.style.display = paidOutside ? 'none' : '';
     });
     if(pendingBanner) pendingBanner.style.display = isPending && !paidOutside ? 'block' : 'none';
-    if(paymentWrap) paymentWrap.style.display = isPending || paidOutside ? 'none' : '';
+    // A bank payment is on its way: the note above says so, and there is
+    // nothing to choose until it clears or the bank turns it down.
+    if(paymentWrap) paymentWrap.style.display = isPending || paidOutside || bankPendingSince(athlete) ? 'none' : '';
 
     // A plan that was cancelled with payments made on it: say what was paid.
     renderPlanCancelledNote(athlete, planState === 'cancelled');
@@ -7717,7 +7739,7 @@ var usStates = ["Virginia"];
         row.innerHTML =
           '<div class="roster-icon">'+(isPaid?'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>':'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="13"/></svg>')+'</div>'+
           '<div class="roster-name-block"><div class="roster-name">'+escapeHtml(a.name)+'</div>'+planProgressLine(a)+'</div>'+
-          '<div class="roster-right"><div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+(statusLabels[status]||'Awaiting payment')+'</div>'+(athleteOnPlan(a)?'<div class="pay-method-tag">4 payments</div>':'')+'</div>'+
+          '<div class="roster-right"><div class="status-pill '+(isPaid?'status-paid':'status-unpaid')+'">'+rosterStatusLabel(a, status)+'</div>'+(athleteOnPlan(a)?'<div class="pay-method-tag">4 payments</div>':'')+'</div>'+
           '<button class="roster-action-btn danger" title="Remove athlete">'+taTrashIcon+'</button>';
         wireRosterRow(row, a, approveAthleteTeamAdmin, deleteAthleteTeamAdmin);
         return row;
@@ -8853,10 +8875,10 @@ var usStates = ["Virginia"];
             '<div class="roster-name">' + escapeHtml(a.name) + '</div>' +
             (a.parent_email ? '<div class="roster-age">' + escapeHtml(a.parent_email) + '</div>' : '') +
             planProgressLine(a) +
-            paidOutsideLink(status) +
+            paidOutsideLink(rosterBankClearing(a, status) ? '' : status) +
           '</div>' +
           '<div class="roster-right">' +
-            '<div class="status-pill ' + (isPaid ? 'status-paid' : 'status-unpaid') + '">' + (statusLabels[status] || 'Awaiting payment') + '</div>' +
+            '<div class="status-pill ' + (isPaid ? 'status-paid' : 'status-unpaid') + '">' + rosterStatusLabel(a, status) + '</div>' +
             (athleteOnPlan(a) ? '<div class="pay-method-tag">4 payments</div>' : '') +
           '</div>' +
           '<button class="roster-action-btn danger" title="Remove athlete">' + adminTrashIcon + '</button>';
@@ -9011,7 +9033,7 @@ var usStates = ["Virginia"];
     if(!when){ el.style.display = 'none'; el.textContent = ''; return; }
     el.textContent = 'A bank payment for this registration was submitted on ' +
       when.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) +
-      '. Bank payments take a few business days to clear, and this page will show it as paid once it does. You don\u2019t need to pay again.';
+      '. Bank payments take a few business days to clear, and this page will show it as paid once it does. You don\u2019t need to pay again. If your bank turns it down, we\u2019ll email you and the ways to pay will be back here.';
     el.style.display = '';
   }
   function showBankSubmitted(localAthlete){
@@ -9048,6 +9070,8 @@ var usStates = ["Virginia"];
     if(!isBank && opts && opts.returned) isBank = await checkoutAwaitingBank(athId);
     if(isBank){
       trackEvent('checkout_bank_submitted', {});
+      // Asking about the session is also what puts the payment on record.
+      if(!(opts && opts.returned)) checkoutAwaitingBank(athId);
       showBankSubmitted(localAthlete);
       return;
     }

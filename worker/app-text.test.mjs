@@ -1117,6 +1117,35 @@ test("staff roster: every row, and the buttons hand over the stored id and name"
   empty.shown();
 });
 
+// The address on the set-password screen comes from the link, and is text.
+// As a field, a password manager filled it with its own saved address, and
+// the sign-in that follows used that one.
+test("set password: the sign-in that follows uses the address from the link, whatever a password manager typed", async () => {
+  const source = readFileSync(new URL("../public/app/index.html", import.meta.url), "utf8");
+  assert.match(source, /<div id="setPasswordEmail"/, "the address is shown as text");
+  assert.ok(!/<input[^>]*id="setPasswordEmail"/.test(source), "and is not a field a password manager can fill");
+
+  const sent = [];
+  const p = openPage({ answers: [
+    [/^\/auth\/v1\/user$/, ({ init }) => { sent.push(["set", init.headers.Authorization, JSON.parse(init.body)]); return { data: {} }; }],
+    [/^\/auth\/login$/, ({ init }) => { sent.push(["login", JSON.parse(init.body)]); return { data: { access_token: "placeholder-session", user: { role: "club_admin" } } }; }]
+  ] });
+  p.app.state.authToken = "placeholder-link-token";
+  p.app.state.authEmail = "treasurer+second@club.invalid";
+  // What a password manager does to the screen: it writes its own address.
+  p.byId("setPasswordEmail").value = "treasurer@club.invalid";
+  p.byId("newPasswordInput").value = "placeholder-pass";
+  p.byId("confirmPasswordInput").value = "placeholder-pass";
+  await p.app.submitSetPassword();
+  await p.settle();
+  p.shown();
+  assert.deepEqual(sent, [
+    ["set", "Bearer placeholder-link-token", { password: "placeholder-pass" }],
+    ["login", { email: "treasurer+second@club.invalid", password: "placeholder-pass" }]
+  ]);
+  assert.equal(p.byId("clubEmailInput").value, "treasurer+second@club.invalid", "the club sign-in screen is filled with the same address");
+});
+
 test("a toast shows its message as text", () => {
   const p = openPage();
   p.app.toast(typed("message"), "bad");

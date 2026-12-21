@@ -267,6 +267,9 @@ function openPage({ answers = [] } = {}) {
           return { ok: status >= 200 && status < 300, status, json: async () => data };
         }
       }
+      // Opening an athlete's page asks the Worker how the athlete stands.
+      // A test that does not say gets "nothing to report".
+      if (path.startsWith("/athletes/status")) return { ok: true, status: 200, json: async () => ({ statuses: [] }) };
       refused.push(url);
       throw new Error(`The page tried to reach ${url}, which this test does not expect`);
     }
@@ -702,6 +705,13 @@ test("bank payment: the club's roster says clearing, and the note follows the Wo
   assert.equal(p.app.rosterStatusLabel({ bank_pending_at: now }, "paid_full"), "Paid");
   assert.equal(p.app.rosterStatusLabel({}, "unpaid"), "Awaiting payment");
   assert.equal(p.app.paidOutsideLink(p.app.rosterBankClearing({ bank_pending_at: now }, "unpaid") ? "" : "unpaid"), "", "no marking as paid directly while a payment clears");
+
+  // Opening the athlete's page asks the Worker, and says whether anything changed.
+  const opened = { id: "p2", supabaseId: "ath_1", name: "Sam", paymentStatus: null, approvalStatus: "approved" };
+  p.app.state.athletes = [opened];
+  assert.equal(await p.app.refreshAthleteOnOpen(opened), true);
+  assert.equal(opened.bankSubmittedAt, answer);
+  assert.equal(await p.app.refreshAthleteOnOpen(opened), false, "the same answer twice changes nothing");
 
   // Another device: the Worker's answer puts the note there, and takes it away.
   const a = { id: "p1", supabaseId: "ath_1", name: "Sam", paymentStatus: null, approvalStatus: "approved" };

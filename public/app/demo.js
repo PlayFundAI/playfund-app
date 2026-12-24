@@ -148,6 +148,9 @@
     feeBps:   (ON_LOCAL_SERVER || FROM_A_FILE) ? number('fee', 1000, 100, 2000, true) : 1000,
     athletes: number('athletes', 58, 3, 500),
     hold:     number('hold', 5200, 1000, 60000),
+    // A bonus amount set for this one club, in dollars, as staff can set it.
+    // Only on a local server or in the one-file build, like the rate.
+    bonus:    (ON_LOCAL_SERVER || FROM_A_FILE) ? number('bonus', 0, 1, 750, true) : 0,
     adminName:  text('admin', 'Dana Whitfield', 60),
     adminEmail: emailAddress('email', 'treasurer@example.com'),
     screen:     word('screen', /^[a-z0-9-]{1,40}$/),
@@ -158,6 +161,8 @@
     guide:      flag('guide', false),
     guideFull:  qs.get('guide') === 'full',
     auto:       flag('auto', false),
+    // The short walkthrough: only the steps marked core.
+    short:      flag('short', false),
     pending:    flag('pending', false),
     shot:       ON_LOCAL_SERVER && flag('shot', false)
   };
@@ -275,6 +280,7 @@
       payment_status: status,
       payment_method: method || null,
       approval_status: 'approved',
+      payment_link_sent_at: '2026-01-05T15:00:00Z',
       parent_email: email || null,
       enrolled_at: '2026-11-02T15:12:00.000Z',
       payments: []
@@ -352,7 +358,7 @@
     combined_checkout: true,
     // Fixture copy of the Worker's 4-payment plan offer, switched on for
     // the demo club.
-    playfund_plan: { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo' },
+    playfund_plan: { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo', club_paid_upfront: true },
     playfund_plan_enabled: true,
     teams: teams
   };
@@ -382,8 +388,8 @@
     a.plan = { id: 'plan-' + a.id, status: 'pending', total_cents: duesCents, payments: 4, paid_count: 0, paid_cents: 0, club_share_paid_cents: 0, installments: list };
     return a.plan;
   }
-  // The first payment is made: the plan is running, and the club's share so
-  // far is its share of that one payment.
+  // The first payment is made: the plan is running. The demo club is paid
+  // in full at the start, so its share so far is its share of all four.
   function startPlan(a) {
     var plan = a.plan || makePlan(a);
     var first = plan.installments[0];
@@ -391,7 +397,11 @@
     plan.status = 'active';
     plan.paid_count = 1;
     plan.paid_cents = first.amount_cents;
-    plan.club_share_paid_cents = first.amount_cents - Math.round(first.amount_cents * cfg.feeBps / 10000);
+    plan.club_share_paid_cents = plan.total_cents - Math.round(plan.total_cents * cfg.feeBps / 10000);
+    plan.installments.slice(1).forEach(function (later) {
+      later.advance_cents = later.amount_cents - Math.round(later.amount_cents * cfg.feeBps / 10000);
+      later.advance_transfer_id = 'tr_demo_' + later.number;
+    });
     a.payment_status = 'plan_active';
     a.payment_method = 'card';
     a.payments = [{
@@ -504,6 +514,7 @@
   function authorizedClub() {
     var c = Object.assign({}, club);
     c.founding_bonus = foundingBonus();
+    if (cfg.bonus > 0 && c.founding_bonus) { c.founding_bonus.bonus_cents = cfg.bonus * 100; c.founding_bonus.set_by_staff = true; }
     c.teams = stage === 'new' ? newClubTeams() : teams.map(function (t) {
       return Object.assign({}, t, { dues: t.dues_cents / 100 });
     });
@@ -852,7 +863,7 @@
     }
     if (method === 'PATCH' && (m = path.match(/^\/admin\/clubs\/([^/]+)$/)) && typeof body.playfund_plan_enabled === 'boolean') {
       club.playfund_plan_enabled = body.playfund_plan_enabled;
-      if (body.playfund_plan_enabled) club.playfund_plan = { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo' };
+      if (body.playfund_plan_enabled) club.playfund_plan = { enabled: true, max_amount_cents: 200000, payments: 4, spacing_days: 14, terms_version: 'demo', club_paid_upfront: true };
       else delete club.playfund_plan;
       return after(300, { club: Object.assign({}, club) });
     }
@@ -1686,6 +1697,7 @@
     },
     {
       screen: 'add-athlete-admin',
+      core: true,
       say: 'Or paste the whole roster, or choose a file.',
       note: 'Or email your roster to admin@playfundai.com and we add it for you.',
       doing: 'A roster pasted from a sheet, checked before anyone is added.',
@@ -1699,8 +1711,9 @@
     },
     {
       screen: 'roster',
-      say: 'The athletes are on the roster, awaiting payment.',
-      note: '',
+      core: true,
+      say: 'The athletes are on the roster, and each family is emailed its link.',
+      note: 'The club checks the roster once. PlayFund sends the links.',
       doing: 'The new team’s roster, with its first athletes.',
       go: function () {
         if (rosterIsChecked() && stage === 'new' && !setup.athlete) {
@@ -1714,43 +1727,29 @@
       },
       ring: function () { return rosterRow('Marcus Bell'); }
     },
-    // ── D. Sending the payment links ──────────────────────────────────────
+    // ── D. The email a family gets ────────────────────────────────────────
+    // A family is emailed its link when its athlete goes on the roster, so
+    // there is no separate step for the club to send anything.
     {
-      screen: 'club-overview',
-      say: 'One button sends every family its payment link.',
-      note: '',
-      doing: 'The “Send payment links to families” button on the dashboard.',
-      go: function () { newClubOverview(3); },
-      ring: '#stripeConnectBanner'
-    },
-    {
-      screen: 'club-overview',
-      say: 'The club confirms before anything is sent.',
-      note: '',
-      doing: 'The question the app asks before it sends.',
-      go: function () {
-        if (!isOpen('club-overview') || stage !== 'new' || !setup.athlete) newClubOverview(3);
-        window.sendPaymentLinks();
-      },
-      ring: '#askBackdrop .ask-sheet',
-      panelTop: true
-    },
-    // ── E. The email a family gets ────────────────────────────────────────
-    {
-      screen: 'club-overview',
-      keepAsk: true,
+      screen: 'roster',
+      core: true,
       say: 'This is the email each family gets.',
       note: 'The real email, shown with a made-up family. The demo sends nothing.',
       doing: 'A stand-in for a family’s inbox, with the payment link email.',
       go: function () {
-        if (askIsOpen()) document.getElementById('askConfirm').click();
-        else if (!isOpen('club-overview') || stage !== 'new') newClubOverview(3);
+        if (!isOpen('roster') || stage !== 'new') {
+          setupStage(3);
+          var c = asClub();
+          window.state.team = c.teams[0];
+          window.openRoster();
+        }
         showEmail('paymentLink');
       }
     },
     // ── F. The family pays ────────────────────────────────────────────────
     {
       screen: 'athlete-detail',
+      core: true,
       say: 'The link opens the family’s payment screen. Parents need no account.',
       note: '',
       doing: 'Marcus Bell’s link, as the family opens it.',
@@ -1766,8 +1765,9 @@
     },
     {
       screen: 'athlete-detail',
-      say: 'Every family gets 1% back on registration with PlayFund Cash.',
-      note: 'Up to $10 per family, however they pay.',
+      core: true,
+      say: 'Families earn 1% cash back on eligible youth sports registration payments.',
+      note: 'Up to $10 per family, however they pay. The amount shows under the price.',
       doing: 'The PlayFund Cash line under the price.',
       go: function () { if (!isOpen('athlete-detail') || stage !== 'season') familyLink(); },
       ring: '#parentCashback'
@@ -1775,7 +1775,7 @@
     {
       screen: 'combined-plan',
       say: 'A family with two children sees both in one place.',
-      note: 'Each child is paid for separately.',
+      note: 'They can pay for both together, in one payment.',
       doing: 'The Bell family’s two athletes.',
       go: function () {
         unpay('a-elena-bell');
@@ -1784,6 +1784,7 @@
     },
     {
       screen: 'embedded-checkout',
+      core: true,
       say: 'Families can pay in full or in installments.',
       note: 'Commonly 4 interest-free payments, if approved. Installments are subject to approval by our payment partner.',
       doing: 'A stand-in for the payment sheet. No card is charged.',
@@ -1793,8 +1794,9 @@
     },
     {
       screen: 'confirm-terms',
+      core: true,
       say: 'The club gets its money up front.',
-      note: 'Our payment partner handles the installments, so the club is not chasing payments.',
+      note: 'Our payment partner runs the installments and sends the reminders, so the club is not chasing payments.',
       doing: 'The family’s confirmation screen.',
       go: function () {
         if (payButton()) payButton().click();
@@ -1814,8 +1816,9 @@
     // ── The club, mid-season ──────────────────────────────────────────────
     {
       screen: 'club-overview',
+      core: true,
       say: 'Mid-season, one number first: the club’s payout.',
-      note: 'Under it, how many athletes are funded and the season’s dues. A family that has paid counts as funded.',
+      note: 'Under it, how many athletes are funded and the season’s dues. Funded means the club has its money for that athlete.',
       doing: 'The same club’s dashboard, part of the way through its season.',
       go: function () {
         seasonStage();
@@ -1826,6 +1829,7 @@
     },
     {
       screen: 'club-overview',
+      core: true,
       say: 'Then who has paid and who has not.',
       note: 'Three rows: funded, still deciding, and needs another option.',
       doing: 'The three rows under the payout.',
@@ -1865,6 +1869,7 @@
     },
     {
       screen: 'roster',
+      core: true,
       say: 'Each team has a roster with every athlete’s payment status.',
       note: '',
       doing: 'The 14U Select roster.',
@@ -1942,8 +1947,8 @@
     },
     {
       screen: 'roster',
-      say: 'The club is paid its share as each payment is collected.',
-      note: 'The plan shows on the club\u2019s roster.',
+      say: 'The club is paid its full share when the first payment is made.',
+      note: 'PlayFund collects the other three payments. A missed one is not the club\u2019s to chase.',
       doing: 'Elena Bell\u2019s row on the team roster.',
       go: function () {
         var a = findAthlete('a-elena-bell');
@@ -1963,6 +1968,7 @@
       go: function () { window.showScreen('faq'); window.scrollTo(0, 0); }
     }
   ];
+  if (cfg.short) steps = steps.filter(function (s) { return s.core === true; });
 
   var idx = -1;
   var guideEl = null;

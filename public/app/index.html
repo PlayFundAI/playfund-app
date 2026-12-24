@@ -1579,7 +1579,7 @@
       <div class="payout-hero-eyebrow">Your share of payments so far</div>
       <div class="payout-hero-amount" id="statCollected">$0</div>
       <div class="payout-hero-sub">
-        <b id="statFundedFraction">0/0</b> athletes paid &middot; <b id="rosterDuesAmt">$0</b> dues each
+        <b id="statFundedFraction">0/0</b> athletes funded &middot; <b id="rosterDuesAmt">$0</b> dues each
       </div>
       <div class="stat-bar"><div class="stat-bar-fill" id="statBarFill" style="width:0%"></div></div>
     </div>
@@ -1654,6 +1654,7 @@
     </div>
     <p class="subtitle">Select an athlete to manage their season payment.</p>
 
+    <div id="parentRewards" style="display:none; margin:0 0 12px; padding:10px 12px; border-radius:8px; background:var(--paid-bg); font-size:13.5px; line-height:1.5; color:var(--ink);"></div>
     <div id="athleteList"></div>
 
     <!-- Sibling / combined plan panel — shows when 2+ unpaid athletes from same club -->
@@ -1883,7 +1884,7 @@
       <div class="payment-schedule" id="confirmTermsSchedule"></div>
 
       <div class="confirm-reassurance">
-        <b>We'll remind you 2 days before each payment.</b><span id="confirmTermsRemindMore"> You can update your card or move a date from that message.</span>
+        <b id="confirmTermsRemindLead">Klarna sends your payment reminders.</b><span id="confirmTermsRemindMore"> To change a payment date or your card, use your Klarna account.</span>
       </div>
       <div class="confirm-reassurance" id="confirmTermsCashback" style="display:none;"></div>
     </div>
@@ -2428,6 +2429,21 @@
       </div>
     </div>
 
+    <!-- A Founding Club Bonus amount set for this one club, in place of the
+         worked-out one. Staff only. -->
+    <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
+      <div>
+        <div class="admin-fin-label" style="margin-bottom:4px;">Founding Club Bonus set for this club</div>
+        <p id="adminDetailBonusMsg" style="font-size:11px; min-height:14px; margin:0;"></p>
+      </div>
+      <div style="display:flex; align-items:center; gap:8px;">
+        <span style="font-size:14px; font-weight:700; color:var(--ink);">$</span>
+        <input type="number" id="adminDetailBonusInput" min="1" max="750" step="1" placeholder="none"
+          style="width:110px; padding:6px 8px; border:1.5px solid var(--line); border-radius:6px; font-family:'Inter',sans-serif; font-size:14px; font-weight:700; text-align:right;">
+        <button class="btn btn-secondary" style="padding:6px 12px; font-size:12px;" onclick="saveClubBonusAmount()">Save</button>
+      </div>
+    </div>
+
     <!-- The 4-payment plan, on or off for this club. Staff only. -->
     <div class="admin-recovery-bar" style="display:flex; align-items:center; justify-content:space-between; gap:12px;">
       <div>
@@ -2932,7 +2948,7 @@
         <div class="faq-question-text">How do refunds work?</div>
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="faq-answer">Your club decides whether a family gets a refund, and how much, under your own cancellation and refund policy. Tell us the amount and we process it, back to the payment method the family used. If a family asks us, we pass the request to you. The cancellation date is the day your club and PlayFund agree it. If the family cancels before the team's season start date, PlayFund returns its fee on the refunded amount, so your club gives back no more than it was paid. If the family cancels on or after the season start date, PlayFund keeps its fee, and the whole refunded amount, including the part that was our fee, comes out of your club's share. A team with no season start date set counts as already started. For a family paying in four payments, cancelling stops the charges still to come. Payments already made follow the same rule, and payments not yet made are no longer owed once you agree the athlete has left.</div>
+      <div class="faq-answer">Your club's own cancellation and refund policy decides whether a family gets a refund, and how much. Give us that policy when you start. Where a request falls within it, we handle it with the family and process the refund, back to the payment method the family used. Anything outside it we pass to you to decide. PlayFund keeps its fee on a refunded amount, so the whole refunded amount, including the part that was our fee, comes out of your club's share. For a family paying in four payments, cancelling stops the charges still to come. Payments already made follow the same rule, and payments not yet made are no longer owed once you agree the athlete has left.</div>
     </div>
 
     <div class="faq-item" onclick="toggleFaq(this)">
@@ -2956,7 +2972,7 @@
         <div class="faq-question-text">What is the 4-payment plan?</div>
         <svg class="faq-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
       </div>
-      <div class="faq-answer">It is a payment plan for families the installment provider does not approve. The family pays your season dues in four payments: the first at registration, and the other three charged automatically to their card. Your club is paid as each payment is made, at the same rate as installments. PlayFund turns it on for a club once the club has agreed to the plan terms, so ask us if you would like it.</div>
+      <div class="faq-answer">It is a payment plan for families the installment provider does not approve. The family pays your season dues in four payments: the first at registration, and the other three charged automatically to their card. Your club is paid as each payment is made, at the same rate as installments. Where we have agreed it with your club, you are instead paid your whole share when the family makes the first payment, and PlayFund collects the other three. PlayFund turns it on for a club once the club has agreed to the plan terms, so ask us if you would like it.</div>
     </div>
 
     <div class="faq-item" onclick="toggleFaq(this)">
@@ -4196,8 +4212,13 @@ var usStates = ["Virginia"];
   // confirm-terms screen.
   function renderPlanConfirm(athlete, clubName){
     document.getElementById('confirmTermsTitle').textContent = athlete.name + ' is registered';
-    document.getElementById('confirmTermsSub').textContent =
-      clubName + ' is paid as each payment is made. Here are your four payments.';
+    var planCt = getAthleteClubTeam(athlete);
+    var paidAtStart = !!(planCt && planCt.club && planCt.club.playfund_plan && planCt.club.playfund_plan.club_paid_upfront === true);
+    document.getElementById('confirmTermsSub').textContent = paidAtStart
+      ? clubName + ' has been paid for the season. Here are your four payments.'
+      : clubName + ' is paid as each payment is made. Here are your four payments.';
+    var lead = document.getElementById('confirmTermsRemindLead');
+    if(lead) lead.textContent = "We'll remind you 2 days before each payment.";
     document.getElementById('confirmTermsSchedule').innerHTML =
       '<div class="payment-schedule-title">Your payment schedule</div>' +
       planScheduleItems(athlete.plan && athlete.plan.installments).map(renderScheduleRow).join('');
@@ -5438,11 +5459,26 @@ var usStates = ["Virginia"];
         // is someone to send to.
         var athleteCount = (c.teams || []).reduce(function(n, t){ return n + ((t.athletes || []).length); }, 0);
         if(athleteCount === 0){
-          msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> Add a team and your athletes, then you can send families their payment links.';
+          msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> Add a team and your athletes. Each family is emailed its payment link when its athlete goes on the roster.';
           btn.style.display = 'none';
           return;
         }
-        msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> Send families their payment links when your roster looks right.';
+        // A family is emailed its link when its athlete is added, so the
+        // button is only for families whose link was held back.
+        var waiting = 0;
+        (c.teams || []).forEach(function(t){
+          (t.athletes || []).forEach(function(a){
+            var s = a.payment_status || 'unpaid';
+            if(s === 'unpaid' && a.approval_status !== 'pending' && a.parent_email && !a.payment_link_sent_at) waiting++;
+          });
+        });
+        if(waiting === 0){
+          msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> Every family on your roster has been emailed its payment link. New families get theirs when you add them.';
+          btn.style.display = 'none';
+          return;
+        }
+        msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> ';
+        msg.appendChild(document.createTextNode(waiting + (waiting === 1 ? ' family has' : ' families have') + ' not been sent a payment link yet.'));
         // Payment links are held back while a club can't be charged, so this
         // is how the club releases them once it can. A button rather than an
         // automatic blast on activation: an accidental send to 40 families
@@ -5478,7 +5514,7 @@ var usStates = ["Virginia"];
     if(!clubSession || !clubSession.access_token){ toast('Session expired. Please sign in again.', 'bad'); return; }
     var go = await ask({
       title: 'Send payment links?',
-      body: 'Every approved family who hasn\'t paid yet gets an email with a link to this team\'s dues.',
+      body: 'Each approved family that has not been sent its link yet gets an email with a link to its dues. A family that already has its link is not emailed again.',
       confirmLabel: 'Send links'
     });
     if(!go) return;
@@ -5499,9 +5535,10 @@ var usStates = ["Virginia"];
       if(msg){
         msg.style.color = 'var(--paid)';
         msg.innerHTML = '✓ <b>Sent ' + escapeHtml(data.sent) + ' payment link' + (data.sent === 1 ? '' : 's') + '.</b>' +
+          (data.already_sent > 0 ? ' ' + escapeHtml(data.already_sent) + ' already had theirs and were not emailed again.' : '') +
           (data.skipped && data.skipped.length ? ' ' + escapeHtml(data.skipped.length) + ' skipped with no parent email.' : '');
       }
-      if(btn){ btn.disabled = false; btn.textContent = 'Send again'; }
+      if(btn){ btn.disabled = false; btn.textContent = original; btn.style.display = 'none'; }
     } catch(e){
       if(msg){ msg.style.color = 'var(--unpaid)'; msg.textContent = 'Network error. Please try again.'; }
       if(btn){ btn.disabled = false; btn.textContent = original; }
@@ -5730,7 +5767,10 @@ var usStates = ["Virginia"];
     if(!el) return;
     var offer = club && club.founding_bonus;
     if(!offer || !(offer.percent > 0)){ el.style.display = 'none'; el.textContent = ''; return; }
-    var terms = 'It is ' + offer.percent + '% of the installment dues we project for your first season, up to ' + fmtCashbackCents(offer.cap_cents) + '. We send it once, at the start, after your payouts are connected and your first family payment has succeeded.';
+    var when = 'We send it once, at the start, after your payouts are connected and your first family payment has succeeded.';
+    // An amount PlayFund set for this club is not described by the percentage.
+    var terms = offer.set_by_staff === true ? when
+      : 'It is ' + offer.percent + '% of the installment dues we project for your first season, up to ' + fmtCashbackCents(offer.cap_cents) + '. ' + when;
     el.textContent = offer.bonus_cents > 0
       ? 'Founding Club Bonus: ' + fmtCashbackCents(offer.bonus_cents) + '. ' + terms
       : 'Founding Club Bonus: a bonus for your club at the start, sized to your season. ' + terms;
@@ -5828,7 +5868,12 @@ var usStates = ["Virginia"];
         noteEl.innerHTML = clockIcon + 'Add athletes to start tracking payments.';
       } else if(fundedCount === totalCount){
         noteEl.style.color = 'var(--paid)';
-        noteEl.innerHTML = checkIcon + '<span style="color:var(--ink-soft);">Every family on this team has paid.</span>';
+        // A family part-way through the 4-payment plan is covered, and
+        // still has payments to make.
+        var stillPaying = athletes.filter(function(a){ return a.payment_status === 'plan_active'; }).length;
+        noteEl.innerHTML = checkIcon + '<span style="color:var(--ink-soft);">' + (stillPaying
+          ? 'Every family on this team is covered. ' + stillPaying + (stillPaying === 1 ? ' is' : ' are') + ' still paying on the 4-payment plan.'
+          : 'Every family on this team has paid.') + '</span>';
       } else if(fundedCount === 0){
         noteEl.style.color = '#F59E0B';
         noteEl.innerHTML = clockIcon + '<span style="color:var(--ink-soft);">' + rosterUnpaidLine(clearingCount, totalCount) + '</span>';
@@ -6528,6 +6573,35 @@ var usStates = ["Virginia"];
       listEl.appendChild(card);
     });
     updateSiblingPanel();
+    renderParentRewards();
+  }
+
+  // PlayFund Cash across this parent's athletes, club by club: the family
+  // cap is per club. It counts registrations paid in full or in installments.
+  function renderParentRewards(){
+    var el = document.getElementById('parentRewards');
+    if(!el) return;
+    var byClub = {};
+    (state.athletes || []).forEach(function(a){
+      if(a.paymentStatus !== 'full' && a.paymentStatus !== 'bnpl') return;
+      var ct = getAthleteClubTeam(a);
+      if(!ct.club || !ct.team || !(ct.team.dues > 0)) return;
+      var key = ct.club.code || ct.club.name;
+      if(!byClub[key]) byClub[key] = { club: ct.club, dues: 0 };
+      byClub[key].dues += ct.team.dues;
+    });
+    var cents = 0;
+    Object.keys(byClub).forEach(function(k){
+      var earned = familyCashbackFor(byClub[k].club, byClub[k].dues, 0);
+      if(earned && earned.cents > 0) cents += earned.cents;
+    });
+    el.textContent = '';
+    if(!(cents > 0)){ el.style.display = 'none'; return; }
+    var lead = document.createElement('b');
+    lead.textContent = 'PlayFund Cash earned: ' + fmtCashbackCents(cents) + '.';
+    el.appendChild(lead);
+    el.appendChild(document.createTextNode(' We send it back after each season starts.'));
+    el.style.display = '';
   }
 
   // ---------- sibling / combined plan ----------
@@ -7138,7 +7212,9 @@ var usStates = ["Virginia"];
       termSched.innerHTML = '<div class="payment-schedule-title">Your payment schedule</div>' +
         history.map(renderScheduleRow).join('');
       var remindMore = document.getElementById('confirmTermsRemindMore');
-      if(remindMore) remindMore.textContent = ' You can update your card or move a date from that message.';
+      if(remindMore) remindMore.textContent = ' To change a payment date or your card, use your Klarna account.';
+      var remindLead = document.getElementById('confirmTermsRemindLead');
+      if(remindLead) remindLead.textContent = 'Klarna sends your payment reminders.';
     }
   }
 
@@ -8096,6 +8172,10 @@ var usStates = ["Virginia"];
     if(projectedInput) projectedInput.value = '';
     var projectedMsg = document.getElementById('adminDetailProjectedMsg');
     if(projectedMsg) projectedMsg.textContent = '';
+    var bonusInput = document.getElementById('adminDetailBonusInput');
+    if(bonusInput) bonusInput.value = '';
+    var bonusMsg = document.getElementById('adminDetailBonusMsg');
+    if(bonusMsg) bonusMsg.textContent = '';
     loadAdminClubCashback(club.id);
     // The 4-payment plan: the switch, this club's plans, and what the club
     // is owed for missed payments.
@@ -8259,13 +8339,23 @@ var usStates = ["Virginia"];
             : 'Not set. Ask the club what it expects to collect in its first season.';
           projectedMsg.style.color = projected ? 'var(--ink-soft)' : 'var(--unpaid)';
         }
-        var clubLine = projected
+        var bonusSet = club.set_by_staff === true;
+        var bonusInput = document.getElementById('adminDetailBonusInput');
+        if(bonusInput) bonusInput.value = bonusSet ? (club.bonus_cents / 100) : '';
+        var bonusMsg = document.getElementById('adminDetailBonusMsg');
+        if(bonusMsg){
+          bonusMsg.textContent = bonusSet ? 'This amount is used in place of the worked-out one.'
+            : 'Leave empty to use the worked-out amount. Up to ' + fmtCashbackCents(club.cap_cents) + '.';
+          bonusMsg.style.color = 'var(--ink-soft)';
+        }
+        var clubLine = bonusSet ? 'Set by PlayFund for this club · up to ' + fmtCashbackCents(club.cap_cents)
+          : projected
           ? club.percent + '% of ' + fmtCashbackCents(club.projected_installment_cents) + ' projected installment dues, which is ' + club.installment_share_percent + '% of ' + fmtCashbackCents(club.projected_dues_cents) + ' projected dues · up to ' + fmtCashbackCents(club.cap_cents)
           : 'No projected dues set for this club, so no bonus is worked out yet.';
         var clubWaiting = (club.payouts_connected === true ? 'Payouts connected' : 'Payouts not connected') + ' · ' + (club.first_payment === true ? 'first family payment succeeded' : 'no family payment has succeeded yet');
         var clubSent = read && club.sent_cents >= 0;
         var clubPill = !read ? ['status-unpaid', 'Not checked']
-          : !projected ? ['status-unpaid', 'No projection']
+          : !projected && !bonusSet ? ['status-unpaid', 'No projection']
           : clubSent && club.sent_cents > 0 && !(club.left_cents > 0) ? ['status-paid', 'Sent']
           : club.ready === true ? ['status-paid', 'Ready']
           : ['status-unpaid', 'Not ready'];
@@ -8806,6 +8896,39 @@ var usStates = ["Virginia"];
           'Authorization': 'Bearer ' + adminSession
         },
         body: JSON.stringify({ projected_dues_cents: cents })
+      });
+      var data = await res.json();
+      if(!res.ok){ msg.textContent = data.error || 'Failed to save.'; msg.style.color = 'var(--unpaid)'; return; }
+      msg.textContent = 'Saved.'; msg.style.color = 'var(--paid)';
+      if(clubId === adminDetailClubId) loadAdminClubCashback(clubId);
+    } catch(e){ msg.textContent = 'Network error. Nothing was saved.'; msg.style.color = 'var(--unpaid)'; }
+  }
+
+  // A bonus amount for this one club. An empty box goes back to the
+  // worked-out amount.
+  async function saveClubBonusAmount(){
+    var input = document.getElementById('adminDetailBonusInput');
+    var msg   = document.getElementById('adminDetailBonusMsg');
+    if(!adminDetailClubId || !input || !msg) return;
+    var typedValue = String(input.value).trim();
+    var cents = null;
+    if(typedValue !== ''){
+      var dollars = parseFloat(typedValue);
+      cents = Math.round(dollars * 100);
+      if(isNaN(dollars) || !(cents > 0) || cents > 75000){
+        msg.textContent = 'Enter the bonus in dollars, between $1 and $750.'; msg.style.color = 'var(--unpaid)'; return;
+      }
+    }
+    var clubId = adminDetailClubId;
+    msg.textContent = 'Saving…'; msg.style.color = 'var(--ink-soft)';
+    try {
+      var res = await fetch(WORKER_URL + '/admin/clubs/' + clubId, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + adminSession
+        },
+        body: JSON.stringify({ founding_bonus_cents: cents })
       });
       var data = await res.json();
       if(!res.ok){ msg.textContent = data.error || 'Failed to save.'; msg.style.color = 'var(--unpaid)'; return; }

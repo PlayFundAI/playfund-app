@@ -1619,9 +1619,13 @@ test("plan confirmation: the plan's own schedule, and nothing about the installm
   assert.equal(p.byId("confirmTermsRemindMore").textContent, " You can pay early or change your card from that message.");
   assert.equal(p.app.state.athletes[0].paymentStatus, "plan");
 
-  // Installments keep their own line after the reminder promise.
+  assert.equal(p.byId("confirmTermsRemindLead").textContent, "We'll remind you 2 days before each payment.");
+
+  // Installments through the provider: the provider sends the reminders and
+  // changes the dates, so the page promises neither.
   p.app.recordAthletePayment("bnpl", null, row({ created_at: "2026-01-02T00:00:00Z" }));
-  assert.equal(p.byId("confirmTermsRemindMore").textContent, " You can update your card or move a date from that message.");
+  assert.equal(p.byId("confirmTermsRemindLead").textContent, "Klarna sends your payment reminders.");
+  assert.equal(p.byId("confirmTermsRemindMore").textContent, " To change a payment date or your card, use your Klarna account.");
 
   // Whatever the Worker sends for a plan is shown as text.
   const t = planPage();
@@ -2323,11 +2327,12 @@ test("the refund rule is on the plan agreement, at checkout and in the FAQ", () 
   assert.ok(family.includes("email admin@playfundai.com and we pass your request to your club"));
   assert.ok(family.includes("A refund goes back to the payment method you used."));
   const club = answer("How do refunds work?");
-  assert.ok(club.includes("If the family cancels before the team's season start date, PlayFund returns its fee on the refunded amount"));
-  assert.ok(club.includes("If the family cancels on or after the season start date, PlayFund keeps its fee"));
+  assert.ok(club.includes("Where a request falls within it, we handle it with the family and process the refund"));
+  assert.ok(club.includes("Anything outside it we pass to you to decide."));
+  assert.ok(club.includes("PlayFund keeps its fee on a refunded amount"));
   assert.ok(club.includes("comes out of your club's share"));
-  assert.ok(club.includes("The cancellation date is the day your club and PlayFund agree it."));
-  assert.ok(club.includes("A team with no season start date set counts as already started."));
+  // The fee is kept whenever the family cancels: no date changes it.
+  assert.ok(!/season start/i.test(club));
 
   // Nothing here takes away a family's right to dispute a charge, and
   // nothing is left to be worked out later.

@@ -1579,7 +1579,7 @@
       <div class="payout-hero-eyebrow">Your share of payments so far</div>
       <div class="payout-hero-amount" id="statCollected">$0</div>
       <div class="payout-hero-sub">
-        <b id="statFundedFraction">0/0</b> athletes paid &middot; <b id="rosterDuesAmt">$0</b> dues each
+        <b id="statFundedFraction">0/0</b> athletes funded &middot; <b id="rosterDuesAmt">$0</b> dues each
       </div>
       <div class="stat-bar"><div class="stat-bar-fill" id="statBarFill" style="width:0%"></div></div>
     </div>
@@ -5459,7 +5459,7 @@ var usStates = ["Virginia"];
         // is someone to send to.
         var athleteCount = (c.teams || []).reduce(function(n, t){ return n + ((t.athletes || []).length); }, 0);
         if(athleteCount === 0){
-          msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> Add a team and your athletes, then you can send families their payment links.';
+          msg.innerHTML = '✓ <b>You\'re ready to accept payments.</b> Add a team and your athletes. Each family is emailed its payment link when its athlete goes on the roster.';
           btn.style.display = 'none';
           return;
         }

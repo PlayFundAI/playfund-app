@@ -148,6 +148,9 @@
     feeBps:   (ON_LOCAL_SERVER || FROM_A_FILE) ? number('fee', 1000, 100, 2000, true) : 1000,
     athletes: number('athletes', 58, 3, 500),
     hold:     number('hold', 5200, 1000, 60000),
+    // A bonus amount set for this one club, in dollars, as staff can set it.
+    // Only on a local server or in the one-file build, like the rate.
+    bonus:    (ON_LOCAL_SERVER || FROM_A_FILE) ? number('bonus', 0, 1, 750, true) : 0,
     adminName:  text('admin', 'Dana Whitfield', 60),
     adminEmail: emailAddress('email', 'treasurer@example.com'),
     screen:     word('screen', /^[a-z0-9-]{1,40}$/),
@@ -511,6 +514,7 @@
   function authorizedClub() {
     var c = Object.assign({}, club);
     c.founding_bonus = foundingBonus();
+    if (cfg.bonus > 0 && c.founding_bonus) { c.founding_bonus.bonus_cents = cfg.bonus * 100; c.founding_bonus.set_by_staff = true; }
     c.teams = stage === 'new' ? newClubTeams() : teams.map(function (t) {
       return Object.assign({}, t, { dues: t.dues_cents / 100 });
     });

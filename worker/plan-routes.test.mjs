@@ -546,6 +546,7 @@ test("starting a plan stores it as pending with its four payments and the consen
   const { status, body } = await startPlan();
   assert.equal(status, 200);
   assert.equal(body.client_secret, "cs_1_secret");
+  assert.equal(body.checkout_session, "cs_1");
   assert.equal(db.payment_plans.length, 1);
   const plan = db.payment_plans[0];
   assert.deepEqual(

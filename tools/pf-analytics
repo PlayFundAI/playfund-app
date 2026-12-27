@@ -7,9 +7,16 @@
 # Events arrive from public/index.html and public/for-parents.html
 # (site_page_view, site_click) and from the app (screen_view and friends),
 # all via POST /events on the worker.
+#
+# Our own visits are left out, as they are in the weekly email: sessions on a
+# preview copy of the site, or opened with ?utm_source=playfund-test.
 set -e
 cd "${0:A:h:h}"
 DAYS="${1:-7}"
+NOT_OURS="and not exists (
+    select 1 from events o
+    where o.session_id = events.session_id
+      and (o.properties->>'preview' = 'true' or o.properties->>'source' = 'playfund-test'))"
 
 tools/pf-sql "
 select date_trunc('day', created_at)::date as day,
@@ -19,6 +26,7 @@ select date_trunc('day', created_at)::date as day,
 from events
 where event_name in ('site_page_view', 'site_click')
   and created_at > now() - interval '$DAYS days'
+  $NOT_OURS
 group by 1
 order by 1 desc;"
 
@@ -31,6 +39,7 @@ select properties->>'path' as page,
 from events
 where event_name = 'site_page_view'
   and created_at > now() - interval '$DAYS days'
+  $NOT_OURS
 group by 1
 order by views desc
 limit 20;"
@@ -44,6 +53,7 @@ select properties->>'label' as label,
 from events
 where event_name = 'site_click'
   and created_at > now() - interval '$DAYS days'
+  $NOT_OURS
 group by 1, 2
 order by clicks desc
 limit 20;"
@@ -51,11 +61,12 @@ limit 20;"
 echo
 echo "Where visitors came from, last $DAYS days"
 tools/pf-sql "
-select coalesce(properties->>'referrer', 'direct or unknown') as source,
+select coalesce(nullif(properties->>'source', ''), nullif(properties->>'referrer', ''), 'direct or unknown') as source,
        count(distinct session_id) as visitors
 from events
 where event_name = 'site_page_view'
   and created_at > now() - interval '$DAYS days'
+  $NOT_OURS
 group by 1
 order by visitors desc
 limit 20;"

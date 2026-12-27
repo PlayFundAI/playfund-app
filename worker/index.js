@@ -3,7 +3,7 @@ import { applicationFeeCents, PAYMENT_CHOICES, STRIPE_METHOD_FOR_CHOICE } from "
 import { DEFAULT_DEADLINE_DAYS_BEFORE_SEASON, BANK_CLEARING_DAYS } from "./timing-config.js";
 import { resolveDeadline, withTiming, todayInUS } from "./timing.js";
 import { CASHBACK_OFFER_VERSION, CASHBACK_LABEL, FAMILY_CASHBACK_CAP_CENTS, FOUNDING_CLUB_BONUS_CAP_CENTS, PROJECTED_DUES_MAX_CENTS } from "./cashback-config.js";
-import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
+import { familyCashbackOffer, foundingClubBonus, foundingClubBonusStatus, validProjectedDuesCents, validBonusSetCents, familyCashbackList, familyPaidElsewhereCents } from "./cashback.js";
 import { PLAN_PAYMENTS, PLAN_SPACING_DAYS, PLAN_MAX_AMOUNT_CENTS, PLAN_TOTAL_OUTSTANDING_CEILING_CENTS, PLAN_TERMS_VERSION, PLAN_SHORTFALL_LABEL, PLAN_ADVANCE_LABEL, PLAN_CHECKOUT_SECONDS, PLAN_STUCK_RUNS, PLAN_CONTACT_PERIOD_DAYS, PLAN_RUN_REQUEST_BUDGET_DEFAULT, PLAN_RUN_PLAN_RESERVE, PLAN_RUN_HISTORY_RESERVE, PLAN_RUN_ALERT_RESERVE, PLAN_DISPUTE_CLOSED_STATUSES, PLAN_MISSED_PAYMENT_BRANDS_BLOCKED } from "./plan-config.js";
 import { COMBINED_MIN_ATHLETES, COMBINED_MAX_ATHLETES, combinedAthleteIds, combinedMetadata, combinedEntries, sessionCoversAthlete, spreadAcrossRows, nameList, isUnpaidStatus } from "./combined.js";
 import { planSchedule, planAmountAllowed, advanceShares, installmentFeeCents, lastGraceDay, totalOutstandingCents, planOutstandingCents, planFitsUnderCeiling, installmentsToCharge, installmentsToRemind, installmentsToRetry, installmentsToReplay, installmentsToMarkMissed, redatedInstallments, laterToRedate, chargeDay, pendingHoldCents, secondNoticeDue, planStatusAfterPayment, clubShortfall, familyBlocked, familyContactTimes, contactAllowed, dateMoveCheck, heldBack, planRunPriority, neverRetryDecline, cardNotRetriedNote, cardChangedNote, disputeOpenNote, disputeClosedNote, disputeNote, disputedInstallments, planHeldForDispute } from "./plan.js";
@@ -311,6 +311,19 @@ async function clubProjectedDuesCents(env, clubId) {
   }
 }
 __name(clubProjectedDuesCents, "clubProjectedDuesCents");
+// The Founding Club Bonus PlayFund has set for this one club, in cents, or
+// null when the bonus is worked out from the projection as usual.
+async function clubBonusSetCents(env, clubId) {
+  try {
+    const res = await supabase(env, "GET", `/clubs?select=founding_bonus_cents&id=eq.${clubId}`);
+    const value = res.ok ? res.data?.[0]?.founding_bonus_cents : null;
+    return validBonusSetCents(value) ? value : null;
+  } catch (e) {
+    console.error(`Founding bonus: the set amount could not be read: ${e && e.message}`);
+    return null;
+  }
+}
+__name(clubBonusSetCents, "clubBonusSetCents");
 async function stripeV2(env, method, path, body) {
   const res = await fetch(`https://api.stripe.com/v2${path}`, {
     method,
@@ -966,6 +979,11 @@ async function sendApprovalEmail(env, club, team, athlete) {
         html
       })
     });
+    // Recorded so "send payment links" mails only the families still
+    // waiting for theirs, and never the same link twice.
+    if (athlete.id) {
+      await supabase(env, "PATCH", `/athletes?id=eq.${athlete.id}`, { payment_link_sent_at: new Date().toISOString() });
+    }
   } catch (e) {
     console.error("Approval email failed for", athlete.parent_email, e);
   }
@@ -2516,11 +2534,19 @@ __name(planCardLabel, "planCardLabel");
 // A payment is coming: sent two days before each automatic charge.
 // chargeOn is the day it will be charged: the due date, or later when this
 // reminder is going out late.
+// One line on PlayFund Cash for a plan reminder. Empty when the offer is off.
+function planCashbackParagraph() {
+  const offer = familyCashbackOffer();
+  if (!offer) return "";
+  return planEmailParagraph(`PlayFund Cash: this registration earns your family ${offer.percent}% back, up to ${planMoney(offer.cap_cents)} per family. We send it after the season starts.`);
+}
+__name(planCashbackParagraph, "planCashbackParagraph");
 async function sendPlanReminderEmail(env, ctx, inst, chargeOn) {
   const { plan, athlete, club } = ctx;
   const card = await planCardLabel(env, plan);
   const date = planDate(chargeOn || inst.due_date);
   const body = `${planEmailParagraph(`This is payment ${inst.number} of ${PLAN_PAYMENTS} on ${athlete.name}'s payment plan with ${club.name}. It will be charged automatically to ${card ? "your " + card : "the card we have for you"}. There is nothing you need to do.`)}
+      ${planCashbackParagraph()}
       ${planEmailParagraph("Want to pay sooner, or use a different card? You can do either here.")}
       ${planEmailButtons(await planPayLink(env, plan, inst.number), "Pay now", await planCardLink(env, plan))}`;
   return sendPlanEmail(env, ctx, `Upcoming payment on your payment plan with ${club.name}`,
@@ -5205,6 +5231,15 @@ var index_default = {
         }
         updateData.projected_dues_cents = body.projected_dues_cents;
       }
+      // A bonus amount PlayFund sets for this one club, in place of the
+      // worked-out one. No larger than the cap. Null goes back to the
+      // worked-out amount.
+      if (body.founding_bonus_cents !== void 0) {
+        if (body.founding_bonus_cents !== null && !validBonusSetCents(body.founding_bonus_cents)) {
+          return err(`founding_bonus_cents must be a whole number of cents between 1 and ${FOUNDING_CLUB_BONUS_CAP_CENTS}, or null`);
+        }
+        updateData.founding_bonus_cents = body.founding_bonus_cents;
+      }
       // The four-payment plan, on or off for this club. Staff turn it on
       // once the club has agreed to the plan terms.
       if (body.playfund_plan_enabled !== void 0) {
@@ -5404,7 +5439,8 @@ var index_default = {
         payments,
         adjustments,
         payouts_connected: state ? state.payouts_connected : false,
-        sent_cents: state ? state.club_sent_cents : void 0
+        sent_cents: state ? state.club_sent_cents : void 0,
+        set_cents: await clubBonusSetCents(env, clubId)
       });
       // What the club typed when it signed up: athletes times dues each. It
       // is the club's own rough figure, shown to staff as a starting point
@@ -5721,7 +5757,7 @@ var index_default = {
         const athletesRes = await supabase(
           env,
           "GET",
-          `/athletes?team_id=in.(${teamIds.join(",")})&select=id,name,team_id,payment_status,payment_method,approval_status,parent_email,enrolled_at,bank_pending_at&order=name.asc`
+          `/athletes?team_id=in.(${teamIds.join(",")})&select=id,name,team_id,payment_status,payment_method,approval_status,parent_email,enrolled_at,bank_pending_at,payment_link_sent_at&order=name.asc`
         );
         athletes = athletesRes.data || [];
       }
@@ -5763,7 +5799,7 @@ var index_default = {
       // The club's Founding Club Bonus, worked out from the dues it expects
       // to collect in its first season. Whether it has been sent is not
       // read here: the processor holds that, and the staff list reads it.
-      const foundingBonus = foundingClubBonus(await clubProjectedDuesCents(env, club.id));
+      const foundingBonus = foundingClubBonus(await clubProjectedDuesCents(env, club.id), await clubBonusSetCents(env, club.id));
       return json({
         club: {
           ...club,
@@ -6213,21 +6249,25 @@ var index_default = {
       const teamsRes = await supabase(env, "GET", `/teams?club_id=eq.${clubId}&active=eq.true&select=id,name,dues_cents,fees`);
       const teams = teamsRes.data || [];
       let sent = 0;
+      let alreadySent = 0;
       const skipped = [];
       for (const team of teams) {
         const athRes = await supabase(
           env,
           "GET",
-          `/athletes?team_id=eq.${team.id}&approval_status=eq.approved&select=id,name,parent_email,payment_status,bank_pending_at&or=(payment_status.eq.unpaid,payment_status.is.null)`
+          `/athletes?team_id=eq.${team.id}&approval_status=eq.approved&select=id,name,parent_email,payment_status,bank_pending_at,payment_link_sent_at&or=(payment_status.eq.unpaid,payment_status.is.null)`
         );
         for (const athlete of athRes.data || []) {
           if (bankClearing(athlete)) continue;
           if (!athlete.parent_email) { skipped.push(athlete.name); continue; }
+          // A family that already has its link is not mailed again here.
+          // The reminder button on a roster is how a club nudges them.
+          if (athlete.payment_link_sent_at) { alreadySent++; continue; }
           await sendApprovalEmail(env, club, team, athlete);
           sent++;
         }
       }
-      return json({ success: true, sent, skipped });
+      return json({ success: true, sent, skipped, already_sent: alreadySent });
     }
     if (method === "POST" && path === "/team") {
       const authHeader = request.headers.get("Authorization") || "";

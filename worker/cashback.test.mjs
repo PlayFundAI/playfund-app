@@ -742,3 +742,22 @@ test("each family carries a send-by date 150 days after the payment it is sent a
   assert.equal(by["undated@example.invalid"].send_by_passed, false);
   assert.equal(by["undated@example.invalid"].season_after_send_by, false);
 });
+
+test("an amount PlayFund sets for one club replaces the worked-out bonus, up to the cap", () => {
+  const set = foundingClubBonus(2550000, 25500);
+  assert.equal(set.bonus_cents, 25500);
+  assert.equal(set.set_by_staff, true);
+  // With no projection at all, the set amount still stands.
+  assert.equal(foundingClubBonus(null, 25500).bonus_cents, 25500);
+  // Above the cap, zero, a fraction or nothing: the worked-out amount.
+  for (const bad of [75001, 0, -5, 10.5, null, undefined, "255"]) {
+    const worked = foundingClubBonus(2550000, bad);
+    assert.equal(worked.bonus_cents, 5100);
+    assert.equal(worked.set_by_staff, undefined);
+  }
+  assert.equal(foundingClubBonus(2550000, 75000).bonus_cents, 75000);
+  // The status carries it through, and it is ready under the same conditions.
+  const status = foundingClubBonusStatus(null, { set_cents: 25500, payouts_connected: true, payments: [{ status: "succeeded", amount_cents: 5000 }] });
+  assert.equal(status.bonus_cents, 25500);
+  assert.equal(status.ready, true);
+});

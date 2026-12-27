@@ -154,14 +154,12 @@ test("the Terms give the refund rule, and the plan's sections follow it", () => 
   const refunds = words(terms.slice(start, terms.indexOf("<h2", start + 4)));
   for (const said of [
     "follows the club's own cancellation and refund policy",
-    "Your club decides",
+    "The club gives PlayFund its policy when it starts.",
+    "Where a request falls within that policy, PlayFund handles it with the family and processes the refund.",
     "emails admin@playfundai.com and we pass the request to the club",
     "A refund goes back to the payment method the family used.",
-    "If the family cancels before the team's season start date, PlayFund returns its service fee on the refunded amount",
-    "If the family cancels on or after the team's season start date, PlayFund keeps its service fee",
+    "PlayFund keeps its service fee on a refunded amount, whenever the family cancels.",
     "comes out of the club's share",
-    "The cancellation date is the day the club and PlayFund agree the cancellation.",
-    "A team with no season start date set is treated as already started, so PlayFund keeps its service fee.",
     "Cancelling a 4-payment plan stops the automatic charges still to come.",
     "Payments not yet made are no longer owed once the club agrees that the athlete has left.",
     // What was there before still stands.

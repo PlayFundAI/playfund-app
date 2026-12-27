@@ -71,10 +71,29 @@ export function validProjectedDuesCents(n) {
 //
 // With no projection set the amounts are zero and projected_dues_cents is
 // null. Returns null when the offer is off.
-export function foundingClubBonus(projectedDuesCents) {
+//
+// setCents: an amount PlayFund has set for this one club, in place of the
+// worked-out one. It is used only when it is a whole number of cents above
+// zero and no larger than the cap. set_by_staff then says so, because the
+// percentage no longer describes the amount.
+export function validBonusSetCents(n) {
+  return Number.isInteger(n) && n > 0 && n <= FOUNDING_CLUB_BONUS_CAP_CENTS;
+}
+export function foundingClubBonus(projectedDuesCents, setCents) {
   if (!(FOUNDING_CLUB_BONUS_PERCENT > 0)) return null;
   const projected = validProjectedDuesCents(projectedDuesCents) ? projectedDuesCents : null;
   const installment = projected ? percentOf(projected, FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE) : 0;
+  if (validBonusSetCents(setCents)) {
+    return {
+      percent: Math.round(FOUNDING_CLUB_BONUS_PERCENT * 1e4) / 100,
+      installment_share_percent: Math.round(FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE * 1e4) / 100,
+      cap_cents: FOUNDING_CLUB_BONUS_CAP_CENTS,
+      projected_dues_cents: projected,
+      projected_installment_cents: installment,
+      bonus_cents: setCents,
+      set_by_staff: true
+    };
+  }
   return {
     percent: Math.round(FOUNDING_CLUB_BONUS_PERCENT * 1e4) / 100,
     installment_share_percent: Math.round(FOUNDING_CLUB_BONUS_INSTALLMENT_SHARE * 1e4) / 100,
@@ -98,7 +117,7 @@ export function foundingClubBonus(projectedDuesCents) {
 // options.adjustments: see the top of this file.
 // options.sent_cents: what has already been sent to the club, when known.
 export function foundingClubBonusStatus(projectedDuesCents, options = {}) {
-  const bonus = foundingClubBonus(projectedDuesCents);
+  const bonus = foundingClubBonus(projectedDuesCents, options.set_cents);
   if (!bonus) return null;
   const firstPayment = (options.payments || []).some(
     (p) => p && p.status === "succeeded" && countedCents(p, options.adjustments) > 0

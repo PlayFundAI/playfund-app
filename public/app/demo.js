@@ -1186,6 +1186,11 @@
     '.pfd-nav button{width:30px;height:26px;border:1px solid rgba(255,255,255,.28);border-radius:7px;background:transparent;' +
       'color:#fff;font:700 14px/1 Inter,sans-serif;cursor:pointer;padding:0}' +
     '.pfd-nav button:disabled{opacity:.3;cursor:default}' +
+    '.pfd-menu{max-height:66vh;overflow:auto;margin:0 -4px 9px;padding:6px 0;' +
+      'border-top:1px solid rgba(255,255,255,.14);border-bottom:1px solid rgba(255,255,255,.14)}' +
+    '.pfd-menu button{display:block;width:100%;text-align:left;border:0;border-radius:7px;background:transparent;' +
+      'color:#fff;font:500 13px/1.3 Inter,sans-serif;padding:7px 8px;cursor:pointer}' +
+    '.pfd-menu button:hover,.pfd-menu button.is-on{background:rgba(255,255,255,.13)}' +
     '.pfd-say{font-size:14.5px;font-weight:700;line-height:1.4}' +
     '.pfd-guide.is-full .pfd-say{line-height:1.45;margin-bottom:8px}' +
     '.pfd-guide.is-full .pfd-top{margin-bottom:9px}' +
@@ -1569,6 +1574,7 @@
     // ── A. The club sets itself up ────────────────────────────────────────
     {
       screen: 'club-register-1',
+      section: 'Club set-up',
       say: 'Set-up starts with one short form about your season.',
       note: 'No account and no card are needed to start.',
       doing: 'The club registration form, filled in for ' + cfg.clubName + '.',
@@ -1633,6 +1639,7 @@
     },
     {
       screen: 'club-overview',
+      section: 'Bank connection',
       say: 'A new club’s dashboard asks for one thing first: its bank.',
       note: 'That is where the club’s payouts land.',
       doing: 'The dashboard of a club that has just registered.',
@@ -1665,6 +1672,7 @@
     // ── B. A team, and what its dues consist of ───────────────────────────
     {
       screen: 'add-team',
+      section: 'Team and dues',
       say: 'Next the club adds a team, its season dates and its deadline.',
       note: 'Payment reminders to families are scheduled from the deadline.',
       doing: 'The add team form, filled in for 14U Select.',
@@ -1684,6 +1692,7 @@
     // ── C. The roster ─────────────────────────────────────────────────────
     {
       screen: 'add-athlete-admin',
+      section: 'Roster',
       say: 'Add athletes one at a time, each with a parent email.',
       note: '',
       doing: 'The add athlete form, filled in for Marcus Bell.',
@@ -1733,6 +1742,7 @@
     {
       screen: 'roster',
       core: true,
+      section: 'Email to families',
       say: 'This is the email each family gets.',
       note: 'The real email, shown with a made-up family. The demo sends nothing.',
       doing: 'A stand-in for a family’s inbox, with the payment link email.',
@@ -1750,6 +1760,7 @@
     {
       screen: 'athlete-detail',
       core: true,
+      section: 'Family payment screen',
       say: 'The link opens the family’s payment screen. Parents need no account.',
       note: '',
       doing: 'Marcus Bell’s link, as the family opens it.',
@@ -1766,6 +1777,7 @@
     {
       screen: 'athlete-detail',
       core: true,
+      section: 'Cash back',
       say: 'Families earn 1% cash back on eligible youth sports registration payments.',
       note: 'Up to $10 per family, however they pay. The amount shows under the price.',
       doing: 'The PlayFund Cash line under the price.',
@@ -1774,6 +1786,7 @@
     },
     {
       screen: 'combined-plan',
+      section: 'Two children',
       say: 'A family with two children sees both in one place.',
       note: 'They can pay for both together, in one payment.',
       doing: 'The Bell family’s two athletes.',
@@ -1785,6 +1798,7 @@
     {
       screen: 'embedded-checkout',
       core: true,
+      section: 'Ways to pay',
       say: 'Families can pay in full or in installments.',
       note: 'Commonly 4 interest-free payments, if approved. Installments are subject to approval by our payment partner.',
       doing: 'A stand-in for the payment sheet. No card is charged.',
@@ -1817,6 +1831,7 @@
     {
       screen: 'club-overview',
       core: true,
+      section: 'Club payout',
       say: 'Mid-season, one number first: the club’s payout.',
       note: 'Under it, how many athletes are funded and the season’s dues. Funded means the club has its money for that athlete.',
       doing: 'The same club’s dashboard, part of the way through its season.',
@@ -1830,6 +1845,7 @@
     {
       screen: 'club-overview',
       core: true,
+      section: 'Who has paid',
       say: 'Then who has paid and who has not.',
       note: 'Three rows: funded, still deciding, and needs another option.',
       doing: 'The three rows under the payout.',
@@ -1843,6 +1859,7 @@
     },
     {
       screen: 'club-overview',
+      section: 'Founding Club Bonus',
       say: 'Founding clubs get a bonus at the start of their first season.',
       note: 'The bonus is up to $750.',
       doing: 'The Founding Club Bonus line under the payout.',
@@ -1856,6 +1873,7 @@
     },
     {
       screen: 'club-overview',
+      section: 'Parent adds a child',
       say: 'A parent can add their own child. The club approves first.',
       note: 'No payment can be collected until the club confirms the athlete is on the roster.',
       doing: 'An athlete a parent added, waiting for the club.',
@@ -1870,6 +1888,7 @@
     {
       screen: 'roster',
       core: true,
+      section: 'Team roster and reminders',
       say: 'Each team has a roster with every athlete’s payment status.',
       note: '',
       doing: 'The 14U Select roster.',
@@ -1897,6 +1916,7 @@
     },
     {
       screen: 'invite-admin',
+      section: 'Coaches',
       say: 'The club can invite a coach to look after one team.',
       note: 'The coach gets an email to set a password, and sees that team’s roster.',
       doing: 'The invite form, reached from a team’s roster.',
@@ -1912,6 +1932,7 @@
     // ── A family that is not approved, and the club's plan ────────────────
     {
       screen: 'decline',
+      section: 'Not approved: 4-payment plan',
       say: 'If a family is not approved, they still have options.',
       note: 'They can pay in 4 payments on the club\u2019s plan, pay in full, or pay the club directly.',
       doing: 'What a family sees when it is not approved.',
@@ -1962,18 +1983,29 @@
     },
     {
       screen: 'faq',
+      section: 'FAQ',
       say: 'The app’s FAQ answers the questions families and clubs ask.',
       note: '',
       doing: 'The “How it works” screen.',
       go: function () { window.showScreen('faq'); window.scrollTo(0, 0); }
     }
   ];
+  // A step belongs to the section named on it, or on the nearest step before
+  // it. The section guide lists where each section starts in this build, so
+  // a short build lists only the sections it still has.
+  var inSection = '';
+  steps.forEach(function (s) { if (s.section) inSection = s.section; else s.section = inSection; });
   if (cfg.short) steps = steps.filter(function (s) { return s.core === true; });
+  var sections = [];
+  steps.forEach(function (s, i) {
+    if (!sections.length || sections[sections.length - 1].title !== s.section) sections.push({ title: s.section, at: i });
+  });
 
   var idx = -1;
   var guideEl = null;
   var ringEl = null;
   var minimised = false;
+  var menuOpen = false;
   var full = cfg.guideFull;
 
   function clearRing() {
@@ -2002,6 +2034,7 @@
       '<div class="pfd-top">' +
         '<div class="pfd-step">' + (full ? 'Step ' : '') + n + ' of ' + steps.length + '</div>' +
         '<div class="pfd-nav">' +
+          '<button type="button" data-pfd="menu" aria-label="Sections" aria-expanded="' + (menuOpen ? 'true' : 'false') + '">☰</button>' +
           '<button type="button" data-pfd="prev" aria-label="Back"' + (n <= 1 ? ' disabled' : '') + '>←</button>' +
           '<button type="button" data-pfd="next" aria-label="Next"' + (n >= steps.length ? ' disabled' : '') + '>→</button>' +
         '</div>' +
@@ -2011,9 +2044,25 @@
         ? '<div class="pfd-note"></div>' +
           '<div class="pfd-do"></div>' +
           '<div class="pfd-bar"><i style="width:' + Math.round(n / steps.length * 100) + '%"></i></div>' +
-          '<div class="pfd-keys">→ next · ← back · R reset · G hide · I less</div>'
+          '<div class="pfd-keys">→ next · ← back · S sections · R reset · G hide · I less</div>'
         : '');
-    guideEl.querySelector('.pfd-say').textContent = s.say;
+    var sayEl = guideEl.querySelector('.pfd-say');
+    sayEl.textContent = s.say;
+    // The section guide: closed until the presenter asks for it, with the
+    // button or the S key. Choosing a section goes to its first step.
+    if (menuOpen) {
+      var menu = document.createElement('div');
+      menu.className = 'pfd-menu';
+      sections.forEach(function (sec) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('data-pfd-sec', String(sec.at));
+        b.textContent = sec.title;
+        if (sec.title === s.section) b.className = 'is-on';
+        menu.appendChild(b);
+      });
+      guideEl.insertBefore(menu, sayEl);
+    }
     if (!full) return;
     var noteEl = guideEl.querySelector('.pfd-note');
     noteEl.textContent = s.note || '';
@@ -2024,6 +2073,7 @@
   function goTo(i) {
     if (i < 0 || i >= steps.length) return;
     idx = i;
+    menuOpen = false;
     clearRing();
     var s = steps[i];
     // Whatever the last step left over the app is put away first: the email
@@ -2076,9 +2126,14 @@
     // Back and next on the panel itself, for a presenter with no keyboard
     // to hand. The panel is redrawn at each step, so the click is caught here.
     guideEl.addEventListener('click', function (e) {
+      var sec = e.target && e.target.closest ? e.target.closest('[data-pfd-sec]') : null;
+      if (sec) { goTo(parseInt(sec.getAttribute('data-pfd-sec'), 10)); return; }
       var b = e.target && e.target.closest ? e.target.closest('[data-pfd]') : null;
       if (!b || b.disabled) return;
-      if (b.getAttribute('data-pfd') === 'next') next(); else prev();
+      var what = b.getAttribute('data-pfd');
+      if (what === 'menu') { menuOpen = !menuOpen; render(); }
+      else if (what === 'next') next();
+      else prev();
     });
 
     document.addEventListener('keydown', function (e) {
@@ -2090,7 +2145,9 @@
       if (e.key === 'ArrowRight' || (e.key === ' ' && !onControl)) { e.preventDefault(); next(); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); prev(); }
       else if (e.key === 'r' || e.key === 'R') { reset(); }
-      else if (e.key === 'g' || e.key === 'G') { minimised = !minimised; render(); }
+      else if (e.key === 'g' || e.key === 'G') { minimised = !minimised; menuOpen = false; render(); }
+      else if (e.key === 's' || e.key === 'S') { menuOpen = !menuOpen; minimised = false; render(); }
+      else if (e.key === 'Escape' && menuOpen) { menuOpen = false; render(); }
       else if (e.key === 'i' || e.key === 'I') { full = !full; minimised = false; render(); }
       else if (/^[1-9]$/.test(e.key)) { goTo(parseInt(e.key, 10) - 1); }
     });

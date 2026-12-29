@@ -7,7 +7,10 @@
     "dev": "npm run sync-css && remotion studio",
     "sync-css": "node scripts/sync-app-css.mjs",
     "vo": "node scripts/make-vo.mjs",
+    "vo:walkthrough": "VO_SET=walkthrough node scripts/make-vo.mjs",
+    "render:walkthrough": "remotion render Walkthrough out/walkthrough.mp4",
     "timeline": "node scripts/show-timeline.mjs",
+    "timeline:walkthrough": "node scripts/show-walkthrough.mjs",
     "render": "npm run sync-css && remotion render Main out/playfund-pilot.mp4",
     "render-hero": "npm run sync-css && remotion render HeroLoop out/hero-loop.mp4",
     "still": "npm run sync-css && remotion still Main out/frame.png --frame=600"

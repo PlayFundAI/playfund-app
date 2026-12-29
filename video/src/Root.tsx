@@ -3,6 +3,8 @@ import {Composition} from 'remotion';
 import {FPS, sec, totalFrames} from './script';
 import {Main} from './Main';
 import {Act2Payout} from './beats/Act2Payout';
+import {Walkthrough} from './Walkthrough';
+import {wtTotalFrames} from './walkthrough-script';
 
 export const RemotionRoot: React.FC = () => {
   return (
@@ -23,6 +25,16 @@ export const RemotionRoot: React.FC = () => {
         id="HeroLoop"
         component={Act2Payout}
         durationInFrames={sec(8)}
+        fps={FPS}
+        width={1920}
+        height={1080}
+      />
+
+      {/* The narrated walk-through of the app in demo mode. */}
+      <Composition
+        id="Walkthrough"
+        component={Walkthrough}
+        durationInFrames={wtTotalFrames}
         fps={FPS}
         width={1920}
         height={1080}

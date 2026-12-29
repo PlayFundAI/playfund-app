@@ -2,3 +2,7 @@ node_modules/
 out/
 # Generated from ../public/app/index.html by scripts/sync-app-css.mjs
 src/app-css.ts
+# Screenshot sets for the walk-through other than the made-up club.
+public/walkthrough/*
+!public/walkthrough/default/
+!public/walkthrough/vo/

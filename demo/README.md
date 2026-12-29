@@ -20,7 +20,7 @@ http://localhost:4173/app/?demo=1&guide=1
 Start the server with `demo/serve.json` as shown. It keeps every address
 exactly as typed, so the `demo` part of the address always reaches the page.
 
-With `&guide=1` a panel in the corner walks through thirty-five steps, one
+With `&guide=1` a panel in the corner walks through thirty-three steps, one
 season in order:
 
 1. The club sets itself up: the registration form, the email link and
@@ -69,6 +69,7 @@ node demo/emails.mjs --write
 | `R` | Start again |
 | `G` | Hide or show the panel |
 | `1` to `9` | Jump to one of the first nine steps |
+| `S` | Open or close the section guide, a list of the sections to jump to. The ☰ button on the panel does the same |
 | `I` | Show or hide each step's longer lines |
 
 The panel shows the step number, one line and back and next arrows, which

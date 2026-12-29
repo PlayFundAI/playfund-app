@@ -49,7 +49,7 @@ async function checkout(requestBody, { duesCents = 65000, club = {}, stripeReply
     [`${DB}/clubs`, () => ({ data: [{ id: "club_1", name: "Test Club", code: "TEST123", stripe_account_id: "acct_placeholder", fee_bps: 800, fee_agreed_at: "2026-01-01T00:00:00Z", ...club }] })],
     [SESSIONS, ({ body }) => {
       sent = Object.fromEntries(new URLSearchParams(body));
-      return stripeReply || { data: { client_secret: "cs_placeholder_secret" } };
+      return stripeReply || { data: { id: "cs_placeholder", client_secret: "cs_placeholder_secret" } };
     }]
   ];
   const res = await worker.fetch(
@@ -82,6 +82,7 @@ test("card: card configuration with bank shut out, and the card fee", async () =
 
   assert.equal(status, 200);
   assert.equal(body.client_secret, "cs_placeholder_secret");
+  assert.equal(body.checkout_session, "cs_placeholder");
   assert.equal(sent.payment_method_configuration, "pmc_placeholder");
   assert.equal(sent["excluded_payment_method_types[0]"], "us_bank_account");
   assert.equal(Object.keys(sent).some((k) => k.startsWith("payment_method_types")), false);

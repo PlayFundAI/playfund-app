@@ -491,6 +491,27 @@ async function resendSend(env, opts) {
 }
 __name(resendSend, "resendSend");
 
+// Where a visit came from, as the page reports it: the utm labels on the link
+// that was followed, or the name of the referring site. Only short labels are
+// kept. Anything else is dropped, so an address or a phone number that ended up
+// in a link never reaches the events table.
+function visitSource(given) {
+  const label = (v) => {
+    const s = typeof v === "string" ? v.trim().toLowerCase().replace(/\s+/g, "-") : "";
+    return /^[a-z0-9][a-z0-9._-]{0,59}$/.test(s) && !/^[\d.-]{7,15}$/.test(s) ? s : null;
+  };
+  const from = given && typeof given === "object" ? given : {};
+  return { source: label(from.source), medium: label(from.medium), campaign: label(from.campaign) };
+}
+__name(visitSource, "visitSource");
+
+// Whether an inquiry was sent from one of our own addresses. The address
+// itself is not recorded.
+function fromUs(email) {
+  return /@playfundai\.com$/i.test(String(email || "").trim());
+}
+__name(fromUs, "fromUs");
+
 function unsubscribeLink(env, email) {
   const workerUrl = env.WORKER_URL || "https://playfund-worker.playfund.workers.dev";
   return signUnsubscribe(email, env.UNSUBSCRIBE_SECRET || "").then(
@@ -1460,7 +1481,7 @@ __name(runScheduledReminders, "runScheduledReminders");
 // demand through POST /admin/send-weekly-metrics.
 //
 // The counting happens in Postgres (weekly_metrics, see
-// migrations/2026-10-23-weekly-metrics.sql) because the worker reaches
+// migrations/2026-12-27-weekly-metrics-test-and-customer.sql) because the worker reaches
 // Supabase through PostgREST, which cannot GROUP BY. This file only formats
 // what comes back.
 // ---------------------------------------------------------------------------
@@ -1547,11 +1568,45 @@ function buildWeeklyMetricsHtml(data) {
     metricNum(r.clicked),
     n(r.bounced) > 0 ? `<span style="color:#B42318;">${metricNum(r.bounced)}</span>` : "0"
   ]);
-  const appRows = app.map((r) => [esc(r.event_name), metricNum(r.n), metricNum(r.prev_n)]);
+
+  // Customers and our own testing apart. The database started telling them
+  // apart with migrations/2026-12-27-weekly-metrics-test-and-customer.sql.
+  // Until that is applied the counts are everyone together, and the email
+  // says so.
+  const split = Array.isArray(data.payments);
+  const INQUIRY_EVENTS = ["site_contact_submitted", "parent_request_submitted", "club_registered"];
+  const appRows = split
+    ? app.filter((r) => !INQUIRY_EVENTS.includes(r.event_name))
+        .map((r) => [esc(r.event_name), metricNum(r.customer), metricNum(r.test), metricNum(r.unknown), metricNum(r.prev_customer)])
+    : app.map((r) => [esc(r.event_name), metricNum(r.n), metricNum(r.prev_n)]);
+  const PAYMENT_LABELS = { settled: "Settled", refunded: "Settled, then refunded", clearing: "Bank payment clearing now", failed: "Failed" };
+  const payRows = split
+    ? data.payments.map((r) => [esc(PAYMENT_LABELS[r.state] || r.state), metricNum(r.customer), metricNum(r.test), metricNum(r.unknown), r.state === "clearing" ? "" : metricNum(r.prev_customer)])
+    : [];
+  const inquiries = data.inquiries || {};
+  const INQUIRY_LABELS = { parent: "Parent requests", club: "Club inquiries", club_signup: "Club sign-ups" };
+  const inquiryRows = (inquiries.totals || []).map((r) => [esc(INQUIRY_LABELS[r.kind] || r.kind), metricNum(r.customer), metricNum(r.test), metricNum(r.prev_customer)]);
+  const inquirySourceRows = (inquiries.sources || []).map((r) => [esc(INQUIRY_LABELS[r.kind] || r.kind), esc(r.source), esc(r.campaign || ""), metricNum(r.n)]);
+  if (split) {
+    notes.unshift(
+      "Test is anything at a club marked as a test club, any session with a staff sign-in, a preview copy of the site, or a visit opened with ?utm_source=playfund-test. No club means the session never reached a club, so it is not counted as a customer.",
+      "Settled is what the payment processor reported as paid. checkout_completed and checkout_bank_submitted only mean the parent finished the payment page."
+    );
+    if (n(data.test_clubs) === 0) notes.unshift("No club is marked as a test club, so testing at a club is being counted as customers.");
+  } else {
+    notes.unshift("Our own testing is included in every number here. The database change that tells it apart has not been applied.");
+  }
 
   return `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;max-width:600px;color:#374151;">
   <p style="margin:0 0 2px;font-size:19px;color:#004643;font-weight:600;">PlayFund weekly metrics</p>
   <p style="margin:0 0 4px;font-size:13px;color:#6B7280;">${esc(metricDate(period.start))} to ${esc(metricDate(period.end))}, against the ${n(period.days)} days before it.</p>
+
+  ${split ? `${heading("Payments")}
+  ${table(["State", "Customers", "Test", "No club", "Customers, week before"], payRows, "No payments this week.")}
+  ${heading("Inquiries")}
+  ${table(["Type", "Customers", "Test", "Customers, week before"], inquiryRows, "No inquiries this week.")}
+  <p style="margin:0 0 6px;font-size:13px;color:#6B7280;">Where inquiries came from</p>
+  ${table(["Type", "Source", "Campaign", "Inquiries"], inquirySourceRows, "No inquiries this week.")}` : ""}
 
   ${heading("Website")}
   ${tiles([
@@ -1559,6 +1614,7 @@ function buildWeeklyMetricsHtml(data) {
     tile("Page views", sNow.page_views, sPrev.page_views),
     tile("Clicks", sNow.clicks, sPrev.clicks)
   ])}
+  ${split ? `<p style="margin:6px 0 0;font-size:13px;color:#6B7280;">Our own visits left out: ${metricNum(sNow.test_visitors)}.</p>` : ""}
   <p style="margin:14px 0 6px;font-size:13px;color:#6B7280;">Pages</p>
   ${table(["Page", "Views", "Visitors"], siteRows, "No page views this week.")}
   <p style="margin:0 0 6px;font-size:13px;color:#6B7280;">Clicks</p>
@@ -1582,7 +1638,7 @@ function buildWeeklyMetricsHtml(data) {
   ${table(["Type", "Sent", "Unique opens", "Clicked", "Bounced"], kindRows, "No email activity this week.")}
 
   ${heading("Product")}
-  ${table(["Event", "This week", "Week before"], appRows, "No product events this week.")}
+  ${table(split ? ["Event", "Customers", "Test", "No club", "Customers, week before"] : ["Event", "This week", "Week before"], appRows, "No product events this week.")}
 
   <div style="margin:26px 0 0;padding:14px;border-radius:8px;background:#F9FAFB;">
     ${notes.map((t) => `<p style="margin:0 0 8px;font-size:12px;color:#6B7280;line-height:1.5;">${esc(t)}</p>`).join("")}
@@ -2893,7 +2949,7 @@ async function startPlan(request, env, athleteId) {
     return err("We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.", 502);
   }
   if (!(await keepSession(env, first, sessionRes.data.id))) return failed();
-  return json({ client_secret: sessionRes.data.client_secret, plan: planForPage(plan, installments) });
+  return json({ client_secret: sessionRes.data.client_secret, checkout_session: sessionRes.data.id, plan: planForPage(plan, installments) });
 }
 __name(startPlan, "startPlan");
 
@@ -3041,7 +3097,7 @@ async function startCombinedCheckout(request, env) {
     }
     return err("We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.", 502);
   }
-  return json({ client_secret: sessionRes.data.client_secret, total_cents: totalCents });
+  return json({ client_secret: sessionRes.data.client_secret, checkout_session: sessionRes.data.id, total_cents: totalCents });
 }
 __name(startCombinedCheckout, "startCombinedCheckout");
 
@@ -4788,6 +4844,11 @@ var index_default = {
       // Caps so a loop on a public page cannot write unbounded rows.
       if (Object.keys(props).length > 20) props = { _truncated: "too many keys" };
       if (JSON.stringify(props).length > 2000) props = { _truncated: "payload too large" };
+      // Decided here and never taken from the page. A preview copy of the
+      // site is only ever opened by us.
+      const { preview: _preview, from_us: _fromUs, ...sent } = props;
+      props = isPreview ? { ...sent, preview: true } : sent;
+      if ("source" in props || "medium" in props || "campaign" in props) props = { ...props, ...visitSource(props) };
 
       const res = await supabase(env, "POST", "/events", {
         event_name,
@@ -5950,7 +6011,7 @@ var index_default = {
       }
       await supabase(env, "POST", "/events", {
         event_name: "site_contact_submitted",
-        properties: { club }
+        properties: { club, ...visitSource(body.source), from_us: fromUs(email) }
       });
       return json({ success: true }, 201);
     }
@@ -6051,7 +6112,7 @@ var index_default = {
       // are what we need to measure, and this table is not the place for either.
       await supabase(env, "POST", "/events", {
         event_name: "parent_request_submitted",
-        properties: { club, sport, offer_version: offerVersion }
+        properties: { club, sport, offer_version: offerVersion, ...visitSource(body.source), from_us: fromUs(email) }
       });
       return json({ success: true }, 201);
     }
@@ -6212,6 +6273,13 @@ var index_default = {
         sendClubWelcomeEmail(env, club, inviteUrl),
         sendInternalClubAlert(env, club, inviteError)
       ]);
+      // Counted here, once the club is on record, and not by the page.
+      const counted = await supabase(env, "POST", "/events", {
+        event_name: "club_registered",
+        club_id: club.id,
+        properties: { ...visitSource(body.source), from_us: fromUs(typed.admin_email) }
+      }).catch((e) => ({ ok: false, status: 0, data: String(e) }));
+      if (!counted.ok) console.error(`Could not record club_registered: ${counted.status}`);
       // The reply names its fields one by one. The setup link goes to the admin
       // mailbox and is not repeated here, and a failed link is reported in the
       // internal alert above.
@@ -6702,7 +6770,7 @@ var index_default = {
         }
         return err("We couldn't start checkout just now. Nothing has been charged. Please try again in a moment.", 502);
       }
-      return json({ client_secret: sessionRes.data.client_secret });
+      return json({ client_secret: sessionRes.data.client_secret, checkout_session: sessionRes.data.id });
     }
     // The email a parent typed at Stripe checkout, for prefilling the
     // "Save your account" screen straight afterwards.

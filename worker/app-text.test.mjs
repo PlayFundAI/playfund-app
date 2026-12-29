@@ -233,6 +233,7 @@ function openPage({ answers = [] } = {}) {
     return { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => { kept.set(k, String(v)); }, removeItem: (k) => { kept.delete(k); } };
   };
 
+  const events = [];
   const sandbox = {
     document: {
       getElementById: byId,
@@ -260,7 +261,7 @@ function openPage({ answers = [] } = {}) {
     fetch: async (input, init = {}) => {
       const url = String(input);
       const path = url.replace(/^https?:\/\/[^/]+/, "");
-      if (path === "/events") return { ok: true, status: 200, json: async () => ({}) };
+      if (path === "/events") { events.push(JSON.parse(init.body)); return { ok: true, status: 200, json: async () => ({}) }; }
       for (const [pattern, answer] of answers) {
         if (pattern.test(path)) {
           const { status = 200, data } = typeof answer === "function" ? answer({ path, init }) : answer;
@@ -279,7 +280,7 @@ function openPage({ answers = [] } = {}) {
   script.compiled.runInContext(app);
 
   return {
-    app, byId, writes, refused,
+    app, byId, writes, refused, events,
     // Lets work the page started and did not wait for run to its end.
     settle: async () => { for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); },
     // Every write so far must be the page's own markup. Returns what it shows.
@@ -938,6 +939,38 @@ test("several athletes, one payment: one checkout is asked for, with every athle
   // Kept in this tab for the way back from the installment provider.
   assert.deepEqual(plain(p.app.combinedCheckoutIds("s2")), ["s1", "s2"]);
   assert.equal(p.app.combinedCheckoutIds("s9"), null);
+});
+
+test("checkout events carry the checkout's reference, the athlete, and the payment once it is on record", async () => {
+  const checkoutEvents = (p) => p.events.filter((e) => /^(payment_method|checkout)_/.test(e.event_name));
+  const p = togetherPage({ answers: [
+    [/^\/checkout\/combined$/, { data: { client_secret: "cs_placeholder_secret", checkout_session: "cs_placeholder", total_cents: 100000 } }],
+    [/^\/athlete\/s[12]$/, { data: { athlete: { payment_status: "paid_full" }, payments: [{ status: "succeeded", stripe_payment_intent: "pi_placeholder", amount: 500, created_at: "2026-01-01T00:00:00Z" }] } }]
+  ] });
+  fakeCheckout(p);
+  p.app.openCombinedPlan();
+  await p.app.openCombinedCheckout("card");
+  p.app.saveAthletes(p.app.state.athletes);
+  p.app.showCombinedConfirmation = () => {};
+  await p.app.resolveCombinedAfterCheckout(["s1", "s2"], {});
+  const [chosen, mounted, confirmed] = checkoutEvents(p);
+  assert.equal(chosen.event_name, "payment_method_selected");
+  assert.equal(mounted.event_name, "checkout_mounted");
+  assert.equal(mounted.properties.checkout_session, "cs_placeholder");
+  assert.equal(confirmed.event_name, "checkout_confirmed");
+  assert.equal(confirmed.properties.checkout_session, "cs_placeholder");
+  assert.equal(confirmed.properties.payment_intent, "pi_placeholder");
+  for (const e of [chosen, mounted, confirmed]) assert.equal(e.athlete_id, "s1");
+
+  // A choice made after that starts again, with no reference until there is one.
+  const off = togetherPage({ answers: [[/^\/checkout\/combined$/, { status: 409, data: { error: "words", reason: "bnpl_unavailable" } }]] });
+  fakeCheckout(off);
+  off.app.state.checkoutRef = "cs_earlier";
+  off.app.openCombinedPlan();
+  await off.app.openCombinedCheckout("klarna");
+  const refusal = checkoutEvents(off).find((e) => e.event_name === "checkout_error");
+  assert.equal(refusal.properties.reason, "bnpl_unavailable");
+  assert.ok(!("checkout_session" in refusal.properties));
 });
 
 test("several athletes, one payment: when the Worker turns the checkout away the family is shown what they can still do", async () => {

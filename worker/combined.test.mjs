@@ -120,7 +120,7 @@ globalThis.fetch = async (input, init = {}) => {
     reply = database(url, method, init.body ? JSON.parse(init.body) : null);
   } else if (url === "https://api.stripe.com/v1/checkout/sessions" && method === "POST") {
     sessions.push(Object.fromEntries(new URLSearchParams(init.body)));
-    reply = stripeReply || { data: { client_secret: "cs_placeholder_secret" } };
+    reply = stripeReply || { data: { id: "cs_placeholder", client_secret: "cs_placeholder_secret" } };
   } else if (url.startsWith("https://api.resend.com/")) {
     emails.push(JSON.parse(init.body));
     reply = { data: { id: "email_placeholder" } };
@@ -228,6 +228,7 @@ test("card: one page, a line per athlete at that athlete's dues, one fee on the 
   assert.equal(status, 200);
   assert.equal(body.client_secret, "cs_placeholder_secret");
   assert.equal(body.total_cents, 110000);
+  assert.equal(body.checkout_session, "cs_placeholder");
   assert.equal(sessions.length, 1);
   assert.equal(sent["line_items[0][price_data][unit_amount]"], "65000");
   assert.equal(sent["line_items[0][price_data][product_data][name]"], "Ana Bell, 12U season dues");

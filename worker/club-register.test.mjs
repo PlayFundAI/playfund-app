@@ -64,6 +64,7 @@ const FORM = {
 // asked for a setup link. Returns the Worker's reply and every email it sent.
 async function register({ setupLink, form = {} }) {
   const emails = [];
+  const events = [];
   unexpected = [];
   routes = [
     [`${DB}/clubs`, ({ method, body }) => {
@@ -75,7 +76,7 @@ async function register({ setupLink, form = {} }) {
     [SETUP_LINK, () => setupLink],
     [`${DB}/user_profiles`, () => ({ status: 201, data: [{}] })],
     [`${DB}/suppressed_emails`, () => ({ data: [] })],
-    [`${DB}/events`, () => ({ status: 201, data: [{}] })],
+    [`${DB}/events`, ({ body }) => { events.push(JSON.parse(body)); return { status: 201, data: [{}] }; }],
     [MAIL, ({ body }) => {
       emails.push(JSON.parse(body));
       return { data: { id: "email_placeholder" } };
@@ -91,7 +92,7 @@ async function register({ setupLink, form = {} }) {
   );
   const text = await res.text();
   assert.deepEqual(unexpected, [], "the Worker made a request this test does not expect");
-  return { status: res.status, text, body: JSON.parse(text), emails };
+  return { status: res.status, text, body: JSON.parse(text), emails, events };
 }
 
 const LINK_MADE = {
@@ -113,6 +114,16 @@ test("the reply is the club's id, name, code and teams, and a message", async ()
   for (const kept of [TOKEN, OTP, ACTION_LINK, "club_verify", "verify_type", PIN, "acct_placeholder", ADMIN_EMAIL]) {
     assert.ok(!text.includes(kept), `the reply must not contain "${kept}"`);
   }
+});
+
+test("a sign-up is counted once, with its club and source and nobody's details", async () => {
+  const { events } = await register({ setupLink: LINK_MADE, form: { source: { source: "newsletter" } } });
+  const counted = events.filter((e) => e.event_name === "club_registered");
+  assert.deepEqual(counted, [{
+    event_name: "club_registered",
+    club_id: "club_1",
+    properties: { source: "newsletter", medium: null, campaign: null, from_us: false }
+  }]);
 });
 
 test("the setup link reaches the admin's mailbox, and only that mailbox", async () => {

@@ -740,8 +740,28 @@
       } catch(e){}
     }
 
+    // Where this visit came from: the utm labels on the link that was followed,
+    // or the name of the site that linked here. Kept in the tab like the session
+    // id, so a form sent from a later page still says how the visit began. The
+    // Worker keeps short labels only.
+    window.pfVisitSource = function(){
+      try {
+        var q = new URLSearchParams(location.search);
+        var kept = JSON.parse(sessionStorage.getItem('pf_visit_source') || 'null');
+        if(kept && !q.get('utm_source')) return kept;
+        var host = null;
+        try { host = document.referrer ? new URL(document.referrer).host : null; } catch(e){}
+        if(host && /(^|\.)playfundai\.com$/.test(host)) host = null;
+        var found = { source: q.get('utm_source') || host, medium: q.get('utm_medium'), campaign: q.get('utm_campaign') };
+        sessionStorage.setItem('pf_visit_source', JSON.stringify(found));
+        return found;
+      } catch(e){ return {}; }
+    };
+    var came = window.pfVisitSource();
+
     track('site_page_view', {
       path: location.pathname,
+      source: came.source || null, medium: came.medium || null, campaign: came.campaign || null,
       // Referrer host only. The full URL can carry someone else's query string.
       referrer: document.referrer ? (function(){ try { return new URL(document.referrer).host; } catch(e){ return null; } })() : null
     });
@@ -901,7 +921,7 @@ document.getElementById('contactForm').addEventListener('submit', async function
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name, club: club, email: email,
           message: opens ? ('Next registration opens: ' + opens + (body ? '\n\n' + body : '')) : body,
-          company: trap })
+          source: window.pfVisitSource(), company: trap })
       });
       var data = await res.json();
       if(!res.ok){ btn.disabled = false; return fail(data.error || 'Something went wrong. Please email admin@playfundai.com.'); }

@@ -1821,7 +1821,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
       </div>
       <h1 class="title" style="margin-bottom:4px;" id="confirmNowTitle">You're all set</h1>
-      <p id="confirmNowSub" style="margin-bottom:0;">Your club has been paid in full for the season.</p>
+      <p id="confirmNowSub" style="margin-bottom:0;">Your registration is paid in full for the season.</p>
 
       <div class="payment-schedule" id="confirmNowSchedule"></div>
 
@@ -1879,7 +1879,7 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
       </div>
       <h1 class="title" style="margin-bottom:4px;" id="confirmTermsTitle">Plan confirmed</h1>
-      <p id="confirmTermsSub" style="margin-bottom:0;">Your club has been paid for the season. Here's your payment schedule.</p>
+      <p id="confirmTermsSub" style="margin-bottom:0;">Your registration is paid for the season. Here's your payment schedule.</p>
 
       <div class="payment-schedule" id="confirmTermsSchedule"></div>
 
@@ -6955,8 +6955,8 @@ var usStates = ["Virginia"];
       var clubName = club ? club.name : 'your club';
       document.getElementById(full ? 'confirmNowTitle' : 'confirmTermsTitle').textContent = names + ' are registered';
       document.getElementById(full ? 'confirmNowSub' : 'confirmTermsSub').textContent = full
-        ? clubName + ' has been paid in full for the season. Nothing else is due.'
-        : clubName + ' has been paid in full. Klarna is handling your installment plan directly.';
+        ? 'Registration with ' + clubName + ' is paid in full for the season. Nothing else is due.'
+        : 'Registration with ' + clubName + ' is paid in full. Klarna is handling your installment plan directly.';
       var rows = [];
       var pointer = null;
       paid.forEach(function(a){
@@ -7193,7 +7193,7 @@ var usStates = ["Virginia"];
       // payment record in athlete.history (never a guessed amount/date).
       var fullHistory = athlete.history || [];
       document.getElementById('confirmNowTitle').textContent = athlete.name + ' is registered';
-      document.getElementById('confirmNowSub').textContent = clubName + ' has been paid in full for the season. Nothing else is due.';
+      document.getElementById('confirmNowSub').textContent = 'Registration with ' + clubName + ' is paid in full for the season. Nothing else is due.';
       var nowSched = document.getElementById('confirmNowSchedule');
       nowSched.innerHTML = '<div class="payment-schedule-title">Your payment</div>' +
         fullHistory.map(renderScheduleRow).join('');
@@ -7207,7 +7207,7 @@ var usStates = ["Virginia"];
       var history = athlete.history || [];
       document.getElementById('confirmTermsTitle').textContent = athlete.name + ' is registered';
       document.getElementById('confirmTermsSub').textContent =
-        clubName + ' has been paid in full. Klarna is handling your installment plan directly.';
+        'Registration with ' + clubName + ' is paid in full. Klarna is handling your installment plan directly.';
       var termSched = document.getElementById('confirmTermsSchedule');
       termSched.innerHTML = '<div class="payment-schedule-title">Your payment schedule</div>' +
         history.map(renderScheduleRow).join('');
@@ -7260,7 +7260,7 @@ var usStates = ["Virginia"];
       return [{ label: 'Season dues paid in full', date: today, amount: dues, status: 'paid' }];
     }
     return [
-      { label: 'Club paid in full via Klarna', date: today, amount: dues, status: 'paid' },
+      { label: 'Registration paid via Klarna', date: today, amount: dues, status: 'paid' },
       { label: 'Installment schedule managed by Klarna. Log in at klarna.com for exact dates and amounts', date: null, amount: null, status: 'upcoming' }
     ];
   }
@@ -7288,7 +7288,7 @@ var usStates = ["Virginia"];
       return [{ label: 'Season dues paid in full', date: date, amount: amount, status: 'paid', txnId: txnId }];
     }
     return [
-      { label: 'Club paid in full via Klarna', date: date, amount: amount, status: 'paid', txnId: txnId },
+      { label: 'Registration paid via Klarna', date: date, amount: amount, status: 'paid', txnId: txnId },
       { label: 'Installment schedule managed by Klarna. Log in at klarna.com for exact dates and amounts', date: null, amount: null, status: 'upcoming' }
     ];
   }

@@ -984,7 +984,7 @@ test("several athletes, one payment: the confirmation names every athlete and li
     await p.settle();
     const shown = p.shown();
     assert.equal(p.byId(title).textContent, `${typed("first_child")} and Ben are registered`);
-    assert.match(p.byId(sub).textContent, full ? /^Riverside FC has been paid in full for the season\. Nothing else is due\.$/ : /^Riverside FC has been paid in full\. Klarna is handling your installment plan directly\.$/);
+    assert.match(p.byId(sub).textContent, full ? /^Registration with Riverside FC is paid in full for the season\. Nothing else is due\.$/ : /^Registration with Riverside FC is paid in full\. Klarna is handling your installment plan directly\.$/);
     showsAsTyped(shown, typed("amount"), "the amount the Worker sent back");
     showsAsTyped(shown, typed("first_child"), "the first athlete's name beside their payment");
     assert.deepEqual(plain(p.app.state.athletes.map((a) => a.paymentStatus)), full ? ["full", "full"] : ["bnpl", "bnpl"]);
